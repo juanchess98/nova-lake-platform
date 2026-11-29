@@ -342,3 +342,40 @@ Make "agent-operable data platform" the guiding direction, and reorder the roadm
 ### Follow-up
 
 Write separate ADRs for Dagster adoption (Module 4), the REST catalog and write-audit-publish (Module 5), the SQL modeling layer (Module 6), and MCP tool permission tiers (Module 7).
+
+## ADR-011: Quarantine Silver Rejects and Persist the Nessie Catalog
+
+- Status: Accepted
+- Date: 2026-11-29
+
+### Context
+
+Module 3 Silver jobs removed invalid records with `.filter()` chains. Nothing recorded how many rows were dropped or why, so data loss was invisible to operators and impossible for an agent to diagnose. Separately, Nessie ran with an in-memory version store while MinIO kept table data on a persistent volume: restarting Nessie lost the catalog and left orphaned Iceberg files.
+
+### Decision
+
+- Express Silver checks as named rules and write failing records to `novalake.quarantine.<entity>` with all failed rule names, the original Bronze record as JSON, and a rejection timestamp.
+- Persist the Nessie version store in Postgres (`JDBC2`) using a dedicated `nessie` database in the existing Postgres service.
+
+### Alternatives Considered
+
+- Only log rejection counts, without keeping the records
+- A single shared rejects table for all entities
+- A data quality framework (Great Expectations, Soda) in this module
+- RocksDB on a Docker volume for the Nessie version store, or a separate Postgres instance
+
+### Consequences
+
+- Positive:
+  - Every rejected record is queryable with its reasons, which is the first diagnosis surface for agents (Module 7)
+  - Per-entity quarantine tables keep the entity schema, so rejects are easy to compare with valid rows
+  - Catalog and data share one lifecycle; no orphaned table files after restarts
+  - Reuses the Postgres service instead of adding infrastructure
+- Negative:
+  - Silver jobs run extra Spark actions to log counts
+  - Silver and quarantine are separate commits until write-audit-publish lands (Module 5)
+  - Existing local environments must recreate their volumes once (`run_job reset`)
+
+### Follow-up
+
+Revisit the rule format in Module 6, when `metadata/datasets.yaml` starts driving quality rules, and evaluate surfacing quarantine counts as Dagster asset checks in Module 4.

@@ -66,6 +66,8 @@ Status: completed baseline
 
 The repository can verify itself. Both humans and coding agents get fast, deterministic feedback on every change.
 
+Status: current baseline (see `docs/architecture/module_03_5_agent_ready_baseline.md` and ADR-011)
+
 ### Module 4 - Asset-Based Orchestration (Dagster)
 
 #### Scope

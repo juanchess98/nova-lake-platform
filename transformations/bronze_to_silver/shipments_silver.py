@@ -1,14 +1,67 @@
 """Transform bronze shipments into validated silver shipments."""
 
+from typing import List
+
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from core.spark import create_spark_session, ensure_namespace, get_logger, table_identifier, write_iceberg_table
-from transformations.bronze_to_silver.common import dedupe_latest
+from core.spark import create_spark_session, get_logger, table_identifier
+from transformations.bronze_to_silver.common import (
+    REFERENCE_PREFIX,
+    QualityRule,
+    SilverResult,
+    capture_raw_record,
+    combine,
+    dedupe_latest,
+    finalize_valid,
+    publish_silver,
+    reference,
+    split_by_rules,
+    with_reference_flag,
+)
 
 VALID_STATUSES = ["shipped", "delivered", "delayed"]
 VALID_CARRIERS = ["DHL", "FedEx", "UPS", "USPS", "Servientrega", "Correos"]
 VALID_COUNTRIES = ["US", "CA", "MX", "CO", "ES", "BR", "AR", "CL"]
+
+SILVER_COLUMNS = [
+    "shipment_id",
+    "order_id",
+    "shipment_timestamp",
+    "delivery_timestamp",
+    "shipment_status",
+    "carrier",
+    "shipping_country",
+    "_ingestion_timestamp",
+    "_source_file",
+]
+
+
+def quality_rules() -> List[QualityRule]:
+    return [
+        QualityRule("invalid_shipment_id", F.col("shipment_id").rlike(r"^SHP\d{8}$")),
+        QualityRule("invalid_order_id", F.col("order_id").rlike(r"^ORD\d{8}$")),
+        QualityRule("missing_shipment_timestamp", F.col("shipment_timestamp").isNotNull()),
+        QualityRule("invalid_shipment_status", F.col("shipment_status").isin(VALID_STATUSES)),
+        QualityRule("invalid_carrier", F.col("carrier").isin(VALID_CARRIERS)),
+        QualityRule("invalid_shipping_country", F.col("shipping_country").isin(VALID_COUNTRIES)),
+        QualityRule(
+            "delivery_before_shipment",
+            F.col("delivery_timestamp").isNull() | (F.col("delivery_timestamp") >= F.col("shipment_timestamp")),
+        ),
+    ]
+
+
+def reference_rules() -> List[QualityRule]:
+    order_exists = reference("order_exists")
+    return [
+        QualityRule("unknown_order", order_exists),
+        QualityRule("shipment_for_cancelled_order", ~order_exists | (reference("order_status") != F.lit("cancelled"))),
+        QualityRule(
+            "shipment_before_order",
+            ~order_exists | (F.col("shipment_timestamp") >= reference("order_timestamp")),
+        ),
+    ]
 
 
 def standardize_shipments(df: DataFrame) -> DataFrame:
@@ -23,31 +76,24 @@ def standardize_shipments(df: DataFrame) -> DataFrame:
     )
 
 
-def apply_quality_checks(df: DataFrame) -> DataFrame:
-    valid_df = (
-        df.filter(F.col("shipment_id").rlike(r"^SHP\d{8}$"))
-        .filter(F.col("order_id").rlike(r"^ORD\d{8}$"))
-        .filter(F.col("shipment_timestamp").isNotNull())
-        .filter(F.col("shipment_status").isin(VALID_STATUSES))
-        .filter(F.col("carrier").isin(VALID_CARRIERS))
-        .filter(F.col("shipping_country").isin(VALID_COUNTRIES))
-        .filter(
-            F.col("delivery_timestamp").isNull()
-            | (F.col("delivery_timestamp") >= F.col("shipment_timestamp"))
-        )
+def transform_shipments(bronze_df: DataFrame, silver_orders_df: DataFrame) -> SilverResult:
+    standardized_df = standardize_shipments(capture_raw_record(bronze_df))
+    checked = split_by_rules(standardized_df, quality_rules())
+    deduped_df = dedupe_latest(checked.valid, ["shipment_id"])
+
+    order_attributes = silver_orders_df.select(
+        "order_id",
+        F.col("order_timestamp").alias(f"{REFERENCE_PREFIX}order_timestamp"),
+        F.col("order_status").alias(f"{REFERENCE_PREFIX}order_status"),
     )
-    return dedupe_latest(valid_df, ["shipment_id"])
+    flagged_df = with_reference_flag(deduped_df, silver_orders_df, "order_id", "order_exists").join(
+        order_attributes, on="order_id", how="left"
+    )
+    referenced = split_by_rules(flagged_df, reference_rules())
 
-
-def enforce_order_referential_integrity(shipments_df: DataFrame, orders_df: DataFrame) -> DataFrame:
-    return (
-        shipments_df.join(
-            orders_df.select("order_id", "order_timestamp", "order_status"),
-            on="order_id",
-            how="inner",
-        )
-        .filter(F.col("order_status") != F.lit("cancelled"))
-        .filter(F.col("shipment_timestamp") >= F.col("order_timestamp"))
+    return SilverResult(
+        valid=finalize_valid(referenced.valid, SILVER_COLUMNS),
+        rejected=combine(checked, referenced),
     )
 
 
@@ -57,27 +103,11 @@ def main() -> None:
     logger.info("Starting transform job: bronze.shipments -> silver.shipments")
 
     try:
-        bronze_df = spark.table(table_identifier("bronze", "shipments"))
-        silver_orders_df = spark.table(table_identifier("silver", "orders"))
-
-        standardized_df = standardize_shipments(bronze_df)
-        quality_df = apply_quality_checks(standardized_df)
-        joined_df = enforce_order_referential_integrity(quality_df, silver_orders_df)
-
-        silver_df = joined_df.select(
-            "shipment_id",
-            "order_id",
-            "shipment_timestamp",
-            "delivery_timestamp",
-            "shipment_status",
-            "carrier",
-            "shipping_country",
-            "_ingestion_timestamp",
-            "_source_file",
+        result = transform_shipments(
+            spark.table(table_identifier("bronze", "shipments")),
+            spark.table(table_identifier("silver", "orders")),
         )
-
-        ensure_namespace(spark, "silver")
-        write_iceberg_table(silver_df, "silver", "shipments")
+        publish_silver(spark, "shipments", result, logger)
         logger.info("Completed transform job: wrote table novalake.silver.shipments")
     finally:
         spark.stop()

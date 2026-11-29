@@ -33,7 +33,7 @@ GOLD_JOBS=(
 )
 
 usage() {
-  echo "Usage: ./scripts/run_job.sh {build|up|down|bronze|silver|gold|all}"
+  echo "Usage: ./scripts/run_job.sh {build|up|down|reset|test|bronze|silver|gold|all}"
 }
 
 if [[ $# -ne 1 ]]; then
@@ -68,6 +68,15 @@ case "$1" in
   down)
     run_compose --profile lab down --remove-orphans || true
     run_compose down --remove-orphans
+    ;;
+  reset)
+    # Destructive: removes Postgres (ops schema + Nessie catalog) and MinIO (table data) volumes.
+    echo "Removing NovaLake containers and data volumes (Postgres, Nessie catalog, MinIO)..."
+    run_compose --profile lab down --volumes --remove-orphans
+    ;;
+  test)
+    run_compose exec -e NOVALAKE_REQUIRE_SPARK_TESTS=1 spark-master /bin/bash -lc \
+      'cd /opt/novalake && export PYTHONPATH=/opt/novalake:/opt/spark/python:$(ls /opt/spark/python/lib/py4j-*-src.zip) && python3 -m pytest -q -p no:cacheprovider tests'
     ;;
   bronze)
     run_jobs BRONZE_JOBS

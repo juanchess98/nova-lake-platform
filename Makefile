@@ -2,7 +2,16 @@ COMPOSE_FILE := infra/docker-compose.yml
 COMPOSE := MSYS_NO_PATHCONV=1 docker compose -f $(COMPOSE_FILE)
 SPARK_SUBMIT := /opt/spark/bin/spark-submit --master spark://spark-master:7077
 
-.PHONY: up down build bronze silver gold lab-up lab-down lab-logs lab-health
+.PHONY: up down reset test lint build bronze silver gold lab-up lab-down lab-logs lab-health
+
+reset:
+	./scripts/run_job.sh reset
+
+test:
+	./scripts/run_job.sh test
+
+lint:
+	ruff check .
 
 up:
 	$(COMPOSE) up -d --build

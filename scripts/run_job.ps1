@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("build", "up", "down", "bronze", "silver", "gold", "all")]
+    [ValidateSet("build", "up", "down", "reset", "test", "bronze", "silver", "gold", "all")]
     [string]$Step
 )
 
@@ -65,6 +65,15 @@ switch ($Step) {
     "down" {
         docker compose --env-file .env -f infra/docker-compose.yml --profile lab down --remove-orphans | Out-Null
         Invoke-Compose -ComposeArgs @("down", "--remove-orphans")
+    }
+    "reset" {
+        # Destructive: removes Postgres (ops schema + Nessie catalog) and MinIO (table data) volumes.
+        Write-Host "Removing NovaLake containers and data volumes (Postgres, Nessie catalog, MinIO)..."
+        Invoke-Compose -ComposeArgs @("--profile", "lab", "down", "--volumes", "--remove-orphans")
+    }
+    "test" {
+        $testCommand = 'cd /opt/novalake && export PYTHONPATH=/opt/novalake:/opt/spark/python:$(ls /opt/spark/python/lib/py4j-*-src.zip) && python3 -m pytest -q -p no:cacheprovider tests'
+        Invoke-Compose -ComposeArgs @("exec", "-e", "NOVALAKE_REQUIRE_SPARK_TESTS=1", "spark-master", "/bin/bash", "-lc", $testCommand)
     }
     "bronze" { Invoke-JobList -JobPaths $bronzeJobs }
     "silver" { Invoke-JobList -JobPaths $silverJobs }

@@ -8,12 +8,14 @@ from pyspark.sql import functions as F
 from core.config import (
     ICEBERG_CATALOG,
     MEDALLION_LAYERS,
+    QUARANTINE_NAMESPACE,
     RAW_DATA_DIR,
     spark_runtime_config,
 )
 
 LOGGER_NAME = "novalake.jobs"
 ICEBERG_FORMAT_VERSION = "2"
+NAMESPACES = (*MEDALLION_LAYERS, QUARANTINE_NAMESPACE)
 
 
 def get_logger(name: str = LOGGER_NAME) -> logging.Logger:
@@ -28,8 +30,8 @@ def get_logger(name: str = LOGGER_NAME) -> logging.Logger:
 
 def table_identifier(layer: str, table_name: str) -> str:
     """Build a fully-qualified table name for the configured Iceberg catalog."""
-    if layer not in MEDALLION_LAYERS:
-        valid_layers = ", ".join(MEDALLION_LAYERS)
+    if layer not in NAMESPACES:
+        valid_layers = ", ".join(NAMESPACES)
         raise ValueError(f"Unsupported layer '{layer}'. Expected one of: {valid_layers}.")
     return f"{ICEBERG_CATALOG}.{layer}.{table_name}"
 

@@ -14,6 +14,8 @@ RUN apt-get update \
     curl \
     ca-certificates \
     python3 \
+    python3-pip \
+    && python3 -m pip install --no-cache-dir pytest==8.3.5 pyyaml==6.0.2 \
     && curl -fL "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-3.5_2.12/${ICEBERG_VERSION}/${ICEBERG_RUNTIME_JAR}" \
       -o "/opt/spark/jars/${ICEBERG_RUNTIME_JAR}" \
     && curl -fL "https://repo1.maven.org/maven2/org/projectnessie/nessie-integrations/nessie-spark-extensions-3.5_2.12/${NESSIE_SPARK_EXTENSIONS_VERSION}/${NESSIE_SPARK_EXTENSIONS_JAR}" \
