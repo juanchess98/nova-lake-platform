@@ -1,4 +1,4 @@
-# NovaLake System Requirements (Module 1 Baseline)
+# NovaLake System Requirements
 
 ## Overview
 
@@ -80,3 +80,21 @@ Module 1 artifacts (docs, metadata contract, medallion naming, shared utilities)
 ### NFR-07 Fail-Fast Configuration
 
 Local operational scripts should fail fast when `.env` is missing to avoid ambiguous defaults and improve reproducibility.
+
+## Module 3.5 Additions
+
+### FR-08 Rejected Record Quarantine
+
+Silver jobs must not drop invalid records silently. Records failing a quality or reference rule must be written to `novalake.quarantine.<entity>` with the failed rule names, the original Bronze record, and a rejection timestamp.
+
+### FR-09 Persistent Catalog State
+
+Nessie catalog state must persist across container restarts, consistent with the lifecycle of MinIO table data.
+
+### NFR-08 Contract Consistency
+
+Raw files, the operational Postgres schema, and pipeline jobs must match `metadata/datasets.yaml`, enforced by automated tests.
+
+### NFR-09 Continuous Verification
+
+Every push and pull request must run linting and the full test suite, including Spark transformation tests, in CI.

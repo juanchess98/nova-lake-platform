@@ -36,3 +36,6 @@ spark-warehouse/
 
 # Notebook artifacts
 .ipynb_checkpoints/
+
+# Stray pytest temp dirs on Windows
+pytest-cache-files-*/

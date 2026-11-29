@@ -1,13 +1,62 @@
 """Transform bronze payments into validated silver payments."""
 
+from typing import List
+
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from core.spark import create_spark_session, ensure_namespace, get_logger, table_identifier, write_iceberg_table
-from transformations.bronze_to_silver.common import dedupe_latest
+from core.spark import create_spark_session, get_logger, table_identifier
+from transformations.bronze_to_silver.common import (
+    REFERENCE_PREFIX,
+    QualityRule,
+    SilverResult,
+    capture_raw_record,
+    combine,
+    dedupe_latest,
+    finalize_valid,
+    publish_silver,
+    reference,
+    split_by_rules,
+    with_reference_flag,
+)
 
 VALID_STATUSES = ["paid", "pending", "failed"]
 VALID_PAYMENT_METHODS = ["credit_card", "debit_card", "paypal", "bank_transfer", "wallet"]
+
+SILVER_COLUMNS = [
+    "payment_id",
+    "order_id",
+    "payment_timestamp",
+    "payment_method",
+    "payment_status",
+    "payment_amount",
+    "currency",
+    "_ingestion_timestamp",
+    "_source_file",
+]
+
+
+def quality_rules() -> List[QualityRule]:
+    return [
+        QualityRule("invalid_payment_id", F.col("payment_id").rlike(r"^PAY\d{8}$")),
+        QualityRule("invalid_order_id", F.col("order_id").rlike(r"^ORD\d{8}$")),
+        QualityRule("missing_payment_timestamp", F.col("payment_timestamp").isNotNull()),
+        QualityRule("invalid_payment_method", F.col("payment_method").isin(VALID_PAYMENT_METHODS)),
+        QualityRule("invalid_payment_status", F.col("payment_status").isin(VALID_STATUSES)),
+        QualityRule("negative_payment_amount", F.col("payment_amount") >= 0),
+        QualityRule("unsupported_currency", F.col("currency") == F.lit("USD")),
+    ]
+
+
+def reference_rules() -> List[QualityRule]:
+    order_exists = reference("order_exists")
+    return [
+        QualityRule("unknown_order", order_exists),
+        QualityRule(
+            "payment_before_order",
+            ~order_exists | (F.col("payment_timestamp") >= reference("order_timestamp")),
+        ),
+    ]
 
 
 def standardize_payments(df: DataFrame) -> DataFrame:
@@ -22,25 +71,23 @@ def standardize_payments(df: DataFrame) -> DataFrame:
     )
 
 
-def apply_quality_checks(df: DataFrame) -> DataFrame:
-    valid_df = (
-        df.filter(F.col("payment_id").rlike(r"^PAY\d{8}$"))
-        .filter(F.col("order_id").rlike(r"^ORD\d{8}$"))
-        .filter(F.col("payment_timestamp").isNotNull())
-        .filter(F.col("payment_method").isin(VALID_PAYMENT_METHODS))
-        .filter(F.col("payment_status").isin(VALID_STATUSES))
-        .filter(F.col("payment_amount") >= 0)
-        .filter(F.col("currency") == F.lit("USD"))
+def transform_payments(bronze_df: DataFrame, silver_orders_df: DataFrame) -> SilverResult:
+    standardized_df = standardize_payments(capture_raw_record(bronze_df))
+    checked = split_by_rules(standardized_df, quality_rules())
+    deduped_df = dedupe_latest(checked.valid, ["payment_id"])
+
+    order_attributes = silver_orders_df.select(
+        "order_id", F.col("order_timestamp").alias(f"{REFERENCE_PREFIX}order_timestamp")
     )
-    return dedupe_latest(valid_df, ["payment_id"])
+    flagged_df = with_reference_flag(deduped_df, silver_orders_df, "order_id", "order_exists").join(
+        order_attributes, on="order_id", how="left"
+    )
+    referenced = split_by_rules(flagged_df, reference_rules())
 
-
-def enforce_order_referential_integrity(payments_df: DataFrame, orders_df: DataFrame) -> DataFrame:
-    return payments_df.join(
-        orders_df.select("order_id", "order_timestamp", "total_amount"),
-        on="order_id",
-        how="inner",
-    ).filter(F.col("payment_timestamp") >= F.col("order_timestamp"))
+    return SilverResult(
+        valid=finalize_valid(referenced.valid, SILVER_COLUMNS),
+        rejected=combine(checked, referenced),
+    )
 
 
 def main() -> None:
@@ -49,27 +96,11 @@ def main() -> None:
     logger.info("Starting transform job: bronze.payments -> silver.payments")
 
     try:
-        bronze_df = spark.table(table_identifier("bronze", "payments"))
-        silver_orders_df = spark.table(table_identifier("silver", "orders"))
-
-        standardized_df = standardize_payments(bronze_df)
-        quality_df = apply_quality_checks(standardized_df)
-        joined_df = enforce_order_referential_integrity(quality_df, silver_orders_df)
-
-        silver_df = joined_df.select(
-            "payment_id",
-            "order_id",
-            "payment_timestamp",
-            "payment_method",
-            "payment_status",
-            "payment_amount",
-            "currency",
-            "_ingestion_timestamp",
-            "_source_file",
+        result = transform_payments(
+            spark.table(table_identifier("bronze", "payments")),
+            spark.table(table_identifier("silver", "orders")),
         )
-
-        ensure_namespace(spark, "silver")
-        write_iceberg_table(silver_df, "silver", "payments")
+        publish_silver(spark, "payments", result, logger)
         logger.info("Completed transform job: wrote table novalake.silver.payments")
     finally:
         spark.stop()

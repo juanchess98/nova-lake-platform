@@ -12,6 +12,7 @@ WAREHOUSE_DIR = DATA_DIR / "warehouse"
 
 ICEBERG_CATALOG = "novalake"
 MEDALLION_LAYERS = ("bronze", "silver", "gold")
+QUARANTINE_NAMESPACE = "quarantine"
 
 STORAGE_BACKEND_LOCAL = "local_filesystem"
 STORAGE_BACKEND_S3 = "s3_compatible"

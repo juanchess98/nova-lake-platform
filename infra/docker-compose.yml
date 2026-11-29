@@ -2,9 +2,16 @@ services:
   nessie:
     image: ghcr.io/projectnessie/nessie:0.103.3
     container_name: novalake-nessie
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
-      # Module 3 intentionally keeps Nessie ephemeral for local reproducibility.
-      nessie.version.store.type: IN_MEMORY
+      # Module 3.5: catalog state is persisted in Postgres so it survives restarts like MinIO data does.
+      nessie.version.store.type: JDBC2
+      nessie.version.store.persist.jdbc.datasource: postgresql
+      quarkus.datasource.postgresql.jdbc.url: jdbc:postgresql://postgres:5432/nessie
+      quarkus.datasource.postgresql.username: ${POSTGRES_USER:?POSTGRES_USER is required in .env}
+      quarkus.datasource.postgresql.password: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in .env}
       quarkus.http.host: 0.0.0.0
     ports:
       - "19120:19120"

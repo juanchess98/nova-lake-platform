@@ -2,7 +2,20 @@
 
 NovaLake is a modular, local-first lakehouse platform that demonstrates how a modern data platform evolves module by module, toward an **agent-operable data platform** that AI agents can build and operate safely under human control (see ADR-010 and `docs/roadmap.md`).
 
-**Current baseline:** Module 3 - Catalog & Metadata Foundation, hardened. Next: Module 3.5 - Agent-Ready Baseline.
+**Current baseline:** Module 3.5 - Agent-Ready Baseline. Next: Module 4 - Asset-Based Orchestration (Dagster).
+
+## Module 3.5 Deliverables
+
+Module 3.5 makes the repository able to verify itself, so humans and coding agents get fast, deterministic feedback:
+
+- **Quarantine instead of silent drops:** Silver jobs evaluate named quality rules. Rejected records go to `novalake.quarantine.<entity>` with `_rejection_reasons`, the original Bronze record (`_raw_record`), and `_rejected_at`. Each job logs valid/rejected counts per reason.
+- **Persistent catalog:** Nessie stores its version store in Postgres (`JDBC2`, database `nessie`), so catalog state survives restarts like the MinIO data does.
+- **Contract-aligned operational schema:** `sql/postgres_init/001_init_ops_schema.sql` now matches `metadata/datasets.yaml` (all six entities) ahead of CDC.
+- **Tests that check behavior:** transformation tests for every Silver entity and three Gold products, plus contract tests that compare raw CSV headers and the Postgres schema against `datasets.yaml`.
+- **CI:** GitHub Actions runs `ruff check` and `pytest` (with Spark) on every push and pull request.
+- **`CLAUDE.md`:** conventions, commands, and boundaries for coding agents.
+
+Upgrading from Module 3: the Postgres init scripts changed and Nessie now needs the `nessie` database, so recreate the local volumes once with `reset` (see Step 6). This deletes local tables; rerun `bronze`, `silver`, and `gold` afterwards.
 
 ## Module 3 Deliverables
 
@@ -31,7 +44,7 @@ This pass does not redesign Module 3. It strengthens the existing baseline so th
 - the notebook lab now derives Iceberg + Nessie + S3A settings from the same shared Python config used by Spark jobs and SQL helpers
 - `spark.sql.catalogImplementation=in-memory` is kept only for `spark-sql` wrapper sessions, where it suppresses the embedded Hive metastore and avoids local Derby lock contention
 - lab health validation now checks Nessie reachability, Spark catalog visibility, and a representative Gold query
-- Nessie local runtime is explicitly documented as development-oriented and intentionally in-memory
+- Nessie local runtime was documented as development-oriented and in-memory (superseded in Module 3.5 by the Postgres-backed version store)
 
 ## Architecture Story
 
@@ -40,6 +53,7 @@ NovaLake follows a medallion contract: raw -> bronze -> silver -> gold.
 - Raw: reproducible CSV operational data
 - Bronze: ingestion-aligned Iceberg tables with technical lineage metadata
 - Silver: standardized and validated domain-conformed datasets
+- Quarantine: Silver-stage rejects with rule names and the original record (`novalake.quarantine.*`)
 - Gold: business-facing analytical data products
 - Storage: MinIO object storage for Iceberg table data and metadata
 - Metadata: Nessie catalog service for Iceberg namespace and table metadata
@@ -56,6 +70,8 @@ Module 2 behavior that remains unchanged:
 - Module 1 formal architecture: `docs/architecture/module_01_lakehouse_foundation.md`
 - Module 2 formal architecture: `docs/architecture/module_02_storage_evolution.md`
 - Module 3 formal architecture: `docs/architecture/module_03_catalog_metadata_foundation.md`
+- Module 3.5 formal architecture: `docs/architecture/module_03_5_agent_ready_baseline.md`
+- Agent and contributor guide: `CLAUDE.md`
 - Use case: `docs/use_case.md`
 - Domain model: `docs/domain_model.md`
 - Requirements: `docs/requirements.md`
@@ -141,7 +157,8 @@ Service endpoints after startup:
 - MinIO console: `http://localhost:9001`
 
 Local-development note:
-- the Nessie container uses an in-memory version store in Module 3; this keeps local setup lightweight and reproducible, but catalog state is not intended to be durable across every container lifecycle scenario
+- Nessie persists its version store in the `nessie` Postgres database, so catalog state survives `down`/`up` together with the MinIO data
+- Nessie waits for Postgres to be healthy before starting
 
 Optional direct status check:
 
@@ -258,6 +275,30 @@ Finally, inspect MinIO:
 - verify bucket `novalake-lakehouse` exists
 - verify the `warehouse/` prefix contains Iceberg-managed table data for `bronze`, `silver`, and `gold`
 
+Review what Silver rejected and why:
+
+PowerShell:
+```powershell
+.\scripts\sql_shell.ps1 -Query "SELECT reason, count(*) AS n FROM (SELECT explode(_rejection_reasons) AS reason FROM novalake.quarantine.orders) GROUP BY reason ORDER BY n DESC"
+```
+
+Bash:
+```bash
+./scripts/sql_shell.sh -q "SELECT reason, count(*) AS n FROM (SELECT explode(_rejection_reasons) AS reason FROM novalake.quarantine.orders) GROUP BY reason ORDER BY n DESC"
+```
+
+Run the test suite inside the Spark container (the host may lack a Spark-compatible Python):
+
+PowerShell:
+```powershell
+.\scripts\run_job.ps1 test
+```
+
+Bash:
+```bash
+./scripts/run_job.sh test
+```
+
 Best practice:
 - validate the catalog endpoint, the catalog view, and the physical storage view
 - check storage after the first successful run to confirm compute and storage are correctly separated
@@ -316,6 +357,18 @@ Best practice:
 - rebuild after dependency or Dockerfile changes to keep environments reproducible
 - treat `down` as part of the operational workflow, not just cleanup, because it confirms containers and the network can be removed cleanly
 
+To start from an empty platform (required once when upgrading from Module 3), remove the data volumes too. This deletes the Postgres `ops` schema, the Nessie catalog, and all Iceberg data in MinIO:
+
+PowerShell:
+```powershell
+.\scripts\run_job.ps1 reset
+```
+
+Bash:
+```bash
+./scripts/run_job.sh reset
+```
+
 ### Quick start summary
 
 If you want the shortest safe sequence:
@@ -332,8 +385,8 @@ If you want the shortest safe sequence:
 
 - Module 1: Lakehouse Foundation
 - Module 2: Storage Evolution
-- Module 3: Catalog & Metadata Foundation (current baseline)
-- Module 3.5: Agent-Ready Baseline (CI, data tests, quarantine tables, persistent catalog)
+- Module 3: Catalog & Metadata Foundation
+- Module 3.5: Agent-Ready Baseline (CI, data tests, quarantine tables, persistent catalog) (current baseline)
 - Module 4: Asset-Based Orchestration (Dagster)
 - Module 5: Open Catalog, Write-Audit-Publish, and DuckDB as a second engine
 - Module 6: Data Contracts and Lineage

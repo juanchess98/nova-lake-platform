@@ -1,12 +1,40 @@
 """Transform bronze products into validated silver products."""
 
+from typing import List
+
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from core.spark import create_spark_session, ensure_namespace, get_logger, table_identifier, write_iceberg_table
-from transformations.bronze_to_silver.common import dedupe_latest, parse_boolean
+from core.spark import create_spark_session, get_logger, table_identifier
+from transformations.bronze_to_silver.common import (
+    QualityRule,
+    SilverResult,
+    capture_raw_record,
+    dedupe_latest,
+    finalize_valid,
+    parse_boolean,
+    publish_silver,
+    split_by_rules,
+)
 
 VALID_CATEGORIES = ["Electronics", "Home", "Fashion", "Sports", "Beauty", "Books", "Toys"]
+
+
+def quality_rules() -> List[QualityRule]:
+    return [
+        QualityRule("invalid_product_id", F.col("product_id").rlike(r"^PROD\d{6}$")),
+        QualityRule("missing_product_name", F.col("product_name").isNotNull()),
+        QualityRule("invalid_category", F.col("category").isin(VALID_CATEGORIES)),
+        QualityRule("non_positive_unit_price", F.col("unit_price") > 0),
+        QualityRule("non_positive_cost", F.col("cost") > 0),
+        QualityRule("cost_above_unit_price", F.col("cost") <= F.col("unit_price")),
+        QualityRule(
+            "cost_margin_out_of_range",
+            (F.col("cost") >= F.round(F.col("unit_price") * F.lit(0.45), 2))
+            & (F.col("cost") <= F.round(F.col("unit_price") * F.lit(0.75), 2)),
+        ),
+        QualityRule("missing_created_at", F.col("created_at").isNotNull()),
+    ]
 
 
 def standardize_products(df: DataFrame) -> DataFrame:
@@ -23,19 +51,11 @@ def standardize_products(df: DataFrame) -> DataFrame:
     )
 
 
-def apply_quality_checks(df: DataFrame) -> DataFrame:
-    valid_df = (
-        df.filter(F.col("product_id").rlike(r"^PROD\d{6}$"))
-        .filter(F.col("product_name").isNotNull())
-        .filter(F.col("category").isin(VALID_CATEGORIES))
-        .filter(F.col("unit_price").isNotNull() & (F.col("unit_price") > 0))
-        .filter(F.col("cost").isNotNull() & (F.col("cost") > 0))
-        .filter(F.col("cost") <= F.col("unit_price"))
-        .filter(F.col("cost") >= F.round(F.col("unit_price") * F.lit(0.45), 2))
-        .filter(F.col("cost") <= F.round(F.col("unit_price") * F.lit(0.75), 2))
-        .filter(F.col("created_at").isNotNull())
-    )
-    return dedupe_latest(valid_df, ["product_id"])
+def transform_products(bronze_df: DataFrame) -> SilverResult:
+    standardized_df = standardize_products(capture_raw_record(bronze_df))
+    checked = split_by_rules(standardized_df, quality_rules())
+    valid_df = dedupe_latest(checked.valid, ["product_id"])
+    return SilverResult(valid=finalize_valid(valid_df), rejected=checked.rejected)
 
 
 def main() -> None:
@@ -44,11 +64,8 @@ def main() -> None:
     logger.info("Starting transform job: bronze.products -> silver.products")
 
     try:
-        bronze_df = spark.table(table_identifier("bronze", "products"))
-        silver_df = apply_quality_checks(standardize_products(bronze_df))
-
-        ensure_namespace(spark, "silver")
-        write_iceberg_table(silver_df, "silver", "products")
+        result = transform_products(spark.table(table_identifier("bronze", "products")))
+        publish_silver(spark, "products", result, logger)
         logger.info("Completed transform job: wrote table novalake.silver.products")
     finally:
         spark.stop()

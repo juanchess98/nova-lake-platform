@@ -1,13 +1,51 @@
 """Transform bronze orders into validated silver orders."""
 
+from typing import List
+
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from core.spark import create_spark_session, ensure_namespace, get_logger, table_identifier, write_iceberg_table
-from transformations.bronze_to_silver.common import dedupe_latest
+from core.spark import create_spark_session, get_logger, table_identifier
+from transformations.bronze_to_silver.common import (
+    QualityRule,
+    SilverResult,
+    capture_raw_record,
+    combine,
+    dedupe_latest,
+    finalize_valid,
+    publish_silver,
+    reference,
+    split_by_rules,
+    with_reference_flag,
+)
 
 VALID_STATUSES = ["completed", "pending", "cancelled"]
 VALID_PAYMENT_METHODS = ["credit_card", "debit_card", "paypal", "bank_transfer", "wallet"]
+
+
+def quality_rules() -> List[QualityRule]:
+    return [
+        QualityRule("invalid_order_id", F.col("order_id").rlike(r"^ORD\d{8}$")),
+        QualityRule("invalid_customer_id", F.col("customer_id").rlike(r"^CUST\d{6}$")),
+        QualityRule("missing_order_timestamp", F.col("order_timestamp").isNotNull()),
+        QualityRule("invalid_order_status", F.col("order_status").isin(VALID_STATUSES)),
+        QualityRule("unsupported_currency", F.col("currency") == F.lit("USD")),
+        QualityRule("negative_subtotal_amount", F.col("subtotal_amount") >= 0),
+        QualityRule("negative_tax_amount", F.col("tax_amount") >= 0),
+        QualityRule("negative_shipping_amount", F.col("shipping_amount") >= 0),
+        QualityRule("invalid_payment_method", F.col("payment_method").isin(VALID_PAYMENT_METHODS)),
+        QualityRule(
+            "total_amount_mismatch",
+            F.round(F.col("subtotal_amount") + F.col("tax_amount") + F.col("shipping_amount"), 2)
+            == F.col("total_amount"),
+        ),
+    ]
+
+
+def reference_rules() -> List[QualityRule]:
+    return [
+        QualityRule("unknown_customer", reference("customer_exists")),
+    ]
 
 
 def standardize_orders(df: DataFrame) -> DataFrame:
@@ -25,24 +63,18 @@ def standardize_orders(df: DataFrame) -> DataFrame:
     )
 
 
-def apply_quality_checks(df: DataFrame) -> DataFrame:
-    valid_df = (
-        df.filter(F.col("order_id").rlike(r"^ORD\d{8}$"))
-        .filter(F.col("customer_id").rlike(r"^CUST\d{6}$"))
-        .filter(F.col("order_timestamp").isNotNull())
-        .filter(F.col("order_status").isin(VALID_STATUSES))
-        .filter(F.col("currency") == F.lit("USD"))
-        .filter(F.col("subtotal_amount") >= 0)
-        .filter(F.col("tax_amount") >= 0)
-        .filter(F.col("shipping_amount") >= 0)
-        .filter(F.col("payment_method").isin(VALID_PAYMENT_METHODS))
-        .filter(F.round(F.col("subtotal_amount") + F.col("tax_amount") + F.col("shipping_amount"), 2) == F.col("total_amount"))
+def transform_orders(bronze_df: DataFrame, silver_customers_df: DataFrame) -> SilverResult:
+    standardized_df = standardize_orders(capture_raw_record(bronze_df))
+    checked = split_by_rules(standardized_df, quality_rules())
+    deduped_df = dedupe_latest(checked.valid, ["order_id"])
+
+    flagged_df = with_reference_flag(deduped_df, silver_customers_df, "customer_id", "customer_exists")
+    referenced = split_by_rules(flagged_df, reference_rules())
+
+    return SilverResult(
+        valid=finalize_valid(referenced.valid, standardized_df.columns),
+        rejected=combine(checked, referenced),
     )
-    return dedupe_latest(valid_df, ["order_id"])
-
-
-def enforce_customer_referential_integrity(orders_df: DataFrame, customers_df: DataFrame) -> DataFrame:
-    return orders_df.join(customers_df.select("customer_id"), on="customer_id", how="inner")
 
 
 def main() -> None:
@@ -51,15 +83,11 @@ def main() -> None:
     logger.info("Starting transform job: bronze.orders -> silver.orders")
 
     try:
-        bronze_orders_df = spark.table(table_identifier("bronze", "orders"))
-        silver_customers_df = spark.table(table_identifier("silver", "customers"))
-
-        standardized_df = standardize_orders(bronze_orders_df)
-        quality_df = apply_quality_checks(standardized_df)
-        silver_df = enforce_customer_referential_integrity(quality_df, silver_customers_df)
-
-        ensure_namespace(spark, "silver")
-        write_iceberg_table(silver_df, "silver", "orders")
+        result = transform_orders(
+            spark.table(table_identifier("bronze", "orders")),
+            spark.table(table_identifier("silver", "customers")),
+        )
+        publish_silver(spark, "orders", result, logger)
         logger.info("Completed transform job: wrote table novalake.silver.orders")
     finally:
         spark.stop()
