@@ -1,125 +1,183 @@
 # NovaLake Architecture Roadmap
 
-This roadmap defines how NovaLake evolves module by module while preserving continuity from the current Module 3 baseline.
+This roadmap defines how NovaLake evolves module by module from the hardened Module 3 baseline.
+
+Direction: NovaLake becomes an **agent-operable data platform**, a local, open-source lakehouse that AI agents can build and operate safely, with deterministic pipelines and human approval as the controls. The reasons for this direction are recorded in ADR-010 (`docs/decisions.md`).
 
 ## Planning Principles
 
-- Deliver one major capability focus per module while keeping previous modules stable.
-- Preserve medallion contracts (`bronze`, `silver`, `gold`) across modules.
-- Introduce new infrastructure only when prior module value is validated.
-- Keep shared interfaces, namespaces, and table names consistent as scope expands.
+- Deliver one major capability per module while keeping previous modules stable.
+- Preserve medallion contracts (`bronze`, `silver`, `gold`) and `novalake.*` identifiers across modules.
+- Stay local-first and open source. No managed cloud services are required to run the platform.
+- Introduce a new engine or tool only when an ADR justifies the workload it serves.
+- Build the agent foundations (verification, safe sandboxes, observability, typed tools) before giving agents write access.
+- Keep modules small: each one should fit in roughly 2-4 weeks of part-time work.
 
-## Module Plan
+## What Agents Need From the Platform
+
+| Need | Platform capability | Module |
+| --- | --- | --- |
+| Verify their own work | automated tests, CI, quality checks | 3.5, 4 |
+| Know what exists | asset graph, machine-readable contracts | 4, 6 |
+| Fail safely | Nessie branches with write-audit-publish | 5 |
+| Diagnose problems | run history, rejected rows, lineage | 3.5, 4, 6 |
+| Act through bounded tools | platform MCP server with permission tiers | 7, 9 |
+| Get human approval | Git pull requests and Nessie branch merges | 9 |
+
+## Module Definition of Done
+
+Every module ships with:
+- a working local demo (scripted, repeatable)
+- at least one ADR for new technology or contract changes
+- an updated architecture document and diagram
+- automated tests that run in CI
+
+## Completed Modules
 
 ### Module 1 - Lakehouse Foundation
 
-#### Scope
-
-- local Spark + Iceberg architecture
-- deterministic synthetic commerce data generator
-- six raw operational datasets (`customers`, `products`, `orders`, `order_items`, `payments`, `shipments`)
-- full raw -> bronze -> silver -> gold batch flow
-- local warehouse storage (`data/warehouse`)
-
-#### Outcome
-
-A reproducible local lakehouse baseline with explicit medallion layering.
+Local Spark + Iceberg, a deterministic synthetic commerce generator, six raw datasets, and a full raw -> bronze -> silver -> gold batch flow.
 
 ### Module 2 - Storage Evolution
 
-#### Scope
-
-- move Iceberg table storage from local filesystem to MinIO-backed object storage
-- externalize S3-compatible endpoint, bucket, and credential configuration
-- keep Spark job contracts and medallion naming unchanged
-
-#### Outcome
-
-Compute and storage become decoupled while pipelines remain behaviorally consistent.
+Iceberg warehouse moved to MinIO object storage via S3A. Compute and storage are decoupled.
 
 ### Module 3 - Catalog & Metadata Foundation
 
-#### Scope
+Project Nessie is the dedicated Iceberg catalog. The hardening pass centralized Spark catalog configuration in `core/config.py` and strengthened health checks.
 
-- introduce Project Nessie as the dedicated Iceberg catalog
-- decouple metadata management from the physical warehouse path
-- keep MinIO as the storage backend and Spark as the compute engine
-- preserve existing `novalake.bronze`, `novalake.silver`, and `novalake.gold` contracts
+Status: completed baseline
 
-#### Outcome
+## Planned Modules
 
-NovaLake gains a dedicated metadata layer that aligns the platform with modern lakehouse architecture.
-
-Hardening baseline:
-- shared Spark config is the source of truth for Nessie + Iceberg + S3A runtime settings
-- local validation explicitly covers Nessie reachability, namespace visibility, and a representative Gold query
-- local Nessie durability remains a conscious dev-mode tradeoff rather than an implicit platform guarantee
-
-Status: current hardened baseline
-
-### Module 4 - CDC Ingestion
+### Module 3.5 - Agent-Ready Baseline
 
 #### Scope
 
-- introduce PostgreSQL change data capture ingestion
-- support incremental bronze updates from operational systems
-- add ingestion observability for offsets, lag, and failures
+- align `sql/postgres_init` with the `metadata/datasets.yaml` contract (identifier formats and column names) ahead of CDC
+- persist the Nessie version store in the existing PostgreSQL service (JDBC) so catalog state survives restarts consistently with MinIO data
+- send rows that fail Silver checks to quarantine tables (with a rejection reason) instead of dropping them silently, and log reject counts
+- add transformation and data-quality tests that run on a local Spark session against small fixtures
+- add GitHub Actions CI (`pytest`, `ruff`)
+- add a `CLAUDE.md` describing repository conventions, commands, and boundaries for coding agents
+- clean up stale artifacts (`notebooks/Untitled.ipynb`, Module 1 labels in requirements and metadata)
 
 #### Outcome
 
-NovaLake moves from batch snapshot ingestion toward operational-source continuity, building on the cleaned Module 3 separation between compute, storage, and catalog.
+The repository can verify itself. Both humans and coding agents get fast, deterministic feedback on every change.
 
-### Module 5 - Streaming Analytics
+### Module 4 - Asset-Based Orchestration (Dagster)
 
 #### Scope
 
-- introduce stream and micro-batch processing for selected entities and KPIs
-- extend existing medallion layers to lower-latency use cases
-- support near-real-time analytical data products
+- model each bronze, silver, and gold table as a Dagster software-defined asset
+- express Silver/Gold quality rules as Dagster asset checks
+- replace the sequential Makefile and script orchestration for pipeline runs
+- keep existing job logic reusable from both Dagster and the CLI
+
+#### Why Dagster
+
+An asset graph gives agents a machine-readable model of what exists, what depends on what, and what failed. Run history and asset checks become the first observability surface.
 
 #### Outcome
 
-Platform supports both batch and streaming analytics patterns.
+Pipelines are orchestrated as a dependency graph with run history and quality status per asset.
 
-### Module 6 - Metadata-Driven Pipelines
+### Module 5 - Open Catalog, Write-Audit-Publish, and a Second Engine
 
 #### Scope
 
-- drive ingestion and transformation behavior from metadata
-- reduce hardcoded table orchestration and configuration drift
-- improve maintainability as dataset count grows
+- switch Spark from the Nessie-native client to Nessie's Iceberg REST catalog endpoint
+- upgrade Iceberg to a current 1.x release
+- implement write-audit-publish: each pipeline run writes to a Nessie branch, validates, and merges to `main` only if checks pass
+- add DuckDB as a second engine, reading the same Iceberg tables through the REST catalog
+
+#### Engine Roles
+
+- Spark: heavy batch processing, `MERGE INTO`, and later CDC/streaming writes
+- DuckDB: interactive queries, fast tests, and the read path for agents (no cluster required)
 
 #### Outcome
 
-Pipeline behavior becomes more dynamic and easier to scale.
+NovaLake becomes multi-engine over one open catalog, and every write happens in an isolated branch that can be audited before publication.
 
-### Module 7 - Metadata Intelligence
+### Module 6 - Data Contracts and Lineage
 
 #### Scope
 
-- formalize data contracts and quality expectations
-- add lineage, ownership, and discoverability metadata
-- raise governance and trust as first-class platform capabilities
+- make `metadata/datasets.yaml` the driver for Bronze ingestion and baseline quality rules
+- version contracts and validate schema changes against them in CI
+- emit OpenLineage events and visualize them in Marquez
+- record ownership and freshness expectations per dataset
+- ADR: evaluate a SQL modeling layer (dbt vs SQLMesh) for Gold transformations
 
 #### Outcome
 
-Metadata evolves from configuration into an active control plane.
+Metadata stops being only documentation and becomes the specification that pipelines and agents rely on.
 
-### Module 8 - AI Copilot
+### Module 7 - Platform MCP Server and Read-Only Agent Operator
 
 #### Scope
 
-- add AI-assisted platform operations and analytical guidance
-- enable guided diagnostics, metadata-aware exploration, and developer acceleration
-- keep human review and deterministic pipeline logic as controls
+- build a NovaLake MCP server exposing typed tools, for example:
+  - `list_datasets`, `describe_dataset` (contracts and schema)
+  - `get_lineage`
+  - `get_run_status`, `get_asset_checks`
+  - `run_quality_check`
+  - `query` (read-only, via DuckDB)
+- an agent workflow that diagnoses failed runs and explains root causes
+- fault-injection scenarios (schema drift, bad records, missing files, broken references) with an evaluation harness that scores agent diagnoses
 
 #### Outcome
 
-A practical AI layer improves platform productivity without displacing engineering discipline.
+Agents can observe and explain the platform through bounded tools. Their usefulness is measured, not assumed.
+
+### Module 8 - CDC Ingestion
+
+#### Scope
+
+- PostgreSQL -> Debezium -> Kafka (KRaft mode) -> incremental Bronze with Iceberg `MERGE INTO`
+- incremental Silver processing from Bronze changes
+- observability for offsets, lag, and failures exposed through Dagster and the MCP server
+
+#### Outcome
+
+NovaLake moves from batch snapshots to operational-source continuity, with ingestion health visible to humans and agents.
+
+### Module 9 - Agent Builder and Operator (Write Access)
+
+#### Scope
+
+- branch-scoped write tools: agents work only in their own Nessie branch and Git branch
+- agent-proposed fixes for failed runs: diagnose, patch, validate in a branch, open a pull request
+- agent-built data products: from a contract specification to pipeline, tests, and a pull request
+- human approval remains required to merge code and publish Nessie branches
+- extend the evaluation harness to score proposed fixes and generated products
+
+#### Outcome
+
+Agents build and operate parts of the platform under explicit guardrails. Humans keep final authority.
+
+### Module 10 - Streaming Analytics (Optional)
+
+#### Scope
+
+- micro-batch or streaming processing for selected KPIs on top of the CDC feed
+- near-real-time Gold data products
+
+#### Outcome
+
+The platform supports both batch and low-latency analytical patterns.
+
+## Open Decisions
+
+- Object storage: the MinIO community distribution changed in 2025. Keep the pinned image for now, and evaluate SeaweedFS or Garage only if maintenance becomes a problem.
+- Spark 4.x upgrade: deferred until the Iceberg and Nessie integrations used by NovaLake are confirmed stable on it.
+- SQL modeling layer: decided in Module 6.
 
 ## Cross-Module Continuity
 
 - Medallion layering remains the core data contract.
-- Object storage remains the physical table storage layer after Module 2.
+- Object storage remains the physical table storage layer.
 - Shared utilities (`core/config.py`, `core/spark.py`) remain the main evolution seam.
-- ADRs in `docs/decisions.md` continue recording architecture decisions at each stage.
+- ADRs in `docs/decisions.md` record every architecture decision.

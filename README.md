@@ -1,8 +1,8 @@
 # NovaLake Platform
 
-NovaLake is a modular lakehouse platform that demonstrates how a modern data platform evolves module by module.
+NovaLake is a modular, local-first lakehouse platform that demonstrates how a modern data platform evolves module by module, toward an **agent-operable data platform** that AI agents can build and operate safely under human control (see ADR-010 and `docs/roadmap.md`).
 
-**Current baseline:** Module 3 - Catalog & Metadata Foundation, hardened for the Module 4 handoff.
+**Current baseline:** Module 3 - Catalog & Metadata Foundation, hardened. Next: Module 3.5 - Agent-Ready Baseline.
 
 ## Module 3 Deliverables
 
@@ -25,7 +25,7 @@ MinIO and Nessie are now part of the local platform runtime. Kafka, Debezium, an
 
 ## Module 3 Hardening Pass
 
-This pass does not redesign Module 3. It strengthens the existing baseline so CDC-focused Module 4 work starts from a cleaner operating model:
+This pass does not redesign Module 3. It strengthens the existing baseline so the next modules start from a cleaner operating model:
 
 - shared Spark runtime configuration now reflects Nessie as the real catalog backend
 - the notebook lab now derives Iceberg + Nessie + S3A settings from the same shared Python config used by Spark jobs and SQL helpers
@@ -333,8 +333,13 @@ If you want the shortest safe sequence:
 - Module 1: Lakehouse Foundation
 - Module 2: Storage Evolution
 - Module 3: Catalog & Metadata Foundation (current baseline)
-- Module 4: CDC Ingestion
-- Module 5: Streaming Analytics
-- Module 6: Metadata-Driven Pipelines
-- Module 7: Metadata Intelligence
-- Module 8: AI Copilot
+- Module 3.5: Agent-Ready Baseline (CI, data tests, quarantine tables, persistent catalog)
+- Module 4: Asset-Based Orchestration (Dagster)
+- Module 5: Open Catalog, Write-Audit-Publish, and DuckDB as a second engine
+- Module 6: Data Contracts and Lineage
+- Module 7: Platform MCP Server and Read-Only Agent Operator
+- Module 8: CDC Ingestion
+- Module 9: Agent Builder and Operator (write access with human approval)
+- Module 10: Streaming Analytics (optional)
+
+Details and rationale: `docs/roadmap.md` and ADR-010 in `docs/decisions.md`.

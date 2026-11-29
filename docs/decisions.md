@@ -132,7 +132,7 @@ Start ingestion from local CSV datasets while including PostgreSQL service as ne
 
 ### Follow-up
 
-Add object storage in Module 2, then CDC via Debezium in Module 3.
+Add object storage in Module 2. CDC via Debezium was later rescheduled: see ADR-010 and `docs/roadmap.md`.
 
 ## ADR-005: Pre-Bundle Iceberg Runtime in Custom Spark Image
 
@@ -296,3 +296,49 @@ Make `core/config.py` the shared source of truth for Module 3 Spark catalog sett
 ### Follow-up
 
 Reassess the CLI-specific Hive suppression rule if NovaLake later standardizes on a different interactive SQL entrypoint or adds stronger automated environment validation.
+
+## ADR-010: Reorient the Roadmap Toward an Agent-Operable Data Platform
+
+- Status: Accepted
+- Date: 2026-11-29
+
+### Context
+
+The original roadmap placed AI at the end (Module 8 - AI Copilot), after CDC, streaming, and metadata work. Since then, AI agents have become practical builders and operators of software and data systems. They are only useful and safe when the platform gives them ways to verify their work, isolated environments to fail in, observable state, typed tools, and human approval gates. NovaLake has the right foundation (Iceberg tables and a Nessie catalog with branches), but it has no CI, no data tests, no orchestrator, no lineage, and rows that fail quality checks are dropped silently.
+
+NovaLake is a portfolio and learning project. It must stay local-first and open source to avoid cloud costs. Multiple engines are acceptable when each one is justified by a workload.
+
+### Decision
+
+Make "agent-operable data platform" the guiding direction, and reorder the roadmap so that agent foundations come before agent features and before the heaviest infrastructure:
+
+1. Module 3.5 - Agent-ready baseline (CI, data tests, quarantine tables, persistent Nessie, contract alignment, `CLAUDE.md`)
+2. Module 4 - Asset-based orchestration with Dagster
+3. Module 5 - Iceberg REST catalog, write-audit-publish with Nessie branches, and DuckDB as a second engine
+4. Module 6 - Data contracts and lineage (OpenLineage + Marquez)
+5. Module 7 - Platform MCP server and read-only agent operator, with fault-injection evaluations
+6. Module 8 - CDC ingestion (Debezium + Kafka)
+7. Module 9 - Agent builder and operator with branch-scoped write access and human approval
+8. Module 10 - Streaming analytics (optional)
+
+### Alternatives Considered
+
+- Keep the original order (CDC -> streaming -> metadata -> AI copilot)
+- Add an AI chat assistant on top of the current platform without new foundations
+- Move to a managed cloud lakehouse with built-in AI features
+
+### Consequences
+
+- Positive:
+  - Each module adds a capability agents need (verification, sandboxing, observability, tools) before agents get write access
+  - Nessie branching, already in place, becomes the safety mechanism for agent and pipeline writes
+  - The multi-engine design (Spark for heavy writes, DuckDB for reads and agents) mirrors commercial lakehouse platforms while staying local
+  - A clearer portfolio story with measurable agent evaluations
+- Negative:
+  - CDC and streaming, common in data engineering job requirements, arrive later
+  - Adds Dagster, DuckDB, Marquez, and an MCP server to the local stack over time
+  - Agent tooling and evaluation conventions are still changing quickly and may need revisiting
+
+### Follow-up
+
+Write separate ADRs for Dagster adoption (Module 4), the REST catalog and write-audit-publish (Module 5), the SQL modeling layer (Module 6), and MCP tool permission tiers (Module 7).
