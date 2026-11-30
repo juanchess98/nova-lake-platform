@@ -234,3 +234,27 @@ def test_quarantine_shape(bronze):
     assert REJECTION_REASONS_COLUMN in quarantine_df.columns
     assert RAW_RECORD_COLUMN in quarantine_df.columns
     assert not [column for column in quarantine_df.columns if column.startswith("_ref_")]
+
+
+def test_contract_rules_reject_with_generated_names(bronze, silver_customers):
+    # Rules come from metadata/datasets.yaml: allowed_values -> invalid_<col>, a non-nullable column without
+    # a value rule -> missing_<col>.
+    orders = bronze(ORDER_COLUMNS, [order(order_id="ORD00000002", currency="EUR")])
+    customers = bronze(CUSTOMER_COLUMNS, [customer(customer_id="CUST000002", first_name=None)])
+
+    assert reasons_by_id(transform_orders(orders, silver_customers).rejected, "order_id") == {
+        "ORD00000002": ["invalid_currency"]
+    }
+    assert reasons_by_id(transform_customers(customers).rejected, "customer_id") == {
+        "CUST000002": ["missing_first_name"]
+    }
+
+
+def test_silver_output_matches_the_contract_schema(bronze, silver_customers):
+    from core.contracts import load_contract
+    from core.quality import matches_schema
+
+    valid = transform_orders(bronze(ORDER_COLUMNS, [order()]), silver_customers).valid
+
+    result = matches_schema(load_contract().entities["orders"].schema).run(valid)
+    assert result.passed, result.metadata

@@ -10,8 +10,9 @@ This page is the architecture entry point for NovaLake.
 - Module 3.5 formal architecture: `docs/architecture/module_03_5_agent_ready_baseline.md`
 - Module 4 formal architecture: `docs/architecture/module_04_asset_orchestration.md`
 - Module 5 formal architecture: `docs/architecture/module_05_wap_and_duckdb.md`
+- Module 6 formal architecture: `docs/architecture/module_06_contracts_and_lineage.md`
 
-Module 5 (Open Catalog, Write-Audit-Publish, and DuckDB) is the current baseline of the project.
+Module 6 (Data Contracts and Lineage) is the current baseline of the project.
 
 Rendered diagram references:
 - Module 1 diagram: `docs/diagrams/module-1.png`

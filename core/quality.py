@@ -81,6 +81,45 @@ def has_columns(columns: Sequence[str]) -> DataCheck:
     return DataCheck("has_contract_columns", "Every column in the dataset contract is present.", evaluate)
 
 
+def no_unexpected_columns(columns: Sequence[str]) -> DataCheck:
+    """WARN when a source adds columns the contract does not know. Technical columns (``_*``) are ignored."""
+    expected = set(columns)
+
+    def evaluate(df: DataFrame) -> Evaluation:
+        unexpected = [column for column in df.columns if column not in expected and not column.startswith("_")]
+        return not unexpected, {"unexpected_columns": unexpected}
+
+    return DataCheck(
+        "no_unexpected_columns",
+        "The source has no columns beyond the dataset contract (new columns need a contract change).",
+        evaluate,
+        WARN,
+    )
+
+
+def matches_schema(schema: Dict[str, str]) -> DataCheck:
+    """Every contract column exists with the contract type. Technical columns (``_*``) may be added."""
+    expected = dict(schema)
+
+    def evaluate(df: DataFrame) -> Evaluation:
+        actual = {field.name: field.dataType.simpleString() for field in df.schema.fields}
+        missing = [column for column in expected if column not in actual]
+        mismatched = {
+            column: f"expected {kind}, got {actual[column]}"
+            for column, kind in expected.items()
+            if column in actual and actual[column] != kind
+        }
+        unexpected = [column for column in actual if column not in expected and not column.startswith("_")]
+        passed = not missing and not mismatched and not unexpected
+        return passed, {"missing_columns": missing, "type_mismatches": mismatched, "unexpected_columns": unexpected}
+
+    return DataCheck(
+        "matches_contract_schema",
+        "Columns and types match metadata/datasets.yaml (technical _ columns allowed).",
+        evaluate,
+    )
+
+
 def rows_satisfy(name: str, description: str, condition: Callable[[], Column], severity: str = ERROR) -> DataCheck:
     """Every row must satisfy ``condition``. NULL counts as a failure.
 

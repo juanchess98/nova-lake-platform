@@ -1,17 +1,40 @@
-version: 1
-owner: novalake-platform
-module: module-3.5-agent-ready-baseline
+# NovaLake data contract (ADR-014). The pipeline reads it; it is not only documentation:
+# - entities: Bronze ingestion (source file, expected columns), Silver schema checks, and the baseline
+#   Silver quality rules generated from column constraints (see core/contracts.py for the rule names);
+# - data_products: Gold schemas, grain (uniqueness check), descriptions;
+# - owner and freshness: Dagster asset owners and freshness policies.
+# Versioning: each entity and data product has a semantic version. scripts/check_contract.py (run in CI)
+# fails when a breaking change (removed column, changed type or nullability, changed key or grain) does
+# not bump the major version, or when an added column does not bump at least the minor version.
+format_version: 2
+owner: team:novalake-platform
+module: module-6-contracts-and-lineage
+
+defaults:
+  # The pipeline is scheduled daily at 06:00 UTC: warn after one missed run, fail after two.
+  freshness:
+    warn_after_hours: 26
+    fail_after_hours: 50
+
+value_sets:
+  countries: &countries [US, CA, MX, CO, ES, BR, AR, CL]
+  currencies: &currencies [USD]
+  payment_methods: &payment_methods [credit_card, debit_card, paypal, bank_transfer, wallet]
 
 entities:
   customers:
+    version: 1.0.0
     description: Customer master profiles from the synthetic commerce data generator.
     source_layer: raw
     file_path: data/raw/customers.csv
     primary_key: customer_id
+    unique_keys:
+      - [email]
     columns:
       - name: customer_id
         type: string
         nullable: false
+        pattern: '^CUST\d{6}$'
       - name: email
         type: string
         nullable: false
@@ -24,6 +47,7 @@ entities:
       - name: country
         type: string
         nullable: false
+        allowed_values: *countries
       - name: city
         type: string
         nullable: false
@@ -33,11 +57,13 @@ entities:
       - name: customer_segment
         type: string
         nullable: false
+        allowed_values: [Standard, Premium, VIP]
       - name: is_active
         type: boolean
         nullable: false
 
   products:
+    version: 1.0.0
     description: Product catalog with pricing and product classification metadata.
     source_layer: raw
     file_path: data/raw/products.csv
@@ -46,12 +72,14 @@ entities:
       - name: product_id
         type: string
         nullable: false
+        pattern: '^PROD\d{6}$'
       - name: product_name
         type: string
         nullable: false
       - name: category
         type: string
         nullable: false
+        allowed_values: [Electronics, Home, Fashion, Sports, Beauty, Books, Toys]
       - name: subcategory
         type: string
         nullable: false
@@ -61,9 +89,11 @@ entities:
       - name: unit_price
         type: decimal(12,2)
         nullable: false
+        exclusive_minimum: 0
       - name: cost
         type: decimal(12,2)
         nullable: false
+        exclusive_minimum: 0
       - name: created_at
         type: timestamp
         nullable: false
@@ -72,6 +102,7 @@ entities:
         nullable: false
 
   orders:
+    version: 1.0.0
     description: Order headers with customer reference and monetary fields.
     source_layer: raw
     file_path: data/raw/orders.csv
@@ -82,35 +113,44 @@ entities:
       - name: order_id
         type: string
         nullable: false
+        pattern: '^ORD\d{8}$'
       - name: customer_id
         type: string
         nullable: false
+        pattern: '^CUST\d{6}$'
       - name: order_timestamp
         type: timestamp
         nullable: false
       - name: order_status
         type: string
         nullable: false
+        allowed_values: [completed, pending, cancelled]
       - name: currency
         type: string
         nullable: false
+        allowed_values: *currencies
       - name: subtotal_amount
         type: decimal(12,2)
         nullable: false
+        minimum: 0
       - name: tax_amount
         type: decimal(12,2)
         nullable: false
+        minimum: 0
       - name: shipping_amount
         type: decimal(12,2)
         nullable: false
+        minimum: 0
       - name: total_amount
         type: decimal(12,2)
         nullable: false
       - name: payment_method
         type: string
         nullable: false
+        allowed_values: *payment_methods
 
   order_items:
+    version: 1.0.0
     description: Product-level order lines used to construct order subtotals.
     source_layer: raw
     file_path: data/raw/order_items.csv
@@ -122,26 +162,34 @@ entities:
       - name: order_item_id
         type: string
         nullable: false
+        pattern: '^ITEM\d{8}$'
       - name: order_id
         type: string
         nullable: false
+        pattern: '^ORD\d{8}$'
       - name: product_id
         type: string
         nullable: false
+        pattern: '^PROD\d{6}$'
       - name: quantity
         type: int
         nullable: false
+        minimum: 1
+        maximum: 5
       - name: unit_price
         type: decimal(12,2)
         nullable: false
+        exclusive_minimum: 0
       - name: discount_amount
         type: decimal(12,2)
         nullable: false
+        minimum: 0
       - name: line_total
         type: decimal(12,2)
         nullable: false
 
   payments:
+    version: 1.0.0
     description: Payment attempt/execution records associated with orders.
     source_layer: raw
     file_path: data/raw/payments.csv
@@ -152,26 +200,33 @@ entities:
       - name: payment_id
         type: string
         nullable: false
+        pattern: '^PAY\d{8}$'
       - name: order_id
         type: string
         nullable: false
+        pattern: '^ORD\d{8}$'
       - name: payment_timestamp
         type: timestamp
         nullable: false
       - name: payment_method
         type: string
         nullable: false
+        allowed_values: *payment_methods
       - name: payment_status
         type: string
         nullable: false
+        allowed_values: [paid, pending, failed]
       - name: payment_amount
         type: decimal(12,2)
         nullable: false
+        minimum: 0
       - name: currency
         type: string
         nullable: false
+        allowed_values: *currencies
 
   shipments:
+    version: 1.0.0
     description: Shipment lifecycle records for order fulfillment and delivery monitoring.
     source_layer: raw
     file_path: data/raw/shipments.csv
@@ -182,9 +237,11 @@ entities:
       - name: shipment_id
         type: string
         nullable: false
+        pattern: '^SHP\d{8}$'
       - name: order_id
         type: string
         nullable: false
+        pattern: '^ORD\d{8}$'
       - name: shipment_timestamp
         type: timestamp
         nullable: false
@@ -194,9 +251,102 @@ entities:
       - name: shipment_status
         type: string
         nullable: false
+        allowed_values: [shipped, delivered, delayed]
       - name: carrier
         type: string
         nullable: false
+        allowed_values: [DHL, FedEx, UPS, USPS, Servientrega, Correos]
       - name: shipping_country
         type: string
         nullable: false
+        allowed_values: *countries
+
+# Gold data products. Types are Spark types as written by the transformations/silver_to_gold builders;
+# the technical _processed_timestamp column is not part of the contract.
+data_products:
+  daily_revenue:
+    version: 1.0.0
+    description: Completed-order revenue per day and currency.
+    grain: [order_date, currency]
+    columns:
+      - {name: order_date, type: date, nullable: false}
+      - {name: currency, type: string, nullable: false}
+      - {name: daily_revenue, type: "decimal(23,2)", nullable: false}
+      - {name: order_count, type: bigint, nullable: false}
+      - {name: avg_order_value, type: "decimal(13,2)", nullable: false}
+
+  sales_by_country:
+    version: 1.0.0
+    description: Completed-order revenue per day, customer country, and currency.
+    grain: [order_date, country, currency]
+    columns:
+      - {name: order_date, type: date, nullable: false}
+      - {name: country, type: string, nullable: false}
+      - {name: currency, type: string, nullable: false}
+      - {name: order_count, type: bigint, nullable: false}
+      - {name: gross_revenue, type: "decimal(23,2)", nullable: false}
+      - {name: avg_order_value, type: "decimal(13,2)", nullable: false}
+
+  top_products:
+    version: 1.0.0
+    description: Top products by completed-order revenue.
+    grain: [product_id, currency]
+    columns:
+      - {name: product_id, type: string, nullable: false}
+      - {name: product_name, type: string, nullable: false}
+      - {name: category, type: string, nullable: false}
+      - {name: subcategory, type: string, nullable: false}
+      - {name: brand, type: string, nullable: false}
+      - {name: currency, type: string, nullable: false}
+      - {name: units_sold, type: bigint, nullable: false}
+      - {name: product_revenue, type: "decimal(23,2)", nullable: false}
+      - {name: orders_count, type: bigint, nullable: false}
+      - {name: revenue_rank, type: int, nullable: false}
+
+  customer_revenue:
+    version: 1.0.0
+    description: Lifetime completed-order revenue per customer and currency.
+    grain: [customer_id, currency]
+    columns:
+      - {name: customer_id, type: string, nullable: false}
+      - {name: email, type: string, nullable: false}
+      - {name: first_name, type: string, nullable: false}
+      - {name: last_name, type: string, nullable: false}
+      - {name: country, type: string, nullable: false}
+      - {name: customer_segment, type: string, nullable: false}
+      - {name: is_active, type: boolean, nullable: false}
+      - {name: currency, type: string, nullable: false}
+      - {name: completed_orders, type: bigint, nullable: false}
+      - {name: lifetime_revenue, type: "decimal(23,2)", nullable: false}
+      - {name: avg_order_value, type: "decimal(13,2)", nullable: false}
+      - {name: last_order_timestamp, type: timestamp, nullable: false}
+
+  payment_success_rate:
+    version: 1.0.0
+    description: Payment attempts and success rate per day, method, and currency.
+    grain: [payment_date, payment_method, currency]
+    columns:
+      - {name: payment_date, type: date, nullable: false}
+      - {name: payment_method, type: string, nullable: false}
+      - {name: currency, type: string, nullable: false}
+      - {name: attempt_count, type: bigint, nullable: false}
+      - {name: success_count, type: bigint, nullable: false}
+      - {name: failed_count, type: bigint, nullable: false}
+      - {name: pending_count, type: bigint, nullable: false}
+      - {name: attempted_amount, type: "decimal(23,2)", nullable: false}
+      - {name: success_rate, type: double, nullable: false}
+
+  shipment_delivery_summary:
+    version: 1.0.0
+    description: Shipment counts, delivery rate, and delivery time per day, country, and carrier.
+    grain: [shipment_date, shipping_country, carrier]
+    columns:
+      - {name: shipment_date, type: date, nullable: false}
+      - {name: shipping_country, type: string, nullable: false}
+      - {name: carrier, type: string, nullable: false}
+      - {name: shipment_count, type: bigint, nullable: false}
+      - {name: delivered_count, type: bigint, nullable: false}
+      - {name: in_transit_count, type: bigint, nullable: false}
+      - {name: delayed_count, type: bigint, nullable: false}
+      - {name: avg_delivery_hours, type: double, nullable: true}
+      - {name: delivery_rate, type: double, nullable: false}

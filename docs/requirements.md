@@ -130,3 +130,25 @@ Published tables (and any branch) must be queryable read-only from an engine tha
 ### NFR-12 Open Catalog Protocol
 
 Engines must reach the catalog through the Iceberg REST protocol, so adding an engine needs configuration only.
+
+## Module 6 Additions
+
+### FR-14 Contract-Driven Pipeline
+
+The data contract must drive Bronze ingestion (source file and expected columns), the baseline Silver record rules, and the schema checks of Silver and Gold tables. A table that does not match its contract schema must block downstream assets.
+
+### FR-15 Contract Versioning
+
+Each dataset in the contract must have a semantic version. A breaking schema change (removed column, changed type or nullability, changed key or grain) must not merge without a major version bump, and an added column without at least a minor bump.
+
+### FR-16 Lineage Events
+
+Every job must report what it read and wrote in an open lineage format, with the written schema, row count, table version, and check results, linked to the orchestrator run that started it.
+
+### NFR-13 Ownership and Freshness
+
+Every dataset must declare an owner and freshness expectations, and the orchestrator must evaluate them.
+
+### NFR-14 Lineage Is Non-Blocking
+
+Lineage delivery must never fail or noticeably slow a job.

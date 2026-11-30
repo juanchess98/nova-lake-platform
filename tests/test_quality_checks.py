@@ -61,6 +61,28 @@ def test_has_columns_lists_missing_columns(spark):
     assert result.metadata == {"missing_columns": ["email"]}
 
 
+def test_matches_schema_reports_missing_mismatched_and_unexpected_columns(spark):
+    df = spark.createDataFrame([("a", 1.5, "x", "t")], "id string, amount double, extra string, _meta string")
+
+    result = quality.matches_schema({"id": "string", "amount": "decimal(12,2)", "gone": "date"}).run(df)
+
+    assert not result.passed and result.severity == quality.ERROR
+    assert result.metadata == {
+        "missing_columns": ["gone"],
+        "type_mismatches": {"amount": "expected decimal(12,2), got double"},
+        "unexpected_columns": ["extra"],
+    }
+
+
+def test_no_unexpected_columns_warns_on_new_source_columns(spark):
+    df = spark.createDataFrame([("a", "b", "t")], "customer_id string, loyalty_tier string, _source_file string")
+
+    result = quality.no_unexpected_columns(["customer_id"]).run(df)
+
+    assert not result.passed and result.severity == quality.WARN
+    assert result.metadata == {"unexpected_columns": ["loyalty_tier"]}
+
+
 def test_bronze_contract_check_detects_schema_drift(spark):
     drifted = spark.createDataFrame([("CUST000001", "a@example.com")], "customer_id string, mail string")
     check = next(c for c in table_spec("bronze", "customers").checks if c.name == "has_contract_columns")

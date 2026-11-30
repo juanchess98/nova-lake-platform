@@ -96,6 +96,8 @@ services:
       PYTHONPATH: /opt/novalake
       PYSPARK_PYTHON: /opt/venv/bin/python
       PYSPARK_DRIVER_PYTHON: /opt/venv/bin/python
+      # Module 6: direct CLI runs (run_job bronze|silver|gold) also report lineage to Marquez.
+      NOVALAKE_LINEAGE_URL: ${NOVALAKE_LINEAGE_URL-http://marquez:5000}
     command:
       [
         "/opt/spark/bin/spark-class",
@@ -163,6 +165,8 @@ services:
         condition: service_started
     environment:
       PYTHONPATH: /opt/novalake:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
+      # Module 6 (ADR-015): jobs started by Dagster send OpenLineage events here. Empty disables lineage.
+      NOVALAKE_LINEAGE_URL: ${NOVALAKE_LINEAGE_URL-http://marquez:5000}
     entrypoint:
       - /bin/bash
       - -c
@@ -183,6 +187,60 @@ services:
       - -c
       - python -m orchestration.bootstrap_storage && exec dagster-daemon run -w orchestration/workspace.yaml
     ports: []
+
+  # Module 6 (ADR-015): Marquez stores OpenLineage events (API :5000) and shows the lineage graph (UI :3001).
+  # Its database lives in the NovaLake Postgres service and is created at startup, like Dagster's.
+  marquez-db-init:
+    image: novalake/dagster:1.13.31
+    container_name: novalake-marquez-db-init
+    env_file:
+      - ../.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      dagster-webserver:
+        condition: service_started
+    environment:
+      PYTHONPATH: /opt/novalake
+    entrypoint: ["python", "-m", "orchestration.bootstrap_storage", "marquez"]
+    volumes:
+      - ../:/opt/novalake
+    working_dir: /opt/novalake
+    restart: "no"
+
+  marquez:
+    image: marquezproject/marquez:0.51.1
+    container_name: novalake-marquez
+    env_file:
+      - ../.env
+    depends_on:
+      marquez-db-init:
+        condition: service_completed_successfully
+    environment:
+      MARQUEZ_CONFIG: /opt/novalake/marquez.yml
+      MARQUEZ_PORT: "5000"
+      MARQUEZ_ADMIN_PORT: "5001"
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      MARQUEZ_DB: marquez
+    ports:
+      - "5000:5000"
+      - "5001:5001"
+    volumes:
+      - ./marquez/marquez.yml:/opt/novalake/marquez.yml:ro
+
+  marquez-web:
+    image: marquezproject/marquez-web:0.51.1
+    container_name: novalake-marquez-web
+    depends_on:
+      - marquez
+    environment:
+      MARQUEZ_HOST: marquez
+      MARQUEZ_PORT: "5000"
+      WEB_PORT: "3001"
+      REACT_APP_ADVANCED_SEARCH: "false"
+    ports:
+      - "3001:3001"
 
   notebook-lab:
     build:

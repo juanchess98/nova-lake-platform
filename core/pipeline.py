@@ -5,21 +5,20 @@ This module is the single description of the pipeline graph. The Dagster definit
 ``tests/test_pipeline_registry.py`` verifies that every job reads exactly the tables declared.
 
 It has no Dagster dependency, so CLI runs, tests, and agents can read it directly.
+
+Module 6 (ADR-014): table descriptions, keys, schemas, owners, and freshness come from the data contract
+(``core/contracts.py``). Only the graph (which script reads what) and the Gold KPI checks are declared here.
 """
 
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Tuple
-
-import yaml
+from typing import List, Optional, Tuple
 
 from core import quality
 from core.config import PROJECT_ROOT, QUARANTINE_NAMESPACE
+from core.contracts import Dataset, Freshness, load_contract
 
-CONTRACT_PATH = PROJECT_ROOT / "metadata" / "datasets.yaml"
-
-ENTITIES = ("customers", "products", "orders", "order_items", "payments", "shipments")
+ENTITIES: Tuple[str, ...] = tuple(load_contract().entities)
 
 
 @dataclass(frozen=True)
@@ -28,6 +27,9 @@ class TableSpec:
     name: str
     description: str
     checks: Tuple[quality.DataCheck, ...]
+    owner: str = ""
+    freshness: Optional[Freshness] = None
+    contract_version: str = ""
 
     @property
     def key(self) -> str:
@@ -46,36 +48,43 @@ class JobSpec:
         return PROJECT_ROOT / self.script
 
 
-@lru_cache(maxsize=1)
-def load_contract() -> Dict:
-    with CONTRACT_PATH.open(encoding="utf-8") as handle:
-        return yaml.safe_load(handle)["entities"]
+def _table(layer: str, dataset: Dataset, description: str, checks: Tuple[quality.DataCheck, ...]) -> TableSpec:
+    return TableSpec(layer, dataset.name, description, checks, dataset.owner, dataset.freshness, dataset.version)
 
 
 def _bronze(entity: str) -> TableSpec:
-    columns = [column["name"] for column in load_contract()[entity]["columns"]]
-    return TableSpec(
+    dataset = load_contract().entities[entity]
+    return _table(
         "bronze",
-        entity,
-        f"Raw {entity} as loaded from data/raw/{entity}.csv, plus ingestion metadata.",
-        (quality.not_empty(), quality.has_columns(columns)),
+        dataset,
+        f"Raw {entity} as loaded from {dataset.file_path} (all columns as strings), plus ingestion metadata.",
+        (
+            quality.not_empty(),
+            quality.has_columns(dataset.column_names),
+            quality.no_unexpected_columns(dataset.column_names),
+        ),
     )
 
 
-def _silver(entity: str, *extra_checks: quality.DataCheck) -> TableSpec:
-    primary_key = load_contract()[entity]["primary_key"]
-    return TableSpec(
+def _silver(entity: str) -> TableSpec:
+    dataset = load_contract().entities[entity]
+    return _table(
         "silver",
-        entity,
-        f"Validated, standardized, deduplicated {entity}.",
-        (quality.not_empty(), quality.unique(primary_key), *extra_checks),
+        dataset,
+        f"{dataset.description} Validated, standardized, and deduplicated.",
+        (
+            quality.not_empty(),
+            quality.unique(*dataset.key),
+            *(quality.unique(*columns) for columns in dataset.unique_keys),
+            quality.matches_schema(dataset.schema),
+        ),
     )
 
 
 def _quarantine(entity: str) -> TableSpec:
-    return TableSpec(
+    return _table(
         QUARANTINE_NAMESPACE,
-        entity,
+        load_contract().entities[entity],
         f"{entity} records rejected by Silver quality rules, with _rejection_reasons and _raw_record.",
         (
             quality.is_empty(
@@ -86,8 +95,14 @@ def _quarantine(entity: str) -> TableSpec:
     )
 
 
-def _gold(name: str, description: str, grain: Tuple[str, ...], *row_checks: quality.DataCheck) -> TableSpec:
-    return TableSpec("gold", name, description, (quality.not_empty(), quality.unique(*grain), *row_checks))
+def _gold(name: str, *row_checks: quality.DataCheck) -> TableSpec:
+    dataset = load_contract().data_products[name]
+    return _table(
+        "gold",
+        dataset,
+        dataset.description,
+        (quality.not_empty(), quality.unique(*dataset.key), quality.matches_schema(dataset.schema), *row_checks),
+    )
 
 
 def _bronze_job(entity: str) -> JobSpec:
@@ -99,11 +114,11 @@ def _bronze_job(entity: str) -> JobSpec:
     )
 
 
-def _silver_job(entity: str, reads: Tuple[str, ...], *extra_checks: quality.DataCheck) -> JobSpec:
+def _silver_job(entity: str, reads: Tuple[str, ...]) -> JobSpec:
     return JobSpec(
         f"silver_{entity}",
         f"transformations/bronze_to_silver/{entity}_silver.py",
-        (_silver(entity, *extra_checks), _quarantine(entity)),
+        (_silver(entity), _quarantine(entity)),
         (f"bronze.{entity}", *reads),
     )
 
@@ -115,7 +130,7 @@ def _gold_job(table: TableSpec, reads: Tuple[str, ...]) -> JobSpec:
 def _build_jobs() -> Tuple[JobSpec, ...]:
     bronze_jobs = tuple(_bronze_job(entity) for entity in ENTITIES)
     silver_jobs = (
-        _silver_job("customers", (), quality.unique("email")),
+        _silver_job("customers", ()),
         _silver_job("products", ()),
         _silver_job("orders", ("silver.customers",)),
         _silver_job("order_items", ("silver.orders", "silver.products")),
@@ -126,8 +141,6 @@ def _build_jobs() -> Tuple[JobSpec, ...]:
         _gold_job(
             _gold(
                 "daily_revenue",
-                "Completed-order revenue per day and currency.",
-                ("order_date", "currency"),
                 quality.rows_satisfy(
                     "non_negative_revenue", "daily_revenue is >= 0.", quality.at_least("daily_revenue", 0)
                 ),
@@ -138,8 +151,6 @@ def _build_jobs() -> Tuple[JobSpec, ...]:
         _gold_job(
             _gold(
                 "sales_by_country",
-                "Completed-order revenue per day, customer country, and currency.",
-                ("order_date", "country", "currency"),
                 quality.rows_satisfy(
                     "non_negative_revenue", "gross_revenue is >= 0.", quality.at_least("gross_revenue", 0)
                 ),
@@ -149,8 +160,6 @@ def _build_jobs() -> Tuple[JobSpec, ...]:
         _gold_job(
             _gold(
                 "top_products",
-                "Top products by completed-order revenue.",
-                ("product_id", "currency"),
                 quality.rows_satisfy("units_sold_positive", "units_sold is >= 1.", quality.at_least("units_sold", 1)),
             ),
             ("silver.order_items", "silver.orders", "silver.products"),
@@ -158,8 +167,6 @@ def _build_jobs() -> Tuple[JobSpec, ...]:
         _gold_job(
             _gold(
                 "customer_revenue",
-                "Lifetime completed-order revenue per customer and currency.",
-                ("customer_id", "currency"),
                 quality.rows_satisfy(
                     "non_negative_revenue", "lifetime_revenue is >= 0.", quality.at_least("lifetime_revenue", 0)
                 ),
@@ -169,8 +176,6 @@ def _build_jobs() -> Tuple[JobSpec, ...]:
         _gold_job(
             _gold(
                 "payment_success_rate",
-                "Payment attempts and success rate per day, method, and currency.",
-                ("payment_date", "payment_method", "currency"),
                 quality.rows_satisfy(
                     "success_rate_in_range", "success_rate is between 0 and 1.", quality.between("success_rate", 0, 1)
                 ),
@@ -180,8 +185,6 @@ def _build_jobs() -> Tuple[JobSpec, ...]:
         _gold_job(
             _gold(
                 "shipment_delivery_summary",
-                "Shipment counts, delivery rate, and delivery time per day, country, and carrier.",
-                ("shipment_date", "shipping_country", "carrier"),
                 quality.rows_satisfy(
                     "delivery_rate_in_range",
                     "delivery_rate is between 0 and 1.",

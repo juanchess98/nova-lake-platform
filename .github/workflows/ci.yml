@@ -17,6 +17,9 @@ jobs:
       NOVALAKE_REQUIRE_SPARK_TESTS: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history so the contract check can read the base branch's metadata/datasets.yaml.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -34,6 +37,10 @@ jobs:
 
       - name: Lint
         run: ruff check .
+
+      - name: Contract versioning
+        if: github.event_name == 'pull_request'
+        run: python scripts/check_contract.py --base "origin/${{ github.base_ref }}"
 
       - name: Test
         run: python -m pytest -q

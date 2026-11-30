@@ -8,9 +8,11 @@ from pyspark.sql import functions as F
 from core.jobs import spark_job
 from core.spark import get_logger, table_identifier
 from transformations.bronze_to_silver.common import (
+    CONTRACT_DECIMAL,
     QualityRule,
     SilverResult,
     capture_raw_record,
+    contract_rules,
     dedupe_latest,
     finalize_valid,
     parse_boolean,
@@ -18,23 +20,16 @@ from transformations.bronze_to_silver.common import (
     split_by_rules,
 )
 
-VALID_CATEGORIES = ["Electronics", "Home", "Fashion", "Sports", "Beauty", "Books", "Toys"]
-
 
 def quality_rules() -> List[QualityRule]:
-    return [
-        QualityRule("invalid_product_id", F.col("product_id").rlike(r"^PROD\d{6}$")),
-        QualityRule("missing_product_name", F.col("product_name").isNotNull()),
-        QualityRule("invalid_category", F.col("category").isin(VALID_CATEGORIES)),
-        QualityRule("non_positive_unit_price", F.col("unit_price") > 0),
-        QualityRule("non_positive_cost", F.col("cost") > 0),
+    """Contract rules (metadata/datasets.yaml) plus the cross-column rules the contract cannot express."""
+    return contract_rules("products") + [
         QualityRule("cost_above_unit_price", F.col("cost") <= F.col("unit_price")),
         QualityRule(
             "cost_margin_out_of_range",
             (F.col("cost") >= F.round(F.col("unit_price") * F.lit(0.45), 2))
             & (F.col("cost") <= F.round(F.col("unit_price") * F.lit(0.75), 2)),
         ),
-        QualityRule("missing_created_at", F.col("created_at").isNotNull()),
     ]
 
 
@@ -45,8 +40,8 @@ def standardize_products(df: DataFrame) -> DataFrame:
         .withColumn("category", F.initcap(F.trim(F.col("category"))))
         .withColumn("subcategory", F.initcap(F.trim(F.col("subcategory"))))
         .withColumn("brand", F.trim(F.col("brand")))
-        .withColumn("unit_price", F.round(F.col("unit_price").cast("decimal(12,2)"), 2))
-        .withColumn("cost", F.round(F.col("cost").cast("decimal(12,2)"), 2))
+        .withColumn("unit_price", F.col("unit_price").cast(CONTRACT_DECIMAL))
+        .withColumn("cost", F.col("cost").cast(CONTRACT_DECIMAL))
         .withColumn("created_at", F.to_timestamp("created_at"))
         .withColumn("is_active", parse_boolean("is_active"))
     )
