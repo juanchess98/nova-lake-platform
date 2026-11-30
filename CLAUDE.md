@@ -37,6 +37,7 @@ Windows hosts use the PowerShell wrappers; use the `.sh` equivalents elsewhere.
 - Health: `.\scripts\lab_health.ps1` (needs the `lab` profile)
 - Lineage: Marquez UI http://localhost:3001, API http://localhost:5000/api/v1
 - Contract change check: `python scripts/check_contract.py --base origin/main`
+- Architecture diagrams: edit `docs/diagrams/src/*.d2`, then `.\scripts\render_diagrams.ps1` (D2 in Docker; the GIF needs Pillow). Commit the sources and the rendered SVGs and GIF together.
 
 CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (pull requests), and `pytest` with Spark required on Python 3.11.
 
@@ -55,6 +56,7 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 - A change to an entity's columns updates `metadata/datasets.yaml`, `sql/postgres_init/001_init_ops_schema.sql`, the raw generator, and the Silver job together. `tests/test_contracts.py` fails if they drift.
 - A schema change to a dataset bumps its contract `version`: major for removed columns or changed types, nullability, keys, or grain; minor for added columns. Gold output types must match the `data_products` schema (`matches_contract_schema` blocks the run otherwise).
 - New technology or contract changes need an ADR in `docs/decisions.md` and an update to the module architecture doc.
+- Each module updates `docs/evolution.md`: the current architecture and data flow, and why its new tools joined and what value they added.
 - Every behavior change comes with a test.
 
 ## Boundaries

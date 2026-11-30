@@ -591,3 +591,41 @@ The roadmap asked to evaluate a SQL modeling layer for Gold transformations. Gol
 
 - Gold stays in PySpark, with the contract as its specification and the builder tests as its safety net.
 - Facts marked "reported" come from secondary sources in late 2026 and need verification against the projects' own license files before any adoption.
+
+## ADR-017: Architecture Diagrams as Code with D2
+
+- Status: Accepted
+- Date: 2026-11-30
+
+### Context
+
+NovaLake documents its evolution module by module (`docs/evolution.md`), but its diagrams did not keep up. Modules 1 and 2 had hand-made PNGs that nobody updated, and later modules used small Mermaid diagrams inside the text. Mermaid renders on GitHub, but large architecture diagrams come out generic, with tangled edges and little layout control. The project needed one current architecture view, plus a way to show the same platform growing over time, kept as reviewable text that humans and agents can update.
+
+### Decision
+
+- Architecture diagrams are written in D2 (MPL-2.0) under `docs/diagrams/src/`:
+  - `theme.d2`: shared styles (planes, layers, components, data and metadata edges, "added" highlight);
+  - `platform.d2`: the current platform in three planes (control, data, platform services), laid out with grids;
+  - `evolution_<module>.d2`: the platform after each module. Each starts from `platform.d2`, fades what did not exist yet, restores the labels of that time, and highlights in green what the module added.
+- `scripts/render_diagrams.ps1` and `.sh` render them with the pinned `terrastruct/d2:v0.10.1` Docker image, so nothing is installed on the host. The rendered SVGs are committed next to the docs (`docs/diagrams/platform.svg`, `docs/diagrams/evolution/<module>.svg`), because GitHub does not render D2.
+- `scripts/diagram_animation.py` (Pillow) turns the module frames into `docs/diagrams/evolution.gif`.
+- Mermaid stays for small diagrams inside the text, such as the data flow of one run.
+- The Module 1 and 2 PNGs and their Mermaid sources stay as historical records.
+
+### Alternatives Considered
+
+- Mermaid with styles: renders on GitHub, but large diagrams cannot control layout and cannot use custom icons there.
+- Python `diagrams` (mingrammer): real logos, but Graphviz layout is hard to control and several NovaLake tools have no icons.
+- Structurizr (C4): one model with several views, but it needs Structurizr Lite to export and more modeling process than the project needs.
+- draw.io or Excalidraw: full visual control, but not text that agents can update or reviewers can diff.
+
+### Consequences
+
+- Positive:
+  - One consistent visual language across the current architecture and every module.
+  - The evolution is visible: the same layout, with each module's additions highlighted.
+  - Diagrams change in pull requests like code, and agents can update them.
+- Negative:
+  - Rendered SVGs and the GIF are committed and must be regenerated after a source change. Rendering is deterministic, so a CI check can enforce this later.
+  - D2 0.10.1 limits how much one file can expand, so its board features (steps, scenarios) and chained imports do not fit this diagram. Each module is a separate file instead, and the animation is a GIF.
+  - The GIF needs Pillow (`requirements-dev.txt`). Without it, the scripts render only the SVGs.

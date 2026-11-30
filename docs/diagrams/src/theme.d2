@@ -1,0 +1,134 @@
+# Shared NovaLake diagram style. Imported by every diagram with `...@theme`.
+# Layout settings are passed by scripts/render_diagrams: --layout elk --theme 0 --pad 40.
+classes: {
+  # Control, data, and service planes (outer containers).
+  plane: {
+    style: {
+      fill: "#FFFFFF"
+      stroke: "#94A3B8"
+      stroke-width: 2
+      stroke-dash: 6
+      border-radius: 14
+      font-size: 16
+      font-color: "#64748B"
+      bold: true
+    }
+  }
+  # Architecture layers (containers).
+  layer: {
+    style: {
+      fill: "#F8FAFC"
+      stroke: "#CBD5E1"
+      border-radius: 10
+      font-size: 18
+      font-color: "#334155"
+      bold: true
+    }
+  }
+  # A running component.
+  svc: {
+    width: 250
+    height: 78
+    style: {
+      fill: "#FFFFFF"
+      stroke: "#475569"
+      stroke-width: 2
+      border-radius: 6
+      font-size: 15
+      font-color: "#0F172A"
+      shadow: true
+    }
+  }
+  # A data store.
+  store: {
+    width: 250
+    height: 96
+    shape: cylinder
+    style: {
+      fill: "#FFFFFF"
+      stroke: "#475569"
+      stroke-width: 2
+      font-size: 15
+      font-color: "#0F172A"
+    }
+  }
+  # A file or specification kept in Git.
+  spec: {
+    width: 250
+    height: 78
+    shape: page
+    style: {
+      fill: "#FFFBEB"
+      stroke: "#B45309"
+      stroke-width: 2
+      font-size: 15
+      font-color: "#0F172A"
+    }
+  }
+  actor: {
+    shape: person
+    width: 90
+    height: 100
+    style: {
+      fill: "#E2E8F0"
+      stroke: "#475569"
+      font-size: 15
+    }
+  }
+  # Planned, not built yet.
+  future: {
+    width: 250
+    height: 78
+    style: {
+      fill: "#FFFFFF"
+      stroke: "#94A3B8"
+      stroke-dash: 4
+      font-size: 15
+      font-color: "#64748B"
+      italic: true
+    }
+  }
+  flow: {
+    style: {
+      stroke: "#64748B"
+      stroke-width: 2
+      font-size: 13
+      font-color: "#475569"
+    }
+  }
+  # The path data takes through the pipeline.
+  data: {
+    style: {
+      stroke: "#0284C7"
+      stroke-width: 3
+      font-size: 13
+      font-color: "#0369A1"
+      bold: true
+    }
+  }
+  # Metadata, lineage, and control messages.
+  meta: {
+    style: {
+      stroke: "#94A3B8"
+      stroke-width: 2
+      stroke-dash: 4
+      font-size: 13
+      font-color: "#64748B"
+    }
+  }
+
+  # Evolution scenarios (evolution.d2): what a module added.
+  new: {
+    style: {
+      fill: "#DCFCE7"
+      stroke: "#15803D"
+      stroke-width: 4
+    }
+  }
+  new_edge: {
+    style: {
+      stroke: "#15803D"
+      stroke-width: 3
+    }
+  }
+}

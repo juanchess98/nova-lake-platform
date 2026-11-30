@@ -30,6 +30,7 @@ Every module ships with:
 - a working local demo (scripted, repeatable)
 - at least one ADR for new technology or contract changes
 - an updated architecture document and diagram
+- an updated `docs/evolution.md`: current architecture, the problem the module solved, why its tools were chosen, and the value they added
 - automated tests that run in CI
 
 ## Completed Modules

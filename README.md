@@ -101,6 +101,7 @@ Module 2 behavior that remains unchanged:
 
 ## Documentation Map
 
+- Platform evolution (current architecture, why each tool joined, and the value it added): `docs/evolution.md`
 - Architecture index: `docs/architecture.md`
 - Module 1 formal architecture: `docs/architecture/module_01_lakehouse_foundation.md`
 - Module 2 formal architecture: `docs/architecture/module_02_storage_evolution.md`
@@ -119,8 +120,8 @@ Module 2 behavior that remains unchanged:
 - Architectural decisions (ADRs): `docs/decisions.md`
 - Stabilization notes: `docs/stabilization.md`
 - Metadata contract: `metadata/datasets.yaml`
-- Rendered diagrams: `docs/diagrams/module-1.png`, `docs/diagrams/module-2 Storage Evolution.png`
-- Diagram sources: `docs/diagrams/module1-v1.mmd`, `docs/diagrams/module2-storage-evolution-stub.mmd`
+- Architecture diagrams (D2, ADR-017): `docs/diagrams/platform.svg`, `docs/diagrams/evolution/`, and `docs/diagrams/evolution.gif`, from the sources in `docs/diagrams/src/`
+- Historical diagrams (Modules 1 and 2): `docs/diagrams/module-1.png`, `docs/diagrams/module-2 Storage Evolution.png`
 
 ## Platform Initialization Guide
 
