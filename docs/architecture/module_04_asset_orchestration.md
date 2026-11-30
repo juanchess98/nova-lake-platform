@@ -78,6 +78,7 @@ Every materialization records `table`, `row_count`, and the Iceberg `snapshot_id
 - `run_job pipeline`: run succeeded in 143 s; 18/18 steps, 24 materializations, 50/50 checks passed (44 ERROR, 6 WARN). Bronze assets ran 3 at a time in about 18 s each.
 - Gold results equal Module 3.5: `gold.daily_revenue` has 1155 days and 22,234,502.95 total revenue.
 - `lab_health` with the rebuilt notebook lab: passed.
+- Blocking check, end to end: `silver_customers`, `silver_orders`, and `gold_customer_revenue` were materialized in Dagster with the `silver/customers` `not_empty` check forced to fail by a throwaway wrapper around the unchanged job script (no repository change). The step failed with `DagsterAssetCheckFailedError` ("1 blocking asset check failed with ERROR severity"), and the downstream steps never started. The Iceberg snapshots of `silver.orders` and `gold.customer_revenue` did not change. `silver.customers` had already been rewritten (same 1000 rows), as described in Known Limits. A full `run_job pipeline` afterwards returned every check to green.
 
 Issues found during verification:
 
@@ -87,7 +88,7 @@ Issues found during verification:
 
 ## Known Limits
 
-- A blocking check runs after the table is written, so a failing table is already visible to readers until it is fixed or rerun. Module 5 (write-audit-publish) closes this gap.
+- A blocking check runs after the table is written, so a failing table is already visible to readers until it is fixed or rerun. Downstream tables keep their previous snapshot. Module 5 (write-audit-publish) closes this gap.
 - Gold row checks are hand-written in the registry; Module 6 revisits generating checks from contracts.
 - Every step starts its own Spark application (JVM startup per asset). This is acceptable at this data size and keeps each job independent.
 - Python 3.11 comes from the deadsnakes PPA on top of the official Spark image, which ships Python 3.10.
