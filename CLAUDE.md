@@ -1,11 +1,15 @@
 # NovaLake: Guide for Coding Agents
 
-NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie + MinIO + Postgres, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes.
+NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie + MinIO + Postgres, orchestrated by Dagster, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes.
 
 ## Layout
 
 - `core/config.py`: single source of truth for catalog, storage, and Spark settings. Jobs, `spark-sql` wrappers, and the notebook lab all derive from it.
 - `core/spark.py`: Spark session, table identifiers (`novalake.<namespace>.<table>`), Iceberg writes.
+- `core/pipeline.py`: the pipeline registry. Which script writes which tables, what it reads, and each table's checks. Dagster assets are generated from it.
+- `core/quality.py`: table-level checks (`DataCheck`) evaluated on published tables.
+- `core/jobs.py`: job runtime. `spark_job(...)` owns the Spark session; `job.publish(layer, table, df)` writes, runs the table's checks, and reports to Dagster (Pipes) or the logs.
+- `orchestration/`: Dagster code location (assets, checks, `novalake_pipeline` job, schedule) and instance config.
 - `ingestion/batch/`: raw CSV -> `novalake.bronze.*` (one script per entity).
 - `transformations/bronze_to_silver/`: Bronze -> `novalake.silver.*`, with rejects in `novalake.quarantine.*`.
 - `transformations/silver_to_gold/`: Silver -> `novalake.gold.*` data products.
@@ -18,10 +22,11 @@ NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie + MinIO + Post
 Windows hosts use the PowerShell wrappers; use the `.sh` equivalents elsewhere.
 
 - Lint: `ruff check .` (dev tools: `pip install -r requirements-dev.txt`)
-- Host tests: `python -m pytest`. Spark tests skip on Python 3.13+ because Spark 3.5 workers do not support it; contract tests still run.
-- Full tests in the Spark container: `.\scripts\run_job.ps1 test`
-- Start the stack: `.\scripts\run_job.ps1 up`; stop: `down`
-- Pipeline: `.\scripts\run_job.ps1 bronze`, then `silver`, then `gold` (or `all`)
+- Host tests: `python -m pytest`. Spark tests skip on Python 3.13+ because Spark 3.5 workers do not support it; contract, registry, and Dagster definition tests still run.
+- Full tests in the Dagster container (Spark + Dagster): `.\scripts\run_job.ps1 test`
+- Start the stack: `.\scripts\run_job.ps1 up`; stop: `down`. Dagster UI: http://localhost:3000
+- Pipeline (orchestrated, recorded in Dagster): `.\scripts\run_job.ps1 pipeline`
+- Direct CLI runs without Dagster (debugging): `bronze`, `silver`, `gold`, or `all`
 - SQL: `.\scripts\sql_shell.ps1 -Query "SELECT ..."`
 - Health: `.\scripts\lab_health.ps1` (needs the `lab` profile)
 
@@ -29,9 +34,12 @@ CI (`.github/workflows/ci.yml`) runs `ruff check` and `pytest` with Spark requir
 
 ## Conventions
 
-- Keep transformation logic in pure functions that take and return DataFrames (`transform_<entity>` in Silver, `build_<product>` in Gold). `main()` only reads tables, calls the function, and writes. Tests call the pure functions with a local SparkSession.
+- Keep transformation logic in pure functions that take and return DataFrames (`transform_<entity>` in Silver, `build_<product>` in Gold). `main()` only opens `spark_job`, reads tables, calls the function, and publishes (`publish_silver` or `job.publish`). Tests call the pure functions with a local SparkSession.
+- Never write tables with `write_iceberg_table` directly from a job: `job.publish` is what runs checks and reports to Dagster.
+- A new or changed job updates `core/pipeline.py` (script, reads, writes, checks). `tests/test_pipeline_registry.py` compares it with the script's `table_identifier` reads and its publish calls.
+- Table checks are `DataCheck`s in `core/pipeline.py`. Use `ERROR` when downstream products must not use the table (it blocks them in Dagster and fails CLI runs) and `WARN` when the table is usable but needs attention.
 - Silver quality checks are `QualityRule(name, condition)` entries returned by `quality_rules()` / `reference_rules()` functions (never module-level Column objects: they need an active Spark session). Use `split_by_rules` so failures go to quarantine with a reason; never add a bare `.filter()` that silently drops invalid rows.
-- Rule names are snake_case descriptions of the failure (`unknown_customer`, `total_amount_mismatch`). Agents and humans read them in `_rejection_reasons`.
+- Rule names are snake_case descriptions of the failure (`unknown_customer`, `total_amount_mismatch`). Agents and humans read them in `_rejection_reasons`. Check names describe the expectation (`not_empty`, `unique_order_id`, `success_rate_in_range`).
 - Do not change Silver or Gold output schemas, table names, or the `novalake.bronze|silver|gold` namespaces without an ADR.
 - A change to an entity's columns updates `metadata/datasets.yaml`, `sql/postgres_init/001_init_ops_schema.sql`, the raw generator, and the Silver job together. `tests/test_contracts.py` fails if they drift.
 - New technology or contract changes need an ADR in `docs/decisions.md` and an update to the module architecture doc.
@@ -43,3 +51,4 @@ CI (`.github/workflows/ci.yml`) runs `ruff check` and `pytest` with Spark requir
 - `run_job reset` deletes all local data volumes (Postgres, Nessie catalog, MinIO). Ask before running it.
 - Do not edit `data/raw/*.csv` by hand; regenerate with `scripts/data_generator/generate_commerce_data.py`.
 - Notebooks in `notebooks/` are for exploration only. Pipeline logic lives in Python modules.
+- All runtime images are stages of `infra/spark/Dockerfile` so Spark drivers and workers share Python 3.11. Do not add a runtime image with a different Python.

@@ -1,0 +1,4 @@
+# Shell scripts run inside Linux containers, where CRLF line endings break them
+# (for example "set: pipefail: invalid option name").
+*.sh text eol=lf
+Makefile text eol=lf

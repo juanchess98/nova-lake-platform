@@ -1,0 +1,105 @@
+"""Table-level data checks evaluated after a table is published.
+
+Silver ``QualityRule``s decide which records are valid. ``DataCheck``s run on the published
+table and decide whether the table as a whole can be trusted by downstream products:
+an empty table, a duplicated primary key, or an out-of-range KPI. Each check has a severity:
+
+- ``ERROR``: downstream assets must not use the table. In Dagster the check is blocking.
+- ``WARN``: the table is usable, but someone should look at it.
+
+Checks are plain data, so the orchestrator can declare them without a Spark session, and
+the job that writes the table evaluates them.
+"""
+
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, Sequence, Tuple
+
+from pyspark.sql import Column, DataFrame
+from pyspark.sql import functions as F
+
+ERROR = "ERROR"
+WARN = "WARN"
+
+Evaluation = Tuple[bool, Dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    name: str
+    passed: bool
+    severity: str
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class DataCheck:
+    """A named table check. ``evaluate`` returns (passed, metadata)."""
+
+    name: str
+    description: str
+    evaluate: Callable[[DataFrame], Evaluation]
+    severity: str = ERROR
+
+    def run(self, df: DataFrame) -> CheckResult:
+        passed, metadata = self.evaluate(df)
+        return CheckResult(self.name, bool(passed), self.severity, metadata)
+
+
+def not_empty() -> DataCheck:
+    def evaluate(df: DataFrame) -> Evaluation:
+        row_count = df.count()
+        return row_count > 0, {"row_count": row_count}
+
+    return DataCheck("not_empty", "The table has at least one row.", evaluate)
+
+
+def is_empty(name: str, description: str, severity: str = WARN) -> DataCheck:
+    def evaluate(df: DataFrame) -> Evaluation:
+        row_count = df.count()
+        return row_count == 0, {"row_count": row_count}
+
+    return DataCheck(name, description, evaluate, severity)
+
+
+def unique(*columns: str) -> DataCheck:
+    key = list(columns)
+
+    def evaluate(df: DataFrame) -> Evaluation:
+        duplicated_keys = df.groupBy(*key).count().filter(F.col("count") > 1).count()
+        return duplicated_keys == 0, {"duplicated_keys": duplicated_keys, "key": ", ".join(key)}
+
+    return DataCheck(f"unique_{'_'.join(key)}", f"Each ({', '.join(key)}) appears once.", evaluate)
+
+
+def has_columns(columns: Sequence[str]) -> DataCheck:
+    expected = list(columns)
+
+    def evaluate(df: DataFrame) -> Evaluation:
+        missing = [column for column in expected if column not in df.columns]
+        return not missing, {"missing_columns": missing}
+
+    return DataCheck("has_contract_columns", "Every column in the dataset contract is present.", evaluate)
+
+
+def rows_satisfy(name: str, description: str, condition: Callable[[], Column], severity: str = ERROR) -> DataCheck:
+    """Every row must satisfy ``condition``. NULL counts as a failure.
+
+    ``condition`` is a function because Columns need an active Spark session.
+    """
+
+    def evaluate(df: DataFrame) -> Evaluation:
+        # Count with an aggregate instead of filter(): Spark 3.5 tries to push a NOT(coalesce(...)) filter down to
+        # Iceberg (DSv2) scans and fails with an internal assertion in PushablePredicate.
+        failing = F.when(condition(), F.lit(0)).otherwise(F.lit(1))  # NULL condition -> otherwise -> failure
+        failed_rows = df.agg(F.coalesce(F.sum(failing), F.lit(0)).alias("failed")).collect()[0]["failed"]
+        return failed_rows == 0, {"failed_rows": int(failed_rows)}
+
+    return DataCheck(name, description, evaluate, severity)
+
+
+def between(column: str, low: float, high: float) -> Callable[[], Column]:
+    return lambda: F.col(column).between(low, high)
+
+
+def at_least(column: str, minimum: float) -> Callable[[], Column]:
+    return lambda: F.col(column) >= minimum

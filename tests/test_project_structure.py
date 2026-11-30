@@ -27,8 +27,9 @@ def test_compose_file_exists() -> None:
 def test_spark_image_dockerfile_exists() -> None:
     spark_dockerfile = Path("infra/spark/Dockerfile")
     assert spark_dockerfile.exists(), "Custom Spark image Dockerfile is missing."
-    lab_dockerfile = Path("infra/lab/Dockerfile")
-    assert lab_dockerfile.exists(), "Notebook lab Dockerfile is missing."
+    stages = spark_dockerfile.read_text(encoding="utf-8")
+    for stage in ("AS spark", "AS dagster", "AS lab"):
+        assert stage in stages, f"Runtime images must share one Python: missing stage '{stage}'."
     lab_kernel = Path("infra/lab/pyspark_novalake_kernel.json")
     assert lab_kernel.exists(), "Notebook lab PySpark kernel spec is missing."
 

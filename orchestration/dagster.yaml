@@ -1,0 +1,23 @@
+# Dagster instance configuration, mounted into $DAGSTER_HOME by infra/docker-compose.yml.
+# Run history, event logs, and schedules live in the `dagster` database of the NovaLake Postgres service.
+storage:
+  postgres:
+    postgres_db:
+      hostname: postgres
+      port: 5432
+      username:
+        env: POSTGRES_USER
+      password:
+        env: POSTGRES_PASSWORD
+      db_name: dagster
+
+# Runs are queued and launched by the daemon. One pipeline run at a time: every run fully replaces the
+# tables, so overlapping runs would race on the same Iceberg tables.
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 1
+
+telemetry:
+  enabled: false

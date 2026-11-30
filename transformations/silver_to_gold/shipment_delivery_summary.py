@@ -3,7 +3,8 @@
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from core.spark import create_spark_session, ensure_namespace, get_logger, table_identifier, write_iceberg_table
+from core.jobs import spark_job
+from core.spark import get_logger, table_identifier
 
 
 def build_shipment_delivery_summary(silver_shipments_df: DataFrame) -> DataFrame:
@@ -35,18 +36,10 @@ def build_shipment_delivery_summary(silver_shipments_df: DataFrame) -> DataFrame
 
 def main() -> None:
     logger = get_logger("novalake.jobs.transform.shipment_delivery_summary_gold")
-    spark = create_spark_session("novalake_shipment_delivery_summary_gold")
-    logger.info("Starting transform job: silver.shipments -> gold.shipment_delivery_summary")
 
-    try:
-        shipment_summary_df = build_shipment_delivery_summary(spark.table(table_identifier("silver", "shipments")))
-
-        ensure_namespace(spark, "gold")
-        write_iceberg_table(shipment_summary_df, "gold", "shipment_delivery_summary")
-        logger.info("Completed transform job: wrote table novalake.gold.shipment_delivery_summary")
-    finally:
-        spark.stop()
-        logger.info("Spark session stopped")
+    with spark_job("novalake_shipment_delivery_summary_gold", logger) as job:
+        shipment_summary_df = build_shipment_delivery_summary(job.spark.table(table_identifier("silver", "shipments")))
+        job.publish("gold", "shipment_delivery_summary", shipment_summary_df)
 
 
 if __name__ == "__main__":

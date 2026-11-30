@@ -3,7 +3,8 @@
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from core.spark import create_spark_session, ensure_namespace, get_logger, table_identifier, write_iceberg_table
+from core.jobs import spark_job
+from core.spark import get_logger, table_identifier
 
 
 def build_sales_by_country(silver_orders_df: DataFrame, silver_customers_df: DataFrame) -> DataFrame:
@@ -25,21 +26,13 @@ def build_sales_by_country(silver_orders_df: DataFrame, silver_customers_df: Dat
 
 def main() -> None:
     logger = get_logger("novalake.jobs.transform.sales_by_country_gold")
-    spark = create_spark_session("novalake_sales_by_country_gold")
-    logger.info("Starting transform job: silver orders+customers -> gold.sales_by_country")
 
-    try:
+    with spark_job("novalake_sales_by_country_gold", logger) as job:
         sales_df = build_sales_by_country(
-            spark.table(table_identifier("silver", "orders")),
-            spark.table(table_identifier("silver", "customers")),
+            job.spark.table(table_identifier("silver", "orders")),
+            job.spark.table(table_identifier("silver", "customers")),
         )
-
-        ensure_namespace(spark, "gold")
-        write_iceberg_table(sales_df, "gold", "sales_by_country")
-        logger.info("Completed transform job: wrote table novalake.gold.sales_by_country")
-    finally:
-        spark.stop()
-        logger.info("Spark session stopped")
+        job.publish("gold", "sales_by_country", sales_df)
 
 
 if __name__ == "__main__":

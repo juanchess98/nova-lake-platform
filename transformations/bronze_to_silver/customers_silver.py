@@ -6,7 +6,8 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
-from core.spark import create_spark_session, get_logger, table_identifier
+from core.jobs import spark_job
+from core.spark import get_logger, table_identifier
 from transformations.bronze_to_silver.common import (
     QualityRule,
     SilverResult,
@@ -78,16 +79,10 @@ def transform_customers(bronze_df: DataFrame) -> SilverResult:
 
 def main() -> None:
     logger = get_logger("novalake.jobs.transform.customers_silver")
-    spark = create_spark_session("novalake_customers_bronze_to_silver")
-    logger.info("Starting transform job: bronze.customers -> silver.customers")
 
-    try:
-        result = transform_customers(spark.table(table_identifier("bronze", "customers")))
-        publish_silver(spark, "customers", result, logger)
-        logger.info("Completed transform job: wrote table novalake.silver.customers")
-    finally:
-        spark.stop()
-        logger.info("Spark session stopped")
+    with spark_job("novalake_customers_bronze_to_silver", logger) as job:
+        result = transform_customers(job.spark.table(table_identifier("bronze", "customers")))
+        publish_silver(job, "customers", result)
 
 
 if __name__ == "__main__":

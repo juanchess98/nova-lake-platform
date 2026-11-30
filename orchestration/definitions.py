@@ -1,0 +1,41 @@
+"""Dagster code location for NovaLake (loaded by ``orchestration/workspace.yaml``)."""
+
+import os
+
+from dagster import (
+    AssetSelection,
+    DefaultScheduleStatus,
+    Definitions,
+    PipesSubprocessClient,
+    ScheduleDefinition,
+    define_asset_job,
+    multiprocess_executor,
+)
+
+from orchestration.assets import job_assets, raw_source_specs
+
+PIPELINE_JOB_NAME = "novalake_pipeline"
+
+novalake_pipeline = define_asset_job(
+    PIPELINE_JOB_NAME,
+    selection=AssetSelection.groups("bronze", "silver", "quarantine", "gold"),
+    description="Full refresh: raw CSV -> Bronze -> Silver (+ quarantine) -> Gold, with table checks.",
+)
+
+daily_refresh = ScheduleDefinition(
+    name="novalake_daily_refresh",
+    job=novalake_pipeline,
+    cron_schedule="0 6 * * *",
+    default_status=DefaultScheduleStatus.STOPPED,
+)
+
+defs = Definitions(
+    assets=[*raw_source_specs(), *job_assets()],
+    jobs=[novalake_pipeline],
+    schedules=[daily_refresh],
+    resources={"pipes_subprocess_client": PipesSubprocessClient()},
+    # Each step is one Spark application; cap parallel applications to what the local cluster can run.
+    executor=multiprocess_executor.configured(
+        {"max_concurrent": int(os.getenv("NOVALAKE_MAX_PARALLEL_SPARK_APPS", "3"))}
+    ),
+)

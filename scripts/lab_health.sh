@@ -41,7 +41,7 @@ fi
 echo "OK: Notebook endpoint reachable (HTTP $http_code)."
 
 echo "[3/6] Checking Spark master service from lab container..."
-run_compose exec notebook-lab /bin/bash -lc "python3 - <<'PY'
+run_compose exec notebook-lab /bin/bash -lc "python - <<'PY'
 import socket
 s = socket.socket()
 s.settimeout(5)

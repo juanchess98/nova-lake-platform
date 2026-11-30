@@ -66,7 +66,7 @@ Status: completed baseline
 
 The repository can verify itself. Both humans and coding agents get fast, deterministic feedback on every change.
 
-Status: current baseline (see `docs/architecture/module_03_5_agent_ready_baseline.md` and ADR-011)
+Status: completed (see `docs/architecture/module_03_5_agent_ready_baseline.md` and ADR-011)
 
 ### Module 4 - Asset-Based Orchestration (Dagster)
 
@@ -84,6 +84,8 @@ An asset graph gives agents a machine-readable model of what exists, what depend
 #### Outcome
 
 Pipelines are orchestrated as a dependency graph with run history and quality status per asset.
+
+Status: current baseline (see `docs/architecture/module_04_asset_orchestration.md` and ADR-012)
 
 ### Module 5 - Open Catalog, Write-Audit-Publish, and a Second Engine
 
