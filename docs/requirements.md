@@ -116,3 +116,17 @@ The pipeline graph (jobs, tables, dependencies, checks) must be declared in one 
 ### NFR-11 Consistent Python Runtime
 
 Spark drivers, Spark workers, the orchestrator, and the notebook lab must use the same Python minor version.
+
+## Module 5 Additions
+
+### FR-12 Write-Audit-Publish
+
+An orchestrated run must write its tables to an isolated catalog branch and publish them to `main` in one atomic step, only after every ERROR-severity check in the run passed. A failed run must leave `main` unchanged and keep its branch for inspection.
+
+### FR-13 Second Query Engine
+
+Published tables (and any branch) must be queryable read-only from an engine that does not need the Spark cluster, through the same catalog and table names.
+
+### NFR-12 Open Catalog Protocol
+
+Engines must reach the catalog through the Iceberg REST protocol, so adding an engine needs configuration only.

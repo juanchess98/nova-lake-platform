@@ -2,7 +2,18 @@
 
 NovaLake is a modular, local-first lakehouse platform that demonstrates how a modern data platform evolves module by module, toward an **agent-operable data platform** that AI agents can build and operate safely under human control (see ADR-010 and `docs/roadmap.md`).
 
-**Current baseline:** Module 4 - Asset-Based Orchestration (Dagster). Next: Module 5 - Open Catalog, Write-Audit-Publish, and a Second Engine.
+**Current baseline:** Module 5 - Open Catalog, Write-Audit-Publish, and DuckDB. Next: Module 6 - Data Contracts and Lineage.
+
+## Module 5 Deliverables
+
+Module 5 makes publication safe and opens the catalog to a second engine:
+
+- **Write-audit-publish:** each orchestrated run writes every table to its own Nessie branch (`run-<run id>`) and checks the tables there. A `catalog/main` asset merges the branch into `main` only when every blocking check passed. A failed run leaves `main` untouched and keeps its branch for diagnosis (`run_job branches`).
+- **Open catalog:** Spark uses Nessie's Iceberg REST endpoint instead of the Nessie client. Nessie holds the warehouse and MinIO endpoint, and engines need only the catalog URI and their storage credentials.
+- **DuckDB as a second engine:** `duck_query` reads the same tables (`novalake.gold.daily_revenue`) read-only, on `main` or any branch, without a Spark cluster.
+- **Current versions:** Spark 3.5.10, Iceberg 1.12.0, Nessie 0.110.1, DuckDB 2.0.1.
+
+Upgrading from Module 4: no `reset` is needed. `run_job up` rebuilds the images, and Nessie serves the existing tables over Iceberg REST.
 
 ## Module 4 Deliverables
 
@@ -84,6 +95,7 @@ Module 2 behavior that remains unchanged:
 - Module 3 formal architecture: `docs/architecture/module_03_catalog_metadata_foundation.md`
 - Module 3.5 formal architecture: `docs/architecture/module_03_5_agent_ready_baseline.md`
 - Module 4 formal architecture: `docs/architecture/module_04_asset_orchestration.md`
+- Module 5 formal architecture: `docs/architecture/module_05_wap_and_duckdb.md`
 - Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
 - Use case: `docs/use_case.md`
@@ -167,7 +179,7 @@ Service endpoints after startup:
 - Dagster UI: `http://localhost:3000`
 - Spark master UI: `http://localhost:8080`
 - Spark worker UI: `http://localhost:8081`
-- Nessie API: `http://localhost:19120/api/v1`
+- Nessie Iceberg REST catalog: `http://localhost:19120/iceberg` (Nessie API: `http://localhost:19120/api/v2`)
 - MinIO API: `http://localhost:9000`
 - MinIO console: `http://localhost:9001`
 
@@ -192,7 +204,7 @@ Best practice:
 
 ### Step 3. Run the medallion pipeline
 
-Run the whole pipeline as a Dagster job. Assets run in dependency order (independent assets in parallel), every table is checked after it is written, and the run is recorded in Dagster:
+Run the whole pipeline as a Dagster job. Assets run in dependency order (independent assets in parallel) on a Nessie branch for the run, every table is checked after it is written, and the branch is merged into `main` only if every blocking check passed:
 
 PowerShell:
 ```powershell
@@ -204,9 +216,25 @@ Bash:
 ./scripts/run_job.sh pipeline
 ```
 
-You can also open `http://localhost:3000`, go to **Jobs > novalake_pipeline**, and click **Materialize all**, or materialize a single asset and its upstream dependencies from the asset graph. The `novalake_daily_refresh` schedule (06:00 daily) is off by default; turn it on in the UI.
+You can also open `http://localhost:3000`, go to **Jobs > novalake_pipeline**, and click **Materialize all**, or materialize a single asset and its upstream dependencies from the asset graph (include `catalog/main` to publish the result). The `novalake_daily_refresh` schedule (06:00 daily) is off by default; turn it on in the UI.
 
-Direct CLI runs without Dagster are still available for debugging a single layer. They run the same scripts and fail when an ERROR check fails:
+A run that fails a blocking check keeps its branch. List branches, then inspect or delete one:
+
+PowerShell:
+```powershell
+.\scripts\run_job.ps1 branches
+.\scripts\duck_query.ps1 -Ref run-1a2b3c4d -Query "SELECT count(*) FROM novalake.silver.customers"
+docker compose --env-file .env -f infra/docker-compose.yml exec spark-master python -m core.catalog delete run-1a2b3c4d
+```
+
+Bash:
+```bash
+./scripts/run_job.sh branches
+./scripts/duck_query.sh --ref run-1a2b3c4d "SELECT count(*) FROM novalake.silver.customers"
+docker compose --env-file .env -f infra/docker-compose.yml exec spark-master python -m core.catalog delete run-1a2b3c4d
+```
+
+Direct CLI runs without Dagster are still available for debugging a single layer. They run the same scripts, write directly to `NOVALAKE_CATALOG_REF` (default `main`), and fail when an ERROR check fails:
 
 PowerShell:
 ```powershell
@@ -230,12 +258,12 @@ First, confirm the Nessie catalog endpoint is reachable:
 
 PowerShell:
 ```powershell
-Invoke-WebRequest http://localhost:19120/api/v1/config -UseBasicParsing
+Invoke-WebRequest http://localhost:19120/iceberg/main/v1/config -UseBasicParsing
 ```
 
 Bash:
 ```bash
-curl http://localhost:19120/api/v1/config
+curl http://localhost:19120/iceberg/main/v1/config
 ```
 
 Then confirm the catalog is visible:
@@ -260,6 +288,18 @@ PowerShell:
 Bash:
 ```bash
 ./scripts/sql_shell.sh -q "SELECT * FROM novalake.gold.daily_revenue ORDER BY order_date"
+```
+
+Or query it with DuckDB, read-only and without a Spark application:
+
+PowerShell:
+```powershell
+.\scripts\duck_query.ps1 -Query "SELECT * FROM novalake.gold.daily_revenue ORDER BY order_date DESC LIMIT 5"
+```
+
+Bash:
+```bash
+./scripts/duck_query.sh "SELECT * FROM novalake.gold.daily_revenue ORDER BY order_date DESC LIMIT 5"
 ```
 
 Operational note:
@@ -332,7 +372,7 @@ What a healthy result looks like:
 - notebook-lab is running
 - `http://localhost:8888` responds successfully
 - notebook-lab can reach `spark-master:7077`
-- `http://localhost:19120/api/v1/config` responds successfully
+- `http://localhost:19120/iceberg/main/v1/config` responds successfully
 - Spark SQL returns the `bronze`, `silver`, and `gold` namespaces
 - Spark SQL returns rows from `novalake.gold.daily_revenue`
 - the script ends with `Health check passed.`
@@ -375,9 +415,9 @@ If you want the shortest safe sequence:
 1. Copy `.env.example` to `.env`
 2. Run `.\scripts\run_job.ps1 up` or `./scripts/run_job.sh up`
 3. Run `pipeline` and follow it at `http://localhost:3000`
-4. Validate Nessie at `http://localhost:19120/api/v1/config`
+4. Validate Nessie at `http://localhost:19120/iceberg/main/v1/config`
 5. Run `SHOW NAMESPACES IN novalake`
-6. Run `SELECT * FROM novalake.gold.daily_revenue ORDER BY order_date`
+6. Run `SELECT * FROM novalake.gold.daily_revenue ORDER BY order_date` (Spark SQL or `duck_query`)
 7. Check MinIO at `http://localhost:9001`
 
 ## Module Evolution
@@ -386,8 +426,8 @@ If you want the shortest safe sequence:
 - Module 2: Storage Evolution
 - Module 3: Catalog & Metadata Foundation
 - Module 3.5: Agent-Ready Baseline (CI, data tests, quarantine tables, persistent catalog)
-- Module 4: Asset-Based Orchestration (Dagster assets, asset checks, run history) (current baseline)
-- Module 5: Open Catalog, Write-Audit-Publish, and DuckDB as a second engine
+- Module 4: Asset-Based Orchestration (Dagster assets, asset checks, run history)
+- Module 5: Open Catalog, Write-Audit-Publish, and DuckDB as a second engine (current baseline)
 - Module 6: Data Contracts and Lineage
 - Module 7: Platform MCP Server and Read-Only Agent Operator
 - Module 8: CDC Ingestion

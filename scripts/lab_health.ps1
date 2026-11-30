@@ -7,23 +7,6 @@ if (-not (Test-Path $envFile)) {
     exit 1
 }
 
-function Get-DotEnvValue {
-    param(
-        [string]$Name,
-        [string]$DefaultValue = ""
-    )
-
-    $match = Get-Content $envFile |
-        Where-Object { $_ -match "^\s*$Name=(.*)$" } |
-        Select-Object -First 1
-
-    if ($match) {
-        return ($match -replace "^\s*$Name=", "").Trim()
-    }
-
-    return $DefaultValue
-}
-
 $sparkConfArgs = @(
     docker compose --env-file .env -f infra/docker-compose.yml exec -T spark-master python /opt/novalake/scripts/spark_conf_cli.py --target spark-sql
 )
@@ -31,7 +14,8 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-$catalogUri = Get-DotEnvValue -Name "NOVALAKE_CATALOG_URI" -DefaultValue "http://localhost:19120/api/v1"
+# Host-side URL of Nessie's Iceberg REST endpoint (the .env URIs use the Docker network name).
+$catalogUri = "http://localhost:19120/iceberg/main/v1"
 
 Write-Host "[1/6] Checking notebook-lab container status..."
 $statusJson = docker compose --env-file .env -f infra/docker-compose.yml --profile lab ps --format json notebook-lab

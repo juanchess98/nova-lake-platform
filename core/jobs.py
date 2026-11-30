@@ -4,7 +4,9 @@
 table, evaluates the checks declared for it in ``core/pipeline.py``, and reports the result:
 
 - launched by Dagster (``DAGSTER_PIPES_CONTEXT`` is set): materializations and check results
-  are sent through Dagster Pipes, and blocking checks stop downstream assets;
+  are sent through Dagster Pipes, and blocking checks stop downstream assets. Tables are
+  written to the run's Nessie branch (``NOVALAKE_CATALOG_REF``) and reach ``main`` only when
+  the run publishes (write-audit-publish, ADR-013);
 - launched from the CLI: results are logged, and the job exits with an error after publishing
   if an ERROR-severity check failed, so ``run_job`` stops instead of building on a bad table.
 """
@@ -16,6 +18,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from pyspark.sql import DataFrame, SparkSession
 
+from core.config import catalog_ref
 from core.pipeline import table_spec
 from core.quality import ERROR, CheckResult
 from core.spark import create_spark_session, ensure_namespace, table_identifier, write_iceberg_table
@@ -87,6 +90,7 @@ class JobRun:
         written = self.spark.table(identifier)
         metadata: Dict[str, Any] = {
             "table": identifier,
+            "catalog_ref": catalog_ref(),
             "row_count": written.count(),
             "snapshot_id": self._snapshot_id(identifier),
         }
@@ -94,7 +98,7 @@ class JobRun:
             metadata.update(describe(written))
         key = asset_key(layer, table)
         self._reporter.materialization(key, metadata)
-        self.logger.info("Published %s: %d rows", identifier, metadata["row_count"])
+        self.logger.info("Published %s on %s: %d rows", identifier, metadata["catalog_ref"], metadata["row_count"])
 
         for check in table_spec(layer, table).checks:
             result = check.run(written)

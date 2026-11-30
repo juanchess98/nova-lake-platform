@@ -33,7 +33,7 @@ GOLD_JOBS=(
 )
 
 usage() {
-  echo "Usage: ./scripts/run_job.sh {build|up|down|reset|test|pipeline|bronze|silver|gold|all}"
+  echo "Usage: ./scripts/run_job.sh {build|up|down|reset|test|pipeline|branches|bronze|silver|gold|all}"
 }
 
 if [[ $# -ne 1 ]]; then
@@ -80,7 +80,12 @@ case "$1" in
     ;;
   pipeline)
     # Orchestrated run: the full asset graph with checks, recorded in Dagster (http://localhost:3000).
+    # It writes to a Nessie branch and publishes to main only if every blocking check passed.
     run_compose exec dagster-webserver dagster job execute -m orchestration.definitions -j novalake_pipeline
+    ;;
+  branches)
+    # Nessie branches. Runs that failed a blocking check (or were not published) keep theirs.
+    run_compose exec -T spark-master python -m core.catalog list
     ;;
   bronze)
     run_jobs BRONZE_JOBS

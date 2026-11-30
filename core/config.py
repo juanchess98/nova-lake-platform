@@ -1,4 +1,10 @@
-"""Central configuration for NovaLake Platform catalog, storage, and Spark runtime."""
+"""Central configuration for NovaLake Platform catalog, storage, and engines.
+
+Module 5 (ADR-013): Spark and DuckDB reach Nessie through its Iceberg REST endpoint
+(``<NOVALAKE_CATALOG_URI>/<ref>``) and read or write table files on MinIO with their own
+credentials. ``NOVALAKE_CATALOG_REF`` selects the Nessie branch; orchestrated runs set it to
+the run's branch (write-audit-publish), and direct CLI runs default to ``main``.
+"""
 
 import os
 from pathlib import Path
@@ -18,6 +24,8 @@ STORAGE_BACKEND_LOCAL = "local_filesystem"
 STORAGE_BACKEND_S3 = "s3_compatible"
 STORAGE_BACKEND = os.getenv("NOVALAKE_STORAGE_BACKEND", STORAGE_BACKEND_S3)
 
+# "nessie" uses Nessie's Iceberg REST catalog. "hadoop" is an offline file-based catalog for the
+# local filesystem only (no Nessie, no branches).
 CATALOG_BACKEND_HADOOP = "hadoop"
 CATALOG_BACKEND_NESSIE = "nessie"
 CATALOG_BACKEND = os.getenv("NOVALAKE_CATALOG_BACKEND", CATALOG_BACKEND_NESSIE)
@@ -30,33 +38,43 @@ S3_ACCESS_KEY = os.getenv("NOVALAKE_S3_ACCESS_KEY", "novalake")
 S3_SECRET_KEY = os.getenv("NOVALAKE_S3_SECRET_KEY", "novalake123")
 S3_BUCKET = os.getenv("NOVALAKE_S3_BUCKET", "novalake-lakehouse")
 S3_WAREHOUSE_PREFIX = os.getenv("NOVALAKE_S3_WAREHOUSE_PREFIX", "warehouse").strip("/")
-S3_PATH_STYLE_ACCESS = os.getenv("NOVALAKE_S3_PATH_STYLE_ACCESS", "true").lower()
+S3_REGION = os.getenv("NOVALAKE_S3_REGION", "us-east-1")
 
-CATALOG_URI = os.getenv("NOVALAKE_CATALOG_URI", "http://nessie:19120/api/v1")
-CATALOG_REF = os.getenv("NOVALAKE_CATALOG_REF", "main")
-CATALOG_AUTH_TYPE = os.getenv("NOVALAKE_CATALOG_AUTH_TYPE", "NONE")
+# Iceberg REST base URI; the Nessie reference (branch or tag) is appended as a path segment.
+CATALOG_URI = os.getenv("NOVALAKE_CATALOG_URI", "http://nessie:19120/iceberg").rstrip("/")
+# Nessie's own REST API, used to create, merge, and delete branches.
+NESSIE_API_URI = os.getenv("NOVALAKE_NESSIE_API_URI", "http://nessie:19120/api/v2").rstrip("/")
+DEFAULT_BRANCH = "main"
+CATALOG_REF_ENV_VAR = "NOVALAKE_CATALOG_REF"
 
 
-def _s3_endpoint_authority() -> str:
+def catalog_ref() -> str:
+    """Nessie reference this process reads and writes. Read at call time so runs can set it per process."""
+    return os.getenv(CATALOG_REF_ENV_VAR, DEFAULT_BRANCH)
+
+
+def catalog_uri(ref: str = "") -> str:
+    """Iceberg REST URI for a Nessie reference (``http://nessie:19120/iceberg/main``)."""
+    return f"{CATALOG_URI}/{ref or catalog_ref()}"
+
+
+def s3_endpoint_authority() -> str:
     parsed = urlparse(S3_ENDPOINT)
     return parsed.netloc or parsed.path
 
 
-def _s3_ssl_enabled() -> str:
-    parsed = urlparse(S3_ENDPOINT)
-    if parsed.scheme:
-        return str(parsed.scheme.lower() == "https").lower()
-    return "false"
+def s3_ssl_enabled() -> bool:
+    return urlparse(S3_ENDPOINT).scheme.lower() == "https"
 
 
 def warehouse_uri() -> str:
-    """Return the warehouse URI used by the active storage backend."""
+    """Return the warehouse location for the active storage backend."""
     if STORAGE_BACKEND == STORAGE_BACKEND_LOCAL:
         WAREHOUSE_DIR.mkdir(parents=True, exist_ok=True)
         return WAREHOUSE_DIR.as_posix()
 
     if STORAGE_BACKEND == STORAGE_BACKEND_S3:
-        return f"s3a://{S3_BUCKET}/{S3_WAREHOUSE_PREFIX}"
+        return f"s3://{S3_BUCKET}/{S3_WAREHOUSE_PREFIX}"
 
     raise ValueError(
         "Unsupported storage backend configured: "
@@ -65,71 +83,61 @@ def warehouse_uri() -> str:
     )
 
 
-def _base_catalog_config() -> Dict[str, str]:
+def _catalog_key(option: str) -> str:
+    return f"spark.sql.catalog.{ICEBERG_CATALOG}.{option}"
+
+
+def _nessie_rest_catalog_config(ref: str) -> Dict[str, str]:
+    # Nessie returns the S3 endpoint and path-style setting for each table (from its server configuration);
+    # the client supplies only its own MinIO credentials and region.
     return {
         f"spark.sql.catalog.{ICEBERG_CATALOG}": "org.apache.iceberg.spark.SparkCatalog",
-        f"spark.sql.catalog.{ICEBERG_CATALOG}.warehouse": warehouse_uri(),
+        _catalog_key("type"): "rest",
+        _catalog_key("uri"): catalog_uri(ref),
+        _catalog_key("s3.access-key-id"): S3_ACCESS_KEY,
+        _catalog_key("s3.secret-access-key"): S3_SECRET_KEY,
+        _catalog_key("client.region"): S3_REGION,
     }
 
 
-def _nessie_catalog_config() -> Dict[str, str]:
-    return {
-        **_base_catalog_config(),
-        f"spark.sql.catalog.{ICEBERG_CATALOG}.catalog-impl": (
-            "org.apache.iceberg.nessie.NessieCatalog"
-        ),
-        f"spark.sql.catalog.{ICEBERG_CATALOG}.uri": CATALOG_URI,
-        f"spark.sql.catalog.{ICEBERG_CATALOG}.ref": CATALOG_REF,
-        f"spark.sql.catalog.{ICEBERG_CATALOG}.authentication.type": CATALOG_AUTH_TYPE,
-    }
-
-
-def iceberg_catalog_config() -> Dict[str, str]:
-    """Build Iceberg catalog settings for Spark sessions."""
-    if CATALOG_BACKEND == CATALOG_BACKEND_HADOOP:
-        config = {
-            **_base_catalog_config(),
-            f"spark.sql.catalog.{ICEBERG_CATALOG}.type": "hadoop",
-        }
-    elif CATALOG_BACKEND == CATALOG_BACKEND_NESSIE:
-        config = _nessie_catalog_config()
-    else:
+def _hadoop_catalog_config() -> Dict[str, str]:
+    if STORAGE_BACKEND != STORAGE_BACKEND_LOCAL:
         raise ValueError(
-            "Unsupported catalog backend configured: "
-            f"'{CATALOG_BACKEND}'. Expected one of: "
-            f"'{CATALOG_BACKEND_HADOOP}', '{CATALOG_BACKEND_NESSIE}'."
+            "The 'hadoop' catalog backend only supports NOVALAKE_STORAGE_BACKEND=local_filesystem. "
+            "Object storage is reached through Nessie's Iceberg REST catalog."
         )
-
-    if STORAGE_BACKEND == STORAGE_BACKEND_S3:
-        config.update(
-            {
-                "spark.hadoop.fs.s3a.impl": "org.apache.hadoop.fs.s3a.S3AFileSystem",
-                "spark.hadoop.fs.s3a.endpoint": _s3_endpoint_authority(),
-                "spark.hadoop.fs.s3a.access.key": S3_ACCESS_KEY,
-                "spark.hadoop.fs.s3a.secret.key": S3_SECRET_KEY,
-                "spark.hadoop.fs.s3a.path.style.access": S3_PATH_STYLE_ACCESS,
-                "spark.hadoop.fs.s3a.connection.ssl.enabled": _s3_ssl_enabled(),
-                "spark.hadoop.fs.s3a.aws.credentials.provider": (
-                    "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider"
-                ),
-            }
-        )
-
-    return config
+    return {
+        f"spark.sql.catalog.{ICEBERG_CATALOG}": "org.apache.iceberg.spark.SparkCatalog",
+        _catalog_key("type"): "hadoop",
+        _catalog_key("warehouse"): warehouse_uri(),
+    }
 
 
-def spark_runtime_config() -> Dict[str, str]:
+def iceberg_catalog_config(ref: str = "") -> Dict[str, str]:
+    """Build Iceberg catalog settings for Spark sessions."""
+    if CATALOG_BACKEND == CATALOG_BACKEND_NESSIE:
+        return _nessie_rest_catalog_config(ref)
+    if CATALOG_BACKEND == CATALOG_BACKEND_HADOOP:
+        return _hadoop_catalog_config()
+    raise ValueError(
+        "Unsupported catalog backend configured: "
+        f"'{CATALOG_BACKEND}'. Expected one of: "
+        f"'{CATALOG_BACKEND_HADOOP}', '{CATALOG_BACKEND_NESSIE}'."
+    )
+
+
+def spark_runtime_config(ref: str = "") -> Dict[str, str]:
     """Build shared Spark runtime settings for NovaLake sessions."""
     return {
         "spark.sql.extensions": SPARK_SQL_EXTENSIONS,
-        **iceberg_catalog_config(),
+        **iceberg_catalog_config(ref),
     }
 
 
-def spark_sql_cli_config() -> Dict[str, str]:
+def spark_sql_cli_config(ref: str = "") -> Dict[str, str]:
     """Build spark-sql CLI settings, including local Hive metastore suppression."""
     return {
-        **spark_runtime_config(),
+        **spark_runtime_config(ref),
         "spark.sql.catalogImplementation": SPARK_SQL_CLI_CATALOG_IMPLEMENTATION,
     }
 
