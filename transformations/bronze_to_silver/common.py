@@ -96,10 +96,17 @@ def parse_boolean(column_name: str) -> Column:
     )
 
 
-def capture_raw_record(df: DataFrame) -> DataFrame:
-    """Store the original business columns as JSON before standardization."""
+def capture_raw_record(df: DataFrame, entity: str) -> DataFrame:
+    """Store the original business columns as JSON before standardization, then keep the contract columns.
+
+    A source column the contract does not declare is flagged in Bronze (``no_unexpected_columns``, WARN):
+    the table stays usable, so Silver must not pass the column on (it would fail ``matches_contract_schema``).
+    The column stays visible in ``_raw_record``, which quarantine keeps for rejected rows.
+    """
     business_columns = [column for column in df.columns if not column.startswith("_")]
-    return df.withColumn(RAW_RECORD_COLUMN, F.to_json(F.struct(*business_columns)))
+    captured = df.withColumn(RAW_RECORD_COLUMN, F.to_json(F.struct(*business_columns)))
+    declared = set(contracts.load_contract().entities[entity].column_names)
+    return captured.drop(*[column for column in business_columns if column not in declared])
 
 
 def split_by_rules(df: DataFrame, rules: Sequence[QualityRule]) -> SilverResult:

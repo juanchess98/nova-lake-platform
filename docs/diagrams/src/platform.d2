@@ -1,5 +1,5 @@
-# NovaLake platform: current components and how they connect (Module 6 baseline).
-# The root board is the current platform; the scenarios at the end show it after each module.
+# NovaLake platform: current components and how they connect (Module 7 baseline).
+# evolution_<module>.d2 files import this board and show the platform after each module.
 ...@theme
 
 grid-rows: 3
@@ -7,14 +7,14 @@ grid-gap: 60
 
 title: |md
   # NovaLake platform
-  Local-first lakehouse · Module 6 baseline: enforced contracts, write-audit-publish, and open lineage
+  Local-first lakehouse · Module 7 baseline: enforced contracts, write-audit-publish, open lineage, and a read-only agent operator
 | {near: top-center}
 
 legend: {
   near: bottom-center
   label: ""
   style: {fill: transparent; stroke: transparent}
-  grid-columns: 6
+  grid-columns: 5
   grid-gap: 16
   l_data: "" {shape: circle; width: 10; height: 10; style.opacity: 0}
   l_data_to: "data" {shape: text}
@@ -23,7 +23,6 @@ legend: {
   l_meta_to: "metadata, lineage, control" {shape: text}
   l_meta -> l_meta_to: {class: meta}
   l_spec: "kept in Git" {class: spec; width: 130; height: 44}
-  l_future: "planned" {class: future; width: 110; height: 44}
 }
 
 control: "CONTROL PLANE · what should run, and how it is verified" {
@@ -33,10 +32,11 @@ control: "CONTROL PLANE · what should run, and how it is verified" {
 
   engineering: "Engineering loop" {
     class: layer
-    grid-rows: 2
+    grid-rows: 3
     grid-gap: 50
     guide: "CLAUDE.md\nrules for coding agents" {class: spec}
     ci: "GitHub Actions CI\nruff · pytest · contract versions" {class: svc}
+    evals: "Agent evaluations\nfault injection · scored diagnoses" {class: svc}
   }
 
   spec: Specification {
@@ -96,12 +96,11 @@ data: "DATA PLANE · raw files to published data products" {
     grid-columns: 2
     grid-gap: 50
     duckdb: "DuckDB\nread-only, any branch" {class: svc}
-    agents: "AI agents · MCP tools\n(Module 7)" {class: future}
+    agents: "AI agents\nread-only operator" {class: svc}
     lab: "JupyterLab\nSpark sessions (lab profile)" {class: svc}
     people: "Analysts" {class: actor}
     people -> duckdb: {class: flow}
     people -> lab: {class: flow}
-    agents -> duckdb: {class: meta}
   }
 
   sources.csv -> compute.spark: "read" {class: data}
@@ -109,14 +108,14 @@ data: "DATA PLANE · raw files to published data products" {
   lakehouse.storage -> serve.duckdb: "published\ntables" {class: data}
 }
 
-services: "PLATFORM SERVICES · state and observability" {
+services: "PLATFORM SERVICES · state, observability, and agent access" {
   class: plane
   grid-columns: 4
   grid-gap: 60
   spacer1: "" {width: 380; height: 10; style: {opacity: 0}}
   marquez: "Marquez :3001\nOpenLineage store and UI" {class: svc}
   postgres: "PostgreSQL\nops · nessie · dagster · marquez" {class: store}
-  spacer2: "" {width: 500; height: 10; style: {opacity: 0}}
+  mcp: "NovaLake MCP server :8765\n11 read-only tools\nDagster · Marquez · Nessie · DuckDB" {class: svc; height: 96}
   marquez -> postgres: {class: meta}
 }
 
@@ -126,3 +125,4 @@ control.orchestration.dagster -> data.compute.spark: "spark-submit (Pipes)" {cla
 control.spec.contract -> data.compute.spark: "rules and\nschema checks" {class: meta}
 control.orchestration.publish -> data.lakehouse.catalog: "merge into main" {class: flow}
 data.compute.spark -> services.marquez: "OpenLineage events" {class: meta}
+data.serve.agents -> services.mcp: "MCP tools\n(read tier)" {class: meta}

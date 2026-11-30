@@ -54,6 +54,9 @@ class _LogReporter:
     def check(self, key: str, result: CheckResult) -> None:
         pass
 
+    def error(self, message: str) -> None:
+        pass
+
 
 def pipes_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
     """Pipes reads a dict value as ``{raw_value, type}``, so dicts and lists are sent as typed JSON."""
@@ -78,6 +81,15 @@ class _PipesReporter:
             metadata=pipes_metadata(result.metadata),
             asset_key=key,
         )
+
+    def error(self, message: str) -> None:
+        # Without this, Dagster only records "external process failed with code 1"; the cause stays in the
+        # process output. Logged through Pipes, it is an ERROR event of the step that agents and the UI read.
+        self._pipes.log.error(message)
+
+
+def failure_message(job_name: str, error: BaseException) -> str:
+    return f"Job {job_name} failed: {type(error).__name__}: {error}"
 
 
 class JobRun:
@@ -186,6 +198,10 @@ def spark_job(app_name: str, logger: Logger) -> Iterator[JobRun]:
             yield run
         except BaseException as error:
             emitter.emit(lineage.end_event(**lineage_run, outputs=run.published, error=error))
+            try:
+                reporter.error(failure_message(job_name, error))
+            except Exception:  # noqa: BLE001 - reporting must never hide the original error
+                logger.exception("Could not report the job failure to Dagster")
             raise
         finally:
             run.spark.stop()

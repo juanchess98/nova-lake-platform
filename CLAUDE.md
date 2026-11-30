@@ -1,6 +1,6 @@
 # NovaLake: Guide for Coding Agents
 
-NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST + MinIO + Postgres, orchestrated by Dagster, with DuckDB as a read-only second engine and OpenLineage events collected by Marquez, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes.
+NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST + MinIO + Postgres, orchestrated by Dagster, with DuckDB as a read-only second engine, OpenLineage events collected by Marquez, and a read-only MCP server for agents, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes.
 
 ## Layout
 
@@ -13,7 +13,9 @@ NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST +
 - `core/quality.py`: table-level checks (`DataCheck`) evaluated on published tables.
 - `core/jobs.py`: job runtime. `spark_job(...)` owns the Spark session and sends OpenLineage events; `job.publish(layer, table, df)` writes, runs the table's checks, and reports to Dagster (Pipes) or the logs.
 - `core/lineage.py`: OpenLineage event builders and the non-blocking emitter (Marquez).
-- `orchestration/`: Dagster code location (assets, checks, the `catalog/main` publish asset, `novalake_pipeline` job, schedule) and instance config.
+- `orchestration/`: Dagster code location (assets, checks, the `catalog/main` publish asset, the `novalake_pipeline` and `novalake_eval` jobs, schedule) and instance config.
+- `platform_mcp/`: the NovaLake MCP server (ADR-018). `tools.py` holds the read-only tools as plain Python; `server.py` registers them; `readonly_sql.py` guards the `query` tool; `clients.py` talks to Dagster GraphQL and Marquez.
+- `evals/`: fault-injection evaluations. `scenarios.yaml` (faults and expected diagnoses), `faults.py`, `diagnosis.py` (scoring), `agents.py` (baseline, Claude Code, any command), `run.py` (harness).
 - `ingestion/batch/`: raw CSV -> `novalake.bronze.*` (one script per entity).
 - `transformations/bronze_to_silver/`: Bronze -> `novalake.silver.*`, with rejects in `novalake.quarantine.*`.
 - `transformations/silver_to_gold/`: Silver -> `novalake.gold.*` data products.
@@ -37,6 +39,8 @@ Windows hosts use the PowerShell wrappers; use the `.sh` equivalents elsewhere.
 - Health: `.\scripts\lab_health.ps1` (needs the `lab` profile)
 - Lineage: Marquez UI http://localhost:3001, API http://localhost:5000/api/v1
 - Contract change check: `python scripts/check_contract.py --base origin/main`
+- MCP server (read-only tools): http://localhost:8765/mcp, registered for Claude Code in `.mcp.json`. Inside a container: `python -m platform_mcp.server` (stdio).
+- Agent evaluations: `.\scripts\run_evals.ps1 -Agent baseline|claude [-Scenarios id1,id2] [-Model <model>] [-Keep]`. Each scenario runs the pipeline (job `novalake_eval`, never published), so a full run takes several minutes. `-Agent claude` uses the user's Claude plan: run it only when asked.
 - Architecture diagrams: edit `docs/diagrams/src/*.d2`, then `.\scripts\render_diagrams.ps1` (D2 in Docker; the GIF needs Pillow). Commit the sources and the rendered SVGs and GIF together.
 
 CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (pull requests), and `pytest` with Spark required on Python 3.11.
@@ -50,6 +54,7 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 - A new or changed job updates `core/pipeline.py` (script, reads, writes, checks). `tests/test_pipeline_registry.py` compares it with the script's `table_identifier` reads and its publish calls.
 - Table checks are `DataCheck`s in `core/pipeline.py`. Use `ERROR` when downstream products must not use the table (it blocks them in Dagster and fails CLI runs) and `WARN` when the table is usable but needs attention.
 - Column-level rules (patterns, allowed values, ranges, not null) belong in the contract, not in job code: `quality_rules()` returns `contract_rules("<entity>")` plus only cross-column rules. Reference rules stay in the job, one `unknown_<entity>` rule per contract foreign key.
+- Silver jobs start with `capture_raw_record(bronze_df, "<entity>")`: it keeps the original record in `_raw_record` and drops source columns the contract does not declare (Bronze already warns about them), so Silver always matches its contract schema.
 - Silver quality checks are `QualityRule(name, condition)` entries returned by `quality_rules()` / `reference_rules()` functions (never module-level Column objects: they need an active Spark session). Use `split_by_rules` so failures go to quarantine with a reason; never add a bare `.filter()` that silently drops invalid rows.
 - Rule names are snake_case descriptions of the failure (`unknown_customer`, `total_amount_mismatch`). Agents and humans read them in `_rejection_reasons`. Check names describe the expectation (`not_empty`, `unique_order_id`, `success_rate_in_range`).
 - Do not change Silver or Gold output schemas, table names, or the `novalake.bronze|silver|gold` namespaces without an ADR.
@@ -57,6 +62,8 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 - A schema change to a dataset bumps its contract `version`: major for removed columns or changed types, nullability, keys, or grain; minor for added columns. Gold output types must match the `data_products` schema (`matches_contract_schema` blocks the run otherwise).
 - New technology or contract changes need an ADR in `docs/decisions.md` and an update to the module architecture doc.
 - Each module updates `docs/evolution.md`: the current architecture and data flow, and why its new tools joined and what value they added.
+- MCP tools live in `platform_mcp/tools.py` as plain methods with docstrings agents read; `server.py` only registers them. Every tool in this server is in the `read` tier (`readOnlyHint`). Write tools (Module 9) go to a separate, branch-scoped tier, never into this server; merging into `main` is never a tool.
+- A new failure type gets an evaluation scenario in `evals/scenarios.yaml` whose expected checks exist in the registry (`tests/test_evals.py` verifies it), and the baseline agent must still pass every scenario.
 - Every behavior change comes with a test.
 
 ## Boundaries
@@ -64,6 +71,6 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 - Never commit `.env` or real credentials. Defaults in `.env.example` and `core/config.py` are local-only.
 - `run_job reset` deletes all local data volumes (Postgres, Nessie catalog, MinIO). Ask before running it.
 - Do not merge branches into `main` by hand or delete `main`. Delete a `run-*` branch only after its failure has been diagnosed or the user asked for it.
-- Do not edit `data/raw/*.csv` by hand; regenerate with `scripts/data_generator/generate_commerce_data.py`.
+- Do not edit `data/raw/*.csv` by hand; regenerate with `scripts/data_generator/generate_commerce_data.py`. Evaluations break a copy under `evals/.work/` (`NOVALAKE_RAW_DIR`), never the originals.
 - Notebooks in `notebooks/` are for exploration only. Pipeline logic lives in Python modules.
 - All runtime images are stages of `infra/spark/Dockerfile` so Spark drivers and workers share Python 3.11. Do not add a runtime image with a different Python.

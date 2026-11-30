@@ -65,7 +65,7 @@ def standardize_payments(df: DataFrame) -> DataFrame:
 
 
 def transform_payments(bronze_df: DataFrame, silver_orders_df: DataFrame) -> SilverResult:
-    standardized_df = standardize_payments(capture_raw_record(bronze_df))
+    standardized_df = standardize_payments(capture_raw_record(bronze_df, "payments"))
     checked = split_by_rules(standardized_df, quality_rules())
     deduped_df = dedupe_latest(checked.valid, ["payment_id"])
 

@@ -25,6 +25,19 @@ novalake_pipeline = define_asset_job(
     ),
 )
 
+# Module 7 (ADR-018): fault-injection evaluations run the same steps without the publish step, so a run
+# never reaches main, even when its injected fault only raises warnings. Its branch stays for diagnosis.
+EVAL_JOB_NAME = "novalake_eval"
+
+novalake_eval = define_asset_job(
+    EVAL_JOB_NAME,
+    selection=AssetSelection.groups("bronze", "silver", "quarantine", "gold"),
+    description=(
+        "Evaluation run: the pipeline steps and checks on a Nessie branch, without publishing to main. "
+        "The run tag novalake/raw_dir points the jobs at a modified copy of the raw files."
+    ),
+)
+
 daily_refresh = ScheduleDefinition(
     name="novalake_daily_refresh",
     job=novalake_pipeline,
@@ -34,7 +47,7 @@ daily_refresh = ScheduleDefinition(
 
 defs = Definitions(
     assets=[*raw_source_specs(), *job_assets(), publish_main],
-    jobs=[novalake_pipeline],
+    jobs=[novalake_pipeline, novalake_eval],
     schedules=[daily_refresh],
     resources={"pipes_subprocess_client": PipesSubprocessClient()},
     # Each step is one Spark application; cap parallel applications to what the local cluster can run.

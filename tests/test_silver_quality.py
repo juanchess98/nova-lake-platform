@@ -250,6 +250,24 @@ def test_contract_rules_reject_with_generated_names(bronze, silver_customers):
     }
 
 
+def test_unexpected_source_columns_stop_at_bronze(bronze):
+    # Module 7 evaluation finding: Bronze only warns about a new source column (no_unexpected_columns), so
+    # Silver must drop it instead of failing matches_contract_schema. The raw record keeps it as evidence.
+    from core.contracts import load_contract
+    from core.quality import matches_schema
+
+    result = transform_products(bronze(PRODUCT_COLUMNS + ["discount_code"], [product(discount_code="NONE")]))
+
+    assert "discount_code" not in result.valid.columns
+    assert matches_schema(load_contract().entities["products"].schema).run(result.valid).passed
+
+    rejected = transform_products(
+        bronze(PRODUCT_COLUMNS + ["discount_code"], [product(product_id="bad", discount_code="NONE")])
+    ).rejected
+    assert "discount_code" not in rejected.columns
+    assert json.loads(rejected.collect()[0]["_raw_record"])["discount_code"] == "NONE"
+
+
 def test_silver_output_matches_the_contract_schema(bronze, silver_customers):
     from core.contracts import load_contract
     from core.quality import matches_schema

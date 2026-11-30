@@ -34,7 +34,7 @@ from dagster import (
 
 from core import lineage
 from core.catalog import NessieBranches, run_branch_name
-from core.config import CATALOG_REF_ENV_VAR, DEFAULT_BRANCH, PROJECT_ROOT
+from core.config import CATALOG_REF_ENV_VAR, DEFAULT_BRANCH, PROJECT_ROOT, RAW_DIR_ENV_VAR, resolve_raw_dir
 from core.contracts import load_contract
 from core.pipeline import ENTITIES, JOBS, JobSpec, TableSpec, tables
 from core.quality import ERROR
@@ -42,6 +42,8 @@ from core.quality import ERROR
 SPARK_SUBMIT = "/opt/spark/bin/spark-submit"
 PUBLISH_KEY = AssetKey(["catalog", DEFAULT_BRANCH])
 PUBLISH_GROUP = "publish"
+# Run tag naming a project directory with modified raw files (fault-injection evaluations, Module 7).
+RAW_DIR_TAG = "novalake/raw_dir"
 
 
 def table_key(table: TableSpec) -> AssetKey:
@@ -148,18 +150,25 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
             context=context,
             command=spark_submit_command(job.script),
             cwd=str(PROJECT_ROOT),
-            env=run_env(context.run_id, context.job_name),
+            env=run_env(context.run_id, context.job_name, context.run.tags.get(RAW_DIR_TAG, "")),
         ).get_results()
 
     return _job_asset
 
 
-def run_env(run_id: str, job_name: str = "") -> Dict[str, str]:
+def run_env(run_id: str, job_name: str = "", raw_dir: str = "") -> Dict[str, str]:
     """Environment for a run's Spark job: read and write the run's branch, never ``main``, and report
-    lineage under the Dagster run."""
+    lineage under the Dagster run.
+
+    ``raw_dir`` comes from the run tag ``novalake/raw_dir``: fault-injection runs (Module 7) read a
+    modified copy of the raw files from that project directory.
+    """
     env = {CATALOG_REF_ENV_VAR: run_branch_name(run_id), lineage.PARENT_RUN_ENV_VAR: run_id}
     if job_name:
         env[lineage.PARENT_JOB_ENV_VAR] = job_name
+    if raw_dir:
+        resolve_raw_dir(raw_dir)  # rejects paths outside the project before any job starts
+        env[RAW_DIR_ENV_VAR] = raw_dir
     return env
 
 

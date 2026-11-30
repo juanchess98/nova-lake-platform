@@ -1,0 +1,179 @@
+"""NovaLake platform MCP server (Module 7, ADR-018).
+
+Exposes the read-only tools in ``platform_mcp.tools`` over the Model Context Protocol. Every tool
+is in the ``read`` permission tier: it carries ``readOnlyHint`` and cannot change tables, branches,
+runs, or files. Write tiers (branch-scoped writes, Module 9) will be separate servers or tools,
+never added to this one; publishing to ``main`` stays a human decision.
+
+Run it (inside a NovaLake container, where the services resolve by name)::
+
+    python -m platform_mcp.server                                  # stdio, for a local MCP client
+    python -m platform_mcp.server --transport streamable-http      # http://0.0.0.0:8765/mcp
+
+The ``mcp`` Compose service runs the HTTP transport on http://localhost:8765/mcp.
+"""
+
+import argparse
+import functools
+import logging
+import os
+import sys
+from typing import Any, Callable, Dict, List, Optional
+
+from mcp.server import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
+
+from platform_mcp.clients import ServiceError
+from platform_mcp.readonly_sql import QueryRefused
+from platform_mcp.tools import PlatformTools
+
+SERVER_NAME = "novalake"
+PERMISSION_TIER = "read"
+DEFAULT_PORT = 8765
+LOGGER = logging.getLogger("novalake.mcp")
+
+INSTRUCTIONS = """\
+Read-only tools for operating the NovaLake lakehouse (Spark + Iceberg + Nessie, orchestrated by Dagster).
+
+Pipeline: raw CSV files -> bronze (as loaded) -> silver (validated; rejected rows go to quarantine with
+reasons) -> gold (data products). Each orchestrated run writes to its own Nessie branch run-<first 8 chars
+of the run id> and is merged into main only when every blocking (ERROR) check passed. Evaluation runs
+(job novalake_eval) never publish. metadata/datasets.yaml is the data contract.
+
+To diagnose a run: get_run_status first (step errors, failed and warning checks, row counts), then follow
+the evidence with describe_dataset, inspect_source_file, get_rejections, run_quality_check, get_lineage,
+and query (DuckDB, one SELECT, on main or the run's branch).
+"""
+
+READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+
+
+def _safe(tool: Callable[..., Dict[str, Any]]) -> Callable[..., Dict[str, Any]]:
+    """Return platform errors to the agent as data, so it can adjust instead of failing the call."""
+
+    @functools.wraps(tool)
+    def wrapper(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        try:
+            return tool(*args, **kwargs)
+        except (ServiceError, QueryRefused, ValueError, KeyError) as error:
+            return {"error": str(error).strip("'\"")}
+        except Exception as error:  # noqa: BLE001 - e.g. a DuckDB catalog or binder error in a query
+            LOGGER.exception("Tool %s failed", tool.__name__)
+            return {"error": f"{type(error).__name__}: {str(error)[:500]}"}
+
+    return wrapper
+
+
+def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
+    platform = tools or PlatformTools()
+    server = MCPServer(SERVER_NAME, instructions=INSTRUCTIONS)
+
+    def list_datasets() -> Dict[str, Any]:
+        """List every dataset in the data contract (6 entities, 6 Gold data products) with its tables,
+        version, owner, and description."""
+        return platform.list_datasets()
+
+    def describe_dataset(name: str) -> Dict[str, Any]:
+        """Describe one dataset (for example "orders" or "daily_revenue"): columns with types, nullability
+        and constraints, the Silver rule names they generate, keys, foreign keys, freshness, the tables that
+        hold it, each table's checks (ERROR blocks downstream, WARN does not), and the job that writes it."""
+        return platform.describe_dataset(name)
+
+    def list_runs(limit: int = 10, job: str = "") -> Dict[str, Any]:
+        """List recent Dagster runs, newest first: run id, job (novalake_pipeline or novalake_eval),
+        status, times, and tags."""
+        return platform.list_runs(limit, job)
+
+    def get_run_status(run_id: str) -> Dict[str, Any]:
+        """Status of one run (full id or the 8-character prefix): step results, step failures and the
+        error each job logged (its exception), failed blocking checks, warning checks, row counts and rejection counts per table, the run's
+        Nessie branch and whether it still exists."""
+        return platform.get_run_status(run_id)
+
+    def get_asset_checks(table: str, run_id: str = "") -> Dict[str, Any]:
+        """Check results for one table, such as "silver.orders" or "bronze.products", in a run
+        (default: the latest run that checked it)."""
+        return platform.get_asset_checks(table, run_id)
+
+    def list_branches() -> Dict[str, Any]:
+        """Nessie branches: main (published data) and run-<id> branches kept by failed or unpublished
+        runs, with the tables each run branch changed."""
+        return platform.list_branches()
+
+    def get_lineage(dataset: str, depth: int = 10) -> Dict[str, Any]:
+        """Upstream and downstream datasets and jobs of a table ("silver.orders") or raw file
+        ("data/raw/orders.csv"), from OpenLineage events collected by Marquez."""
+        return platform.get_lineage(dataset, depth)
+
+    def query(sql: str, ref: str = "main", limit: int = 100) -> Dict[str, Any]:
+        """Run one read-only SQL SELECT with DuckDB over the Iceberg tables at a Nessie ref ("main" or a
+        run branch such as "run-1a2b3c4d"). Tables are novalake.<layer>.<table>, for example
+        novalake.silver.orders. DESCRIBE, SHOW, and SUMMARIZE work too. At most 500 rows."""
+        return platform.query(sql, ref, limit)
+
+    def run_quality_check(table: str, ref: str = "main") -> Dict[str, Any]:
+        """Re-check a table on any ref against its contract, without Spark: row count, contract columns
+        and types, key uniqueness, NULLs in required columns; for quarantine tables, rejections by reason."""
+        return platform.run_quality_check(table, ref)
+
+    def get_rejections(entity: str, ref: str = "main", samples: int = 5) -> Dict[str, Any]:
+        """Rows Silver rejected for an entity (orders, customers, ...) on a ref: total, counts by rule name
+        (such as unknown_customer or invalid_order_status), and samples with the original raw record."""
+        return platform.get_rejections(entity, ref, samples)
+
+    def inspect_source_file(entity: str, run_id: str = "") -> Dict[str, Any]:
+        """The raw CSV file an entity is loaded from: whether it exists, header compared with the contract
+        columns, row count, and sample rows. Pass the run id to inspect the files that run read."""
+        return platform.inspect_source_file(entity, run_id)
+
+    for tool in (
+        list_datasets,
+        describe_dataset,
+        list_runs,
+        get_run_status,
+        get_asset_checks,
+        list_branches,
+        get_lineage,
+        query,
+        run_quality_check,
+        get_rejections,
+        inspect_source_file,
+    ):
+        server.add_tool(_safe(tool), name=tool.__name__, annotations=READ_ONLY, meta={"novalake/tier": PERMISSION_TIER})
+    return server
+
+
+def transport_security(port: int, hosts: List[str]) -> TransportSecuritySettings:
+    """Accept requests addressed to the local names only (DNS rebinding protection stays on)."""
+    allowed = [f"{host}:{port}" for host in hosts] + list(hosts)
+    origins = [f"http://{host}:{port}" for host in hosts]
+    return TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=allowed, allowed_origins=origins)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="NovaLake platform MCP server (read-only tools).")
+    parser.add_argument("--transport", choices=("stdio", "streamable-http"), default="stdio")
+    parser.add_argument("--host", default=os.getenv("NOVALAKE_MCP_HOST", "0.0.0.0"))
+    parser.add_argument("--port", type=int, default=int(os.getenv("NOVALAKE_MCP_PORT", DEFAULT_PORT)))
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+    server = build_server()
+    if args.transport == "stdio":
+        server.run("stdio")
+    else:
+        hosts = os.getenv("NOVALAKE_MCP_ALLOWED_HOSTS", "localhost,127.0.0.1,mcp").split(",")
+        server.run(
+            "streamable-http",
+            host=args.host,
+            port=args.port,
+            stateless_http=True,
+            json_response=True,
+            transport_security=transport_security(args.port, [h.strip() for h in hosts if h.strip()]),
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

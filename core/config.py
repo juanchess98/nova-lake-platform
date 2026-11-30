@@ -16,6 +16,35 @@ DATA_DIR = PROJECT_ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
 WAREHOUSE_DIR = DATA_DIR / "warehouse"
 
+# Module 7 (ADR-018): fault-injection runs read a modified copy of the raw files. The directory is
+# relative to the project and must stay inside it; when unset, jobs read the contract's file_path.
+RAW_DIR_ENV_VAR = "NOVALAKE_RAW_DIR"
+
+
+def raw_dir_override() -> str:
+    """Raw directory set for this process, or "" (read at call time so a run can set it per process)."""
+    return os.getenv(RAW_DIR_ENV_VAR, "").strip()
+
+
+def resolve_raw_dir(raw_dir: str) -> Path:
+    """Absolute raw directory for a project-relative path. Rejects paths that leave the project."""
+    root = PROJECT_ROOT.resolve()
+    path = (root / raw_dir).resolve()
+    if path != root and root not in path.parents:
+        raise ValueError(f"Raw directory must be inside the project: {raw_dir}")
+    return path
+
+
+def raw_file_path(file_path: str) -> Path:
+    """Path of a raw source file declared in the contract (``data/raw/orders.csv``).
+
+    With ``NOVALAKE_RAW_DIR`` set, the file of the same name in that directory is used instead.
+    """
+    override = raw_dir_override()
+    if not override:
+        return PROJECT_ROOT / file_path
+    return resolve_raw_dir(override) / Path(file_path).name
+
 ICEBERG_CATALOG = "novalake"
 MEDALLION_LAYERS = ("bronze", "silver", "gold")
 QUARANTINE_NAMESPACE = "quarantine"

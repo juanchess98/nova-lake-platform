@@ -4,3 +4,4 @@ dagster==1.13.31
 duckdb==2.0.1
 openlineage-python==1.55.0
 pillow==12.2.0
+mcp==2.3.0

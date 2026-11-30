@@ -6,6 +6,7 @@
 # DuckDB and its Iceberg extensions are installed at build time so queries work without downloads at runtime.
 # Module 6: Python 3.11 is a standalone build installed by uv (pinned) instead of the deadsnakes PPA, whose
 # Launchpad endpoints made builds fail when they were unreachable.
+# Module 7 (ADR-018): the MCP Python SDK, so the platform MCP server runs on the same image and Python.
 FROM apache/spark:3.5.10-scala2.12-java17-python3-ubuntu AS spark
 
 ARG ICEBERG_VERSION=1.12.0
@@ -27,7 +28,7 @@ RUN apt-get update \
     && chmod -R a+rX /opt/python \
     && /opt/venv/bin/pip install --no-cache-dir \
       pytest==8.3.5 pyyaml==6.0.2 dagster-pipes==1.13.31 duckdb==${DUCKDB_VERSION} \
-      openlineage-python==1.55.0 \
+      openlineage-python==1.55.0 mcp==2.3.0 \
     && curl -fL "${MAVEN}/iceberg-spark-runtime-3.5_2.12/${ICEBERG_VERSION}/iceberg-spark-runtime-3.5_2.12-${ICEBERG_VERSION}.jar" \
       -o "/opt/spark/jars/iceberg-spark-runtime-3.5_2.12-${ICEBERG_VERSION}.jar" \
     && curl -fL "${MAVEN}/iceberg-aws-bundle/${ICEBERG_VERSION}/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" \

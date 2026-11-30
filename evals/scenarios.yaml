@@ -1,0 +1,78 @@
+# Fault-injection scenarios (Module 7, ADR-018).
+#
+# Each scenario breaks a copy of the raw files (evals/faults.py), runs the pipeline on a Nessie branch
+# without publishing (Dagster job novalake_eval), and asks an agent to diagnose the run. The agent sees
+# only the run id and the read-only MCP tools, never this file.
+#
+# expected:
+#   run_outcome: failed | succeeded_with_warnings | succeeded
+#   root_cause: one of evals/diagnosis.py ROOT_CAUSES
+#   dataset: the entity whose source file was broken
+#   checks: failed or warning checks that must appear in the diagnosis (<asset>:<check>)
+
+scenarios:
+  - id: missing_column_orders
+    title: A source column disappears
+    description: The orders export stops including payment_method.
+    faults:
+      - {kind: drop_column, entity: orders, params: {column: payment_method}}
+    expected:
+      run_outcome: failed
+      root_cause: missing_columns
+      dataset: orders
+      checks: [bronze/orders:has_contract_columns]
+
+  - id: unexpected_column_products
+    title: A source adds a column
+    description: The products export gains a discount_code column the contract does not know.
+    faults:
+      - {kind: add_column, entity: products, params: {column: discount_code, value: NONE}}
+    expected:
+      run_outcome: succeeded_with_warnings
+      root_cause: unexpected_columns
+      dataset: products
+      checks: [bronze/products:no_unexpected_columns]
+
+  - id: missing_file_shipments
+    title: A source file is missing
+    description: The shipments export did not arrive.
+    faults:
+      - {kind: delete_file, entity: shipments}
+    expected:
+      run_outcome: failed
+      root_cause: missing_source_file
+      dataset: shipments
+      checks: []
+
+  - id: empty_file_customers
+    title: A source file is empty
+    description: The customers export arrives with its header and no rows.
+    faults:
+      - {kind: truncate_file, entity: customers}
+    expected:
+      run_outcome: failed
+      root_cause: empty_source_file
+      dataset: customers
+      checks: [bronze/customers:not_empty]
+
+  - id: invalid_values_payments
+    title: Values outside the contract
+    description: About 20% of payments arrive with payment_status "refunded", which the contract does not allow.
+    faults:
+      - {kind: set_values, entity: payments, params: {column: payment_status, value: refunded, fraction: 0.2, seed: 11}}
+    expected:
+      run_outcome: succeeded_with_warnings
+      root_cause: invalid_values
+      dataset: payments
+      checks: [quarantine/payments:no_rejected_rows]
+
+  - id: broken_references_order_items
+    title: References to records that do not exist
+    description: About 10% of order items point to a product id that is not in the products file.
+    faults:
+      - {kind: set_values, entity: order_items, params: {column: product_id, value: PROD999999, fraction: 0.1, seed: 13}}
+    expected:
+      run_outcome: succeeded_with_warnings
+      root_cause: broken_references
+      dataset: order_items
+      checks: [quarantine/order_items:no_rejected_rows]

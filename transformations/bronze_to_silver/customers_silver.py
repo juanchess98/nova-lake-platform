@@ -71,7 +71,7 @@ def keep_unique_email(df: DataFrame) -> DataFrame:
 
 
 def transform_customers(bronze_df: DataFrame) -> SilverResult:
-    standardized_df = standardize_customers(capture_raw_record(bronze_df))
+    standardized_df = standardize_customers(capture_raw_record(bronze_df, "customers"))
     checked = split_by_rules(standardized_df, quality_rules())
     valid_df = keep_unique_email(dedupe_latest(checked.valid, ["customer_id"]))
     return SilverResult(valid=finalize_valid(valid_df), rejected=checked.rejected)
