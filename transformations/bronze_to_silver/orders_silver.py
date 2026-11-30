@@ -5,7 +5,8 @@ from typing import List
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from core.spark import create_spark_session, get_logger, table_identifier
+from core.jobs import spark_job
+from core.spark import get_logger, table_identifier
 from transformations.bronze_to_silver.common import (
     QualityRule,
     SilverResult,
@@ -79,19 +80,13 @@ def transform_orders(bronze_df: DataFrame, silver_customers_df: DataFrame) -> Si
 
 def main() -> None:
     logger = get_logger("novalake.jobs.transform.orders_silver")
-    spark = create_spark_session("novalake_orders_bronze_to_silver")
-    logger.info("Starting transform job: bronze.orders -> silver.orders")
 
-    try:
+    with spark_job("novalake_orders_bronze_to_silver", logger) as job:
         result = transform_orders(
-            spark.table(table_identifier("bronze", "orders")),
-            spark.table(table_identifier("silver", "customers")),
+            job.spark.table(table_identifier("bronze", "orders")),
+            job.spark.table(table_identifier("silver", "customers")),
         )
-        publish_silver(spark, "orders", result, logger)
-        logger.info("Completed transform job: wrote table novalake.silver.orders")
-    finally:
-        spark.stop()
-        logger.info("Spark session stopped")
+        publish_silver(job, "orders", result)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("build", "up", "down", "reset", "test", "bronze", "silver", "gold", "all")]
+    [ValidateSet("build", "up", "down", "reset", "test", "pipeline", "bronze", "silver", "gold", "all")]
     [string]$Step
 )
 
@@ -60,7 +60,7 @@ function Invoke-JobList {
 }
 
 switch ($Step) {
-    "build" { Invoke-Compose -ComposeArgs @("build", "spark-master") }
+    "build" { Invoke-Compose -ComposeArgs @("build", "spark-master", "dagster-webserver") }
     "up" { Invoke-Compose -ComposeArgs @("up", "-d", "--build") }
     "down" {
         docker compose --env-file .env -f infra/docker-compose.yml --profile lab down --remove-orphans | Out-Null
@@ -72,13 +72,18 @@ switch ($Step) {
         Invoke-Compose -ComposeArgs @("--profile", "lab", "down", "--volumes", "--remove-orphans")
     }
     "test" {
-        $testCommand = 'cd /opt/novalake && export PYTHONPATH=/opt/novalake:/opt/spark/python:$(ls /opt/spark/python/lib/py4j-*-src.zip) && python3 -m pytest -q -p no:cacheprovider tests'
-        Invoke-Compose -ComposeArgs @("exec", "-e", "NOVALAKE_REQUIRE_SPARK_TESTS=1", "spark-master", "/bin/bash", "-lc", $testCommand)
+        # The Dagster image has Spark, pytest, and Dagster, so it runs the whole suite.
+        Invoke-Compose -ComposeArgs @("exec", "-e", "NOVALAKE_REQUIRE_SPARK_TESTS=1", "dagster-webserver", "python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests")
+    }
+    "pipeline" {
+        # Orchestrated run: the full asset graph with checks, recorded in Dagster (http://localhost:3000).
+        Invoke-Compose -ComposeArgs @("exec", "dagster-webserver", "dagster", "job", "execute", "-m", "orchestration.definitions", "-j", "novalake_pipeline")
     }
     "bronze" { Invoke-JobList -JobPaths $bronzeJobs }
     "silver" { Invoke-JobList -JobPaths $silverJobs }
     "gold" { Invoke-JobList -JobPaths $goldJobs }
     "all" {
+        # Direct CLI run without orchestration (debugging). Prefer "pipeline".
         Invoke-JobList -JobPaths $bronzeJobs
         Invoke-JobList -JobPaths $silverJobs
         Invoke-JobList -JobPaths $goldJobs

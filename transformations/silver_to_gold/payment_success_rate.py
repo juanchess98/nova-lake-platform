@@ -3,7 +3,8 @@
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from core.spark import create_spark_session, ensure_namespace, get_logger, table_identifier, write_iceberg_table
+from core.jobs import spark_job
+from core.spark import get_logger, table_identifier
 
 
 def build_payment_success_rate(silver_payments_df: DataFrame) -> DataFrame:
@@ -28,18 +29,10 @@ def build_payment_success_rate(silver_payments_df: DataFrame) -> DataFrame:
 
 def main() -> None:
     logger = get_logger("novalake.jobs.transform.payment_success_rate_gold")
-    spark = create_spark_session("novalake_payment_success_rate_gold")
-    logger.info("Starting transform job: silver.payments -> gold.payment_success_rate")
 
-    try:
-        payment_success_df = build_payment_success_rate(spark.table(table_identifier("silver", "payments")))
-
-        ensure_namespace(spark, "gold")
-        write_iceberg_table(payment_success_df, "gold", "payment_success_rate")
-        logger.info("Completed transform job: wrote table novalake.gold.payment_success_rate")
-    finally:
-        spark.stop()
-        logger.info("Spark session stopped")
+    with spark_job("novalake_payment_success_rate_gold", logger) as job:
+        payment_success_df = build_payment_success_rate(job.spark.table(table_identifier("silver", "payments")))
+        job.publish("gold", "payment_success_rate", payment_success_df)
 
 
 if __name__ == "__main__":

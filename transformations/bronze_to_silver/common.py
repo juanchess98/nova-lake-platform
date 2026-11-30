@@ -7,14 +7,14 @@ see exactly what was rejected and why.
 """
 
 from dataclasses import dataclass
-from logging import Logger
-from typing import List, NamedTuple, Optional, Sequence
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence
 
-from pyspark.sql import Column, DataFrame, SparkSession
+from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
-from core.spark import QUARANTINE_NAMESPACE, ensure_namespace, table_identifier, write_iceberg_table
+from core.config import QUARANTINE_NAMESPACE
+from core.jobs import JobRun
 
 RAW_RECORD_COLUMN = "_raw_record"
 REJECTION_REASONS_COLUMN = "_rejection_reasons"
@@ -117,40 +117,35 @@ def to_quarantine(rejected_df: DataFrame) -> DataFrame:
     return _drop_reference_columns(rejected_df).withColumn(REJECTED_AT_COLUMN, F.current_timestamp())
 
 
-def publish_silver(
-    spark: SparkSession,
-    entity: str,
-    result: SilverResult,
-    logger: Logger,
-) -> None:
-    """Write valid records to Silver and rejected records to quarantine, then log a summary."""
-    ensure_namespace(spark, "silver")
-    write_iceberg_table(result.valid, "silver", entity)
+def rejection_summary(quarantine_df: DataFrame) -> Dict[str, Any]:
+    """Rejected-row counts per rule name, for logs and Dagster materialization metadata."""
+    rows = (
+        quarantine_df.select(F.explode(REJECTION_REASONS_COLUMN).alias("reason"))
+        .groupBy("reason")
+        .count()
+        .orderBy(F.col("count").desc())
+        .collect()
+    )
+    return {"rejections_by_reason": {row["reason"]: row["count"] for row in rows}}
 
-    ensure_namespace(spark, QUARANTINE_NAMESPACE)
-    write_iceberg_table(to_quarantine(result.rejected), QUARANTINE_NAMESPACE, entity)
 
-    valid_count = spark.table(table_identifier("silver", entity)).count()
-    quarantine_df = spark.table(table_identifier(QUARANTINE_NAMESPACE, entity))
+def publish_silver(job: JobRun, entity: str, result: SilverResult) -> None:
+    """Publish valid records to Silver and rejected records to quarantine, with checks for both."""
+    valid_df = job.publish("silver", entity, result.valid)
+    quarantine_df = job.publish(QUARANTINE_NAMESPACE, entity, to_quarantine(result.rejected), rejection_summary)
+
     rejected_count = quarantine_df.count()
-    logger.info(
+    job.logger.info(
         "Silver %s: %d valid rows, %d rejected rows (novalake.%s.%s)",
         entity,
-        valid_count,
+        valid_df.count(),
         rejected_count,
         QUARANTINE_NAMESPACE,
         entity,
     )
     if rejected_count:
-        reason_counts = (
-            quarantine_df.select(F.explode(REJECTION_REASONS_COLUMN).alias("reason"))
-            .groupBy("reason")
-            .count()
-            .orderBy(F.col("count").desc())
-            .collect()
-        )
-        for row in reason_counts:
-            logger.warning("Silver %s rejection reason %s: %d rows", entity, row["reason"], row["count"])
+        for reason, count in rejection_summary(quarantine_df)["rejections_by_reason"].items():
+            job.logger.warning("Silver %s rejection reason %s: %d rows", entity, reason, count)
 
 
 def _drop_reference_columns(df: DataFrame) -> DataFrame:

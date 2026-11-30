@@ -1,6 +1,6 @@
 {
   "argv": [
-    "python3",
+    "/opt/venv/bin/python",
     "-m",
     "ipykernel_launcher",
     "-f",
@@ -12,7 +12,7 @@
     "debugger": true
   },
   "env": {
-    "PYSPARK_PYTHON": "python3",
-    "PYSPARK_DRIVER_PYTHON": "python3"
+    "PYSPARK_PYTHON": "/opt/venv/bin/python",
+    "PYSPARK_DRIVER_PYTHON": "/opt/venv/bin/python"
   }
 }

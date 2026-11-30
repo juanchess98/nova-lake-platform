@@ -71,6 +71,7 @@ services:
     build:
       context: ..
       dockerfile: infra/spark/Dockerfile
+      target: spark
     image: novalake/spark-iceberg:3.5.1
     container_name: novalake-spark-master
     env_file:
@@ -80,8 +81,8 @@ services:
       - nessie
     environment:
       PYTHONPATH: /opt/novalake
-      PYSPARK_PYTHON: python3
-      PYSPARK_DRIVER_PYTHON: python3
+      PYSPARK_PYTHON: /opt/venv/bin/python
+      PYSPARK_DRIVER_PYTHON: /opt/venv/bin/python
     command:
       [
         "/opt/spark/bin/spark-class",
@@ -111,8 +112,8 @@ services:
       - nessie
     environment:
       PYTHONPATH: /opt/novalake
-      PYSPARK_PYTHON: python3
-      PYSPARK_DRIVER_PYTHON: python3
+      PYSPARK_PYTHON: /opt/venv/bin/python
+      PYSPARK_DRIVER_PYTHON: /opt/venv/bin/python
     command:
       [
         "/opt/spark/bin/spark-class",
@@ -127,10 +128,54 @@ services:
       - ../:/opt/novalake
     working_dir: /opt/novalake
 
+  # Module 4: Dagster orchestrates the pipeline as software-defined assets (ADR-012).
+  # Runs submit Spark applications in client mode from these containers.
+  dagster-webserver: &dagster
+    build:
+      context: ..
+      dockerfile: infra/spark/Dockerfile
+      target: dagster
+    image: novalake/dagster:1.13.31
+    container_name: novalake-dagster-webserver
+    env_file:
+      - ../.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      spark-master:
+        condition: service_started
+      nessie:
+        condition: service_started
+      minio-init:
+        condition: service_started
+    environment:
+      PYTHONPATH: /opt/novalake:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
+    entrypoint:
+      - /bin/bash
+      - -c
+      - python -m orchestration.bootstrap_storage && exec dagster-webserver -h 0.0.0.0 -p 3000 -w orchestration/workspace.yaml
+    ports:
+      - "3000:3000"
+    volumes:
+      - ../:/opt/novalake
+      - dagster_home:/opt/dagster/home
+      - ../orchestration/dagster.yaml:/opt/dagster/home/dagster.yaml:ro
+    working_dir: /opt/novalake
+
+  dagster-daemon:
+    <<: *dagster
+    container_name: novalake-dagster-daemon
+    entrypoint:
+      - /bin/bash
+      - -c
+      - python -m orchestration.bootstrap_storage && exec dagster-daemon run -w orchestration/workspace.yaml
+    ports: []
+
   notebook-lab:
     build:
       context: ..
-      dockerfile: infra/lab/Dockerfile
+      dockerfile: infra/spark/Dockerfile
+      target: lab
     image: novalake/notebook-lab:3.5.1
     container_name: novalake-notebook-lab
     profiles: ["lab"]
@@ -143,8 +188,8 @@ services:
       - nessie
     environment:
       PYTHONPATH: /opt/novalake
-      PYSPARK_PYTHON: python3
-      PYSPARK_DRIVER_PYTHON: python3
+      PYSPARK_PYTHON: /opt/venv/bin/python
+      PYSPARK_DRIVER_PYTHON: /opt/venv/bin/python
     entrypoint:
       - /bin/bash
       - /opt/novalake/scripts/start_notebook_lab.sh
@@ -157,3 +202,4 @@ services:
 volumes:
   postgres_data:
   minio_data:
+  dagster_home:

@@ -33,7 +33,7 @@ GOLD_JOBS=(
 )
 
 usage() {
-  echo "Usage: ./scripts/run_job.sh {build|up|down|reset|test|bronze|silver|gold|all}"
+  echo "Usage: ./scripts/run_job.sh {build|up|down|reset|test|pipeline|bronze|silver|gold|all}"
 }
 
 if [[ $# -ne 1 ]]; then
@@ -60,7 +60,7 @@ run_jobs() {
 
 case "$1" in
   build)
-    run_compose build spark-master
+    run_compose build spark-master dagster-webserver
     ;;
   up)
     run_compose up -d --build
@@ -75,8 +75,12 @@ case "$1" in
     run_compose --profile lab down --volumes --remove-orphans
     ;;
   test)
-    run_compose exec -e NOVALAKE_REQUIRE_SPARK_TESTS=1 spark-master /bin/bash -lc \
-      'cd /opt/novalake && export PYTHONPATH=/opt/novalake:/opt/spark/python:$(ls /opt/spark/python/lib/py4j-*-src.zip) && python3 -m pytest -q -p no:cacheprovider tests'
+    # The Dagster image has Spark, pytest, and Dagster, so it runs the whole suite.
+    run_compose exec -e NOVALAKE_REQUIRE_SPARK_TESTS=1 dagster-webserver python -m pytest -q -p no:cacheprovider tests
+    ;;
+  pipeline)
+    # Orchestrated run: the full asset graph with checks, recorded in Dagster (http://localhost:3000).
+    run_compose exec dagster-webserver dagster job execute -m orchestration.definitions -j novalake_pipeline
     ;;
   bronze)
     run_jobs BRONZE_JOBS
@@ -88,6 +92,7 @@ case "$1" in
     run_jobs GOLD_JOBS
     ;;
   all)
+    # Direct CLI run without orchestration (debugging). Prefer `pipeline`.
     run_jobs BRONZE_JOBS
     run_jobs SILVER_JOBS
     run_jobs GOLD_JOBS

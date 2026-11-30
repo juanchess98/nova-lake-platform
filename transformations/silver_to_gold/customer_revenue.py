@@ -3,7 +3,8 @@
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
-from core.spark import create_spark_session, ensure_namespace, get_logger, table_identifier, write_iceberg_table
+from core.jobs import spark_job
+from core.spark import get_logger, table_identifier
 
 CUSTOMER_COLUMNS = ["customer_id", "email", "first_name", "last_name", "country", "customer_segment", "is_active"]
 
@@ -27,21 +28,13 @@ def build_customer_revenue(silver_orders_df: DataFrame, silver_customers_df: Dat
 
 def main() -> None:
     logger = get_logger("novalake.jobs.transform.customer_revenue_gold")
-    spark = create_spark_session("novalake_customer_revenue_gold")
-    logger.info("Starting transform job: silver orders+customers -> gold.customer_revenue")
 
-    try:
+    with spark_job("novalake_customer_revenue_gold", logger) as job:
         customer_revenue_df = build_customer_revenue(
-            spark.table(table_identifier("silver", "orders")),
-            spark.table(table_identifier("silver", "customers")),
+            job.spark.table(table_identifier("silver", "orders")),
+            job.spark.table(table_identifier("silver", "customers")),
         )
-
-        ensure_namespace(spark, "gold")
-        write_iceberg_table(customer_revenue_df, "gold", "customer_revenue")
-        logger.info("Completed transform job: wrote table novalake.gold.customer_revenue")
-    finally:
-        spark.stop()
-        logger.info("Spark session stopped")
+        job.publish("gold", "customer_revenue", customer_revenue_df)
 
 
 if __name__ == "__main__":

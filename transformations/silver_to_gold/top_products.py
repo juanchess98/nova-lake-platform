@@ -4,7 +4,8 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
-from core.spark import create_spark_session, ensure_namespace, get_logger, table_identifier, write_iceberg_table
+from core.jobs import spark_job
+from core.spark import get_logger, table_identifier
 
 TOP_N = 100
 PRODUCT_COLUMNS = ["product_id", "product_name", "category", "subcategory", "brand"]
@@ -35,22 +36,14 @@ def build_top_products(
 
 def main() -> None:
     logger = get_logger("novalake.jobs.transform.top_products_gold")
-    spark = create_spark_session("novalake_top_products_gold")
-    logger.info("Starting transform job: silver order_items+orders+products -> gold.top_products")
 
-    try:
+    with spark_job("novalake_top_products_gold", logger) as job:
         product_sales_df = build_top_products(
-            spark.table(table_identifier("silver", "order_items")),
-            spark.table(table_identifier("silver", "orders")),
-            spark.table(table_identifier("silver", "products")),
+            job.spark.table(table_identifier("silver", "order_items")),
+            job.spark.table(table_identifier("silver", "orders")),
+            job.spark.table(table_identifier("silver", "products")),
         )
-
-        ensure_namespace(spark, "gold")
-        write_iceberg_table(product_sales_df, "gold", "top_products")
-        logger.info("Completed transform job: wrote table novalake.gold.top_products")
-    finally:
-        spark.stop()
-        logger.info("Spark session stopped")
+        job.publish("gold", "top_products", product_sales_df)
 
 
 if __name__ == "__main__":

@@ -98,3 +98,21 @@ Raw files, the operational Postgres schema, and pipeline jobs must match `metada
 ### NFR-09 Continuous Verification
 
 Every push and pull request must run linting and the full test suite, including Spark transformation tests, in CI.
+
+## Module 4 Additions
+
+### FR-10 Asset-Based Orchestration
+
+Every Bronze, Silver, quarantine, and Gold table must be an orchestrated asset with declared upstream dependencies, so the platform exposes a dependency graph and a run history per asset.
+
+### FR-11 Table Checks
+
+Every published table must be checked after it is written. A failed ERROR-severity check must stop downstream assets in orchestrated runs and fail direct CLI runs. Check results must be recorded with the asset.
+
+### NFR-10 Single Pipeline Description
+
+The pipeline graph (jobs, tables, dependencies, checks) must be declared in one place, independent of the orchestrator, and verified against the job scripts by automated tests.
+
+### NFR-11 Consistent Python Runtime
+
+Spark drivers, Spark workers, the orchestrator, and the notebook lab must use the same Python minor version.

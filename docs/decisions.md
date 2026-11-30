@@ -379,3 +379,50 @@ Module 3 Silver jobs removed invalid records with `.filter()` chains. Nothing re
 ### Follow-up
 
 Revisit the rule format in Module 6, when `metadata/datasets.yaml` starts driving quality rules, and evaluate surfacing quarantine counts as Dagster asset checks in Module 4.
+
+## ADR-012: Asset-Based Orchestration with Dagster and Pipes
+
+- Status: Accepted
+- Date: 2026-11-29
+
+### Context
+
+Pipeline runs were 18 sequential `spark-submit` calls in shell scripts. Nothing recorded which tables a run built, which ones depended on each other, or whether a published table could be trusted. Agents (Module 7) need a machine-readable graph, run history, and per-table quality status before they can diagnose anything. ADR-011 left quarantine counts as log lines only.
+
+### Decision
+
+- Orchestrate with Dagster (1.13), modeling every Bronze, Silver, quarantine, and Gold table as a software-defined asset and the raw CSV files as external source assets.
+- Keep the job scripts as the unit of execution. Each asset runs its script with `spark-submit` through Dagster Pipes; the job reports materialization metadata (row count, Iceberg snapshot id, rejection reasons) and check results back to Dagster.
+- Describe the graph once in `core/pipeline.py` (no Dagster dependency): which script writes which tables, what it reads, and the table checks. The Dagster definitions are generated from it, and a test verifies it against the scripts.
+- Table checks (`core/quality.py`) run in the job, on the published table. ERROR checks are blocking asset checks (downstream assets do not run); WARN checks, such as rejected Silver records, only flag the asset.
+- Run the Dagster webserver and daemon in Docker Compose, with run history in a `dagster` database in the existing Postgres service.
+- Move every runtime image to the official `apache/spark:3.5.1-scala2.12-java17-python3-ubuntu` base with Python 3.11 in `/opt/venv`, built as stages of one Dockerfile (`spark`, `dagster`, `lab`). Current Dagster releases require Python 3.11+, and Spark requires the driver (a Dagster run) and the workers to use the same Python minor version.
+
+### Alternatives Considered
+
+- Apache Airflow: task-centric rather than asset-centric, heavier to run locally, and lineage and data quality need extra plugins
+- Prefect: good Python ergonomics, but no first-class asset graph or asset checks
+- Keep the shell scripts and add logging: no dependency graph, run history, or check status for agents to read
+- Dagster assets that create a SparkSession in-process (no Pipes): ties every job to the orchestrator and loses the CLI path
+- Great Expectations or Soda for table checks: deferred; the checks needed now are a few lines each, and Module 6 revisits rule definitions with data contracts
+- Keep Python 3.8 and pin an old Dagster: Python 3.8 and 3.10 are past end of life
+
+### Consequences
+
+- Positive:
+  - One asset graph with lineage from raw files to Gold, run history, and check status per table, readable by humans and agents
+  - A failed ERROR check stops downstream assets instead of propagating bad data
+  - Job scripts still run unchanged from the CLI (`run_job bronze|silver|gold|all`), which fails on ERROR checks
+  - Independent assets run in parallel (up to 3 Spark applications, 4 cores each)
+  - One Python version across Spark workers, Dagster, notebooks, and CI
+- Negative:
+  - Two more containers and a larger image
+  - Every table write is followed by check queries (extra Spark actions)
+  - The registry in `core/pipeline.py` must be kept in sync with job scripts (enforced by `tests/test_pipeline_registry.py`)
+  - Python 3.11 comes from the deadsnakes PPA because the official Spark 3.5.1 images ship 3.8 or 3.10
+
+### Follow-up
+
+- Module 5: run each pipeline in a Nessie branch and publish only if blocking checks pass (write-audit-publish).
+- Module 6: generate more of the registry and checks from `metadata/datasets.yaml`, and emit OpenLineage events.
+- Module 7: expose run status and asset checks through the platform MCP server.

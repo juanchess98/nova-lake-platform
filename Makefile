@@ -2,13 +2,16 @@ COMPOSE_FILE := infra/docker-compose.yml
 COMPOSE := MSYS_NO_PATHCONV=1 docker compose -f $(COMPOSE_FILE)
 SPARK_SUBMIT := /opt/spark/bin/spark-submit --master spark://spark-master:7077
 
-.PHONY: up down reset test lint build bronze silver gold lab-up lab-down lab-logs lab-health
+.PHONY: up down reset test pipeline lint build bronze silver gold lab-up lab-down lab-logs lab-health
 
 reset:
 	./scripts/run_job.sh reset
 
 test:
 	./scripts/run_job.sh test
+
+pipeline:
+	./scripts/run_job.sh pipeline
 
 lint:
 	ruff check .
@@ -21,7 +24,8 @@ down:
 	$(COMPOSE) down --remove-orphans
 
 build:
-	$(COMPOSE) build spark-master notebook-lab
+	$(COMPOSE) build spark-master dagster-webserver
+	$(COMPOSE) --profile lab build notebook-lab
 
 bronze:
 	$(COMPOSE) exec spark-master $(SPARK_SUBMIT) /opt/novalake/ingestion/batch/load_customers_to_bronze.py

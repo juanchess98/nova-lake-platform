@@ -2,7 +2,19 @@
 
 NovaLake is a modular, local-first lakehouse platform that demonstrates how a modern data platform evolves module by module, toward an **agent-operable data platform** that AI agents can build and operate safely under human control (see ADR-010 and `docs/roadmap.md`).
 
-**Current baseline:** Module 3.5 - Agent-Ready Baseline. Next: Module 4 - Asset-Based Orchestration (Dagster).
+**Current baseline:** Module 4 - Asset-Based Orchestration (Dagster). Next: Module 5 - Open Catalog, Write-Audit-Publish, and a Second Engine.
+
+## Module 4 Deliverables
+
+Module 4 turns the pipeline into an asset graph that humans and agents can inspect:
+
+- **Dagster assets:** every Bronze, Silver, quarantine, and Gold table is a software-defined asset, with the raw CSV files as source assets. The Dagster UI (`http://localhost:3000`) shows lineage from raw files to Gold, run history, and per-table metadata (row count, Iceberg snapshot id, rejection reasons).
+- **Asset checks:** each table has checks that run on the published table: not empty, unique primary key or grain, contract columns present in Bronze, KPI ranges in Gold. ERROR checks block downstream assets; WARN checks (rejected Silver records) flag the table.
+- **One registry:** `core/pipeline.py` declares which script writes which tables, what it reads, and its checks. Dagster definitions are generated from it, and a test compares it with the scripts.
+- **Unchanged jobs:** assets run the same job scripts with `spark-submit` through Dagster Pipes, so `run_job bronze|silver|gold|all` still works without Dagster.
+- **One Python everywhere:** all runtime images (Spark, Dagster, notebook lab) are built from one Dockerfile on Java 17 and Python 3.11.
+
+Upgrading from Module 3.5: no `reset` is needed. `run_job up` rebuilds the images, and Dagster creates its `dagster` database on first start.
 
 ## Module 3.5 Deliverables
 
@@ -71,6 +83,8 @@ Module 2 behavior that remains unchanged:
 - Module 2 formal architecture: `docs/architecture/module_02_storage_evolution.md`
 - Module 3 formal architecture: `docs/architecture/module_03_catalog_metadata_foundation.md`
 - Module 3.5 formal architecture: `docs/architecture/module_03_5_agent_ready_baseline.md`
+- Module 4 formal architecture: `docs/architecture/module_04_asset_orchestration.md`
+- Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
 - Use case: `docs/use_case.md`
 - Domain model: `docs/domain_model.md`
@@ -136,7 +150,7 @@ DataOps note:
 
 ### Step 2. Build and start the platform services
 
-This starts PostgreSQL, Spark, MinIO, and Nessie. The startup command also builds the custom Spark image with Iceberg, Nessie, and S3A dependencies.
+This starts PostgreSQL, Spark, MinIO, Nessie, and Dagster (webserver and daemon). The startup command also builds the runtime images (Spark with Iceberg, Nessie, and S3A dependencies, and Dagster on top of it).
 
 PowerShell:
 ```powershell
@@ -150,6 +164,7 @@ Bash:
 
 Service endpoints after startup:
 
+- Dagster UI: `http://localhost:3000`
 - Spark master UI: `http://localhost:8080`
 - Spark worker UI: `http://localhost:8081`
 - Nessie API: `http://localhost:19120/api/v1`
@@ -175,57 +190,39 @@ Best practice:
 - confirm Nessie and MinIO are reachable before expecting Iceberg tables to be written
 - on Windows, prefer the PowerShell wrappers over raw `docker compose` commands for repeatable local operations
 
-### Step 3. Initialize the medallion pipeline
+### Step 3. Run the medallion pipeline
 
-For first-time platform initialization, run the pipeline layer by layer. This makes failures easier to isolate and follows a cleaner DataOps workflow than jumping straight to `all`.
+Run the whole pipeline as a Dagster job. Assets run in dependency order (independent assets in parallel), every table is checked after it is written, and the run is recorded in Dagster:
 
-Bronze:
+PowerShell:
+```powershell
+.\scripts\run_job.ps1 pipeline
+```
+
+Bash:
+```bash
+./scripts/run_job.sh pipeline
+```
+
+You can also open `http://localhost:3000`, go to **Jobs > novalake_pipeline**, and click **Materialize all**, or materialize a single asset and its upstream dependencies from the asset graph. The `novalake_daily_refresh` schedule (06:00 daily) is off by default; turn it on in the UI.
+
+Direct CLI runs without Dagster are still available for debugging a single layer. They run the same scripts and fail when an ERROR check fails:
 
 PowerShell:
 ```powershell
 .\scripts\run_job.ps1 bronze
-```
-
-Bash:
-```bash
-./scripts/run_job.sh bronze
-```
-
-Silver:
-
-PowerShell:
-```powershell
 .\scripts\run_job.ps1 silver
-```
-
-Bash:
-```bash
-./scripts/run_job.sh silver
-```
-
-Gold:
-
-PowerShell:
-```powershell
 .\scripts\run_job.ps1 gold
 ```
 
 Bash:
 ```bash
+./scripts/run_job.sh bronze
+./scripts/run_job.sh silver
 ./scripts/run_job.sh gold
 ```
 
-For repeat runs, the full pipeline shortcut is available:
-
-PowerShell:
-```powershell
-.\scripts\run_job.ps1 all
-```
-
-Bash:
-```bash
-./scripts/run_job.sh all
-```
+`all` runs the three layers in sequence.
 
 ### Step 4. Validate the platform state
 
@@ -287,7 +284,9 @@ Bash:
 ./scripts/sql_shell.sh -q "SELECT reason, count(*) AS n FROM (SELECT explode(_rejection_reasons) AS reason FROM novalake.quarantine.orders) GROUP BY reason ORDER BY n DESC"
 ```
 
-Run the test suite inside the Spark container (the host may lack a Spark-compatible Python):
+Review asset checks in the Dagster UI (**Assets**, then a table's **Checks** tab), or in the job logs.
+
+Run the test suite inside the Dagster container, which has Spark and Dagster (the host may lack a Spark-compatible Python):
 
 PowerShell:
 ```powershell
@@ -375,7 +374,7 @@ If you want the shortest safe sequence:
 
 1. Copy `.env.example` to `.env`
 2. Run `.\scripts\run_job.ps1 up` or `./scripts/run_job.sh up`
-3. Run `bronze`, then `silver`, then `gold`
+3. Run `pipeline` and follow it at `http://localhost:3000`
 4. Validate Nessie at `http://localhost:19120/api/v1/config`
 5. Run `SHOW NAMESPACES IN novalake`
 6. Run `SELECT * FROM novalake.gold.daily_revenue ORDER BY order_date`
@@ -386,8 +385,8 @@ If you want the shortest safe sequence:
 - Module 1: Lakehouse Foundation
 - Module 2: Storage Evolution
 - Module 3: Catalog & Metadata Foundation
-- Module 3.5: Agent-Ready Baseline (CI, data tests, quarantine tables, persistent catalog) (current baseline)
-- Module 4: Asset-Based Orchestration (Dagster)
+- Module 3.5: Agent-Ready Baseline (CI, data tests, quarantine tables, persistent catalog)
+- Module 4: Asset-Based Orchestration (Dagster assets, asset checks, run history) (current baseline)
 - Module 5: Open Catalog, Write-Audit-Publish, and DuckDB as a second engine
 - Module 6: Data Contracts and Lineage
 - Module 7: Platform MCP Server and Read-Only Agent Operator
