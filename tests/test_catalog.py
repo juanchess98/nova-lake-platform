@@ -6,7 +6,7 @@ import urllib.error
 
 import pytest
 
-from core.catalog import NessieBranches, NessieError, run_branch_name
+from core.catalog import NO_ANCESTOR_HASH, NessieBranches, NessieError, run_branch_name
 from core.duck import setup_statements
 
 MAIN = {"type": "BRANCH", "name": "main", "hash": "aaa111"}
@@ -97,11 +97,31 @@ def test_merge_pins_the_main_hash_it_read():
     assert body["fromRefName"] == "run-1a2b3c4d" and body["fromHash"] == "bbb222"
 
 
-def test_changed_tables_lists_the_diff_keys():
+def test_merge_into_a_new_catalog_fast_forwards_main():
+    # Nessie cannot merge into a branch without commits ("No common ancestor"), which is main on a fresh install.
+    empty_main = {"type": "BRANCH", "name": "main", "hash": NO_ANCESTOR_HASH}
+    nessie, fake = client(
+        {
+            ("GET", "/trees/run-1a2b3c4d"): {"reference": RUN},
+            ("GET", "/trees/main"): {"reference": empty_main},
+            ("PUT", f"/trees/main@{NO_ANCESTOR_HASH}"): {"reference": {**MAIN, "hash": "bbb222"}},
+        }
+    )
+
+    assert nessie.merge("run-1a2b3c4d") == "bbb222"
+    assert fake.requests[-1] == ("PUT", f"/trees/main@{NO_ANCESTOR_HASH}", RUN)
+
+
+def test_changed_tables_lists_tables_but_not_namespaces():
+    table, namespace = {"type": "ICEBERG_TABLE"}, {"type": "NAMESPACE"}
     nessie, _ = client(
         {
             ("GET", "/trees/main/diff/run-1a2b3c4d"): {
-                "diffs": [{"key": {"elements": ["gold", "daily_revenue"]}}, {"key": {"elements": ["bronze", "orders"]}}]
+                "diffs": [
+                    {"key": {"elements": ["gold", "daily_revenue"]}, "from": table, "to": table},
+                    {"key": {"elements": ["bronze", "orders"]}, "from": None, "to": table},
+                    {"key": {"elements": ["gold"]}, "from": None, "to": namespace},
+                ]
             }
         }
     )

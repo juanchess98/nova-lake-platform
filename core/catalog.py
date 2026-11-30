@@ -26,6 +26,8 @@ from typing import Any, Callable, Dict, List, Optional
 from core.config import DEFAULT_BRANCH, NESSIE_API_URI
 
 RUN_BRANCH_PREFIX = "run-"
+# Hash of a Nessie branch that has no commits yet (the root of every repository).
+NO_ANCESTOR_HASH = "2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d"
 
 Opener = Callable[[urllib.request.Request], Any]
 
@@ -100,7 +102,12 @@ class NessieBranches:
     def changed_tables(self, name: str, target: str = DEFAULT_BRANCH) -> List[str]:
         """Tables whose content differs between ``target`` and ``name`` (``gold.daily_revenue``)."""
         diff = self._request("GET", f"/trees/{self._ref(target)}/diff/{self._ref(name)}")
-        return sorted(".".join(entry["key"]["elements"]) for entry in diff.get("diffs", []))
+        # The diff also lists namespaces (new ones on a fresh catalog); keep tables only.
+        return sorted(
+            ".".join(entry["key"]["elements"])
+            for entry in diff.get("diffs", [])
+            if (entry.get("to") or entry.get("from") or {}).get("type") == "ICEBERG_TABLE"
+        )
 
     def merge(self, name: str, target: str = DEFAULT_BRANCH, message: str = "") -> str:
         """Merge ``name`` into ``target``. Returns the new hash of ``target``.
@@ -110,6 +117,15 @@ class NessieBranches:
         """
         source = self.get(name)
         destination = self.get(target)
+        if destination.hash == NO_ANCESTOR_HASH:
+            # A new catalog: ``target`` has no commits, and Nessie cannot merge into a reference without
+            # history ("No common ancestor"). Fast-forward it to the branch instead, pinned the same way.
+            reference = self._request(
+                "PUT",
+                f"/trees/{self._ref(destination.name)}@{destination.hash}",
+                {"type": "BRANCH", "name": source.name, "hash": source.hash},
+            )["reference"]
+            return reference["hash"]
         result = self._request(
             "POST",
             f"/trees/{self._ref(destination.name)}@{destination.hash}/history/merge",
