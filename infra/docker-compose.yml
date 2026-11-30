@@ -1,6 +1,6 @@
 services:
   nessie:
-    image: ghcr.io/projectnessie/nessie:0.103.3
+    image: ghcr.io/projectnessie/nessie:0.110.1
     container_name: novalake-nessie
     depends_on:
       postgres:
@@ -13,6 +13,19 @@ services:
       quarkus.datasource.postgresql.username: ${POSTGRES_USER:?POSTGRES_USER is required in .env}
       quarkus.datasource.postgresql.password: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in .env}
       quarkus.http.host: 0.0.0.0
+      # Module 5 (ADR-013): Iceberg REST catalog at http://nessie:19120/iceberg/<branch>.
+      # The warehouse is where Nessie places new tables; it reads existing s3a:// locations in the same bucket.
+      nessie.catalog.default-warehouse: novalake
+      nessie.catalog.warehouses.novalake.location: s3://${NOVALAKE_S3_BUCKET:?NOVALAKE_S3_BUCKET is required in .env}/${NOVALAKE_S3_WAREHOUSE_PREFIX:-warehouse}
+      nessie.catalog.service.s3.default-options.endpoint: ${NOVALAKE_S3_ENDPOINT:?NOVALAKE_S3_ENDPOINT is required in .env}
+      nessie.catalog.service.s3.default-options.path-style-access: "true"
+      nessie.catalog.service.s3.default-options.region: ${NOVALAKE_S3_REGION:-us-east-1}
+      nessie.catalog.service.s3.default-options.auth-type: STATIC
+      nessie.catalog.service.s3.default-options.access-key: urn:nessie-secret:quarkus:minio-credentials
+      # Local MinIO has no STS, so clients use their own MinIO credentials instead of signed requests or vended ones.
+      nessie.catalog.service.s3.default-options.request-signing-enabled: "false"
+      minio-credentials.name: ${NOVALAKE_S3_ACCESS_KEY:?NOVALAKE_S3_ACCESS_KEY is required in .env}
+      minio-credentials.secret: ${NOVALAKE_S3_SECRET_KEY:?NOVALAKE_S3_SECRET_KEY is required in .env}
     ports:
       - "19120:19120"
 
@@ -72,7 +85,7 @@ services:
       context: ..
       dockerfile: infra/spark/Dockerfile
       target: spark
-    image: novalake/spark-iceberg:3.5.1
+    image: novalake/spark-iceberg:3.5.10
     container_name: novalake-spark-master
     env_file:
       - ../.env
@@ -102,7 +115,7 @@ services:
     working_dir: /opt/novalake
 
   spark-worker:
-    image: novalake/spark-iceberg:3.5.1
+    image: novalake/spark-iceberg:3.5.10
     container_name: novalake-spark-worker
     env_file:
       - ../.env
@@ -176,7 +189,7 @@ services:
       context: ..
       dockerfile: infra/spark/Dockerfile
       target: lab
-    image: novalake/notebook-lab:3.5.1
+    image: novalake/notebook-lab:3.5.10
     container_name: novalake-notebook-lab
     profiles: ["lab"]
     env_file:

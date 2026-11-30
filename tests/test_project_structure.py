@@ -5,9 +5,11 @@ from pathlib import Path
 from core.config import (
     CATALOG_BACKEND,
     CATALOG_BACKEND_NESSIE,
+    CATALOG_REF_ENV_VAR,
     RAW_DATA_DIR,
     STORAGE_BACKEND_S3,
     WAREHOUSE_DIR,
+    catalog_uri,
     spark_runtime_config,
     spark_sql_cli_config,
     warehouse_uri,
@@ -43,6 +45,8 @@ def test_job_runner_scripts_exist() -> None:
     assert Path("scripts/lab_health.ps1").exists(), "PowerShell notebook lab health script is missing."
     assert Path("scripts/sql_shell.sh").exists(), "Bash SQL shell script is missing."
     assert Path("scripts/sql_shell.ps1").exists(), "PowerShell SQL shell script is missing."
+    assert Path("scripts/duck_query.sh").exists(), "Bash DuckDB query script is missing."
+    assert Path("scripts/duck_query.ps1").exists(), "PowerShell DuckDB query script is missing."
     assert Path("scripts/start_notebook_lab.sh").exists(), "Notebook lab startup script is missing."
 
 
@@ -65,7 +69,7 @@ def test_architecture_docs_exist() -> None:
 
 def test_module_2_warehouse_defaults_to_s3() -> None:
     assert STORAGE_BACKEND_S3 == "s3_compatible"
-    assert warehouse_uri().startswith("s3a://"), "Module 2 should default to object storage."
+    assert warehouse_uri().startswith("s3://"), "Module 2 should default to object storage."
 
 
 def test_module_3_catalog_defaults_to_nessie() -> None:
@@ -73,21 +77,26 @@ def test_module_3_catalog_defaults_to_nessie() -> None:
     assert CATALOG_BACKEND == CATALOG_BACKEND_NESSIE
 
 
-def test_shared_runtime_config_uses_nessie_without_catalog_fallback() -> None:
+def test_shared_runtime_config_uses_nessie_iceberg_rest() -> None:
     runtime_config = spark_runtime_config()
 
     assert "spark.sql.catalogImplementation" not in runtime_config
-    assert (
-        runtime_config["spark.sql.catalog.novalake.catalog-impl"]
-        == "org.apache.iceberg.nessie.NessieCatalog"
-    )
+    assert runtime_config["spark.sql.catalog.novalake.type"] == "rest"
+    assert runtime_config["spark.sql.catalog.novalake.uri"] == "http://nessie:19120/iceberg/main"
+    # Nessie supplies the S3 endpoint per table; clients only bring credentials and region.
+    assert "spark.sql.catalog.novalake.s3.access-key-id" in runtime_config
+    assert not any(key.startswith("spark.hadoop.fs.s3a") for key in runtime_config)
+
+
+def test_catalog_ref_selects_the_nessie_branch(monkeypatch) -> None:
+    monkeypatch.setenv(CATALOG_REF_ENV_VAR, "run-1a2b3c4d")
+
+    assert spark_runtime_config()["spark.sql.catalog.novalake.uri"] == "http://nessie:19120/iceberg/run-1a2b3c4d"
+    assert catalog_uri("main") == "http://nessie:19120/iceberg/main"
 
 
 def test_spark_sql_cli_config_keeps_local_hive_suppression() -> None:
     cli_config = spark_sql_cli_config()
 
     assert cli_config["spark.sql.catalogImplementation"] == "in-memory"
-    assert (
-        cli_config["spark.sql.catalog.novalake.catalog-impl"]
-        == "org.apache.iceberg.nessie.NessieCatalog"
-    )
+    assert cli_config["spark.sql.catalog.novalake.type"] == "rest"

@@ -88,7 +88,7 @@ Issues found during verification:
 
 ## Known Limits
 
-- A blocking check runs after the table is written, so a failing table is already visible to readers until it is fixed or rerun. Downstream tables keep their previous snapshot. Module 5 (write-audit-publish) closes this gap.
+- A blocking check runs after the table is written, so a failing table is already visible to readers until it is fixed or rerun. Downstream tables keep their previous snapshot. Closed in Module 5: runs write to a Nessie branch and publish to `main` only when every blocking check passes (`docs/architecture/module_05_wap_and_duckdb.md`).
 - Gold row checks are hand-written in the registry; Module 6 revisits generating checks from contracts.
 - Every step starts its own Spark application (JVM startup per asset). This is acceptable at this data size and keeps each job independent.
 - Python 3.11 comes from the deadsnakes PPA on top of the official Spark image, which ships Python 3.10.

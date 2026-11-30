@@ -426,3 +426,55 @@ Pipeline runs were 18 sequential `spark-submit` calls in shell scripts. Nothing 
 - Module 5: run each pipeline in a Nessie branch and publish only if blocking checks pass (write-audit-publish).
 - Module 6: generate more of the registry and checks from `metadata/datasets.yaml`, and emit OpenLineage events.
 - Module 7: expose run status and asset checks through the platform MCP server.
+
+## ADR-013: Nessie Iceberg REST, Write-Audit-Publish, and DuckDB
+
+- Status: Accepted
+- Date: 2026-11-30
+
+### Context
+
+After Module 4, a blocking check stopped downstream assets, but the failing table had already been written to the catalog that every reader uses. Spark reached Nessie through the Nessie-specific Iceberg client, so no other engine could use the catalog without that client. Agents (Module 7) need a lightweight, read-only way to query tables that does not start a Spark application. Iceberg 1.5.2 and Nessie 0.103.3 were more than a year old.
+
+### Decision
+
+- Upgrade to Spark 3.5.10, Iceberg 1.12.0, and Nessie 0.110.1.
+- Spark uses Nessie's Iceberg REST endpoint (`type=rest`, `uri=http://nessie:19120/iceberg/<branch>`) instead of the Nessie client. Nessie holds the warehouse and S3 endpoint configuration and returns it per table; Iceberg uses S3FileIO (`iceberg-aws-bundle`), so the Hadoop S3A jars and settings are gone. Existing tables with `s3a://` locations are read in place, without migration.
+- Engines use their own MinIO credentials. Nessie's request signing is disabled and no credentials are vended, because local MinIO has no STS service.
+- Write-audit-publish per orchestrated run:
+  - every step writes to the run's branch `run-<first 8 characters of the Dagster run id>`, created from `main` on first use;
+  - the table checks run against the branch;
+  - a `catalog/main` asset depends on every table, so it runs only when all blocking checks passed. It merges the branch into `main`, pinning the `main` hash it read, and deletes the branch.
+  - A failed run leaves `main` untouched and keeps its branch for inspection.
+- Branch operations use Nessie's REST API v2 through a small standard-library client (`core/catalog.py`).
+- Add DuckDB (2.0) as a second engine. It attaches the same REST catalog read-only under the same name (`novalake.<namespace>.<table>`) and can read any branch. Its extensions are installed at image build time.
+- Direct CLI runs (`run_job bronze|silver|gold|all`) still write to `NOVALAKE_CATALOG_REF` (default `main`) for debugging.
+
+### Alternatives Considered
+
+- Keep the Nessie client (`NessieCatalog`): works for Spark only, and Nessie recommends Iceberg REST for new clients.
+- Write-audit-publish with Iceberg's own WAP (`write.wap.enabled`, staged snapshots per table): no atomic publication across tables, and every job would need cherry-pick logic.
+- One branch per table or per step: Gold reads Silver, so all steps of a run must share one consistent view.
+- Publish from a Dagster run-status sensor: depends on the daemon, publishes asynchronously, and the publication would not appear as an asset with metadata.
+- Trino as the second engine: a server and more memory for the same read path that DuckDB provides in-process.
+- Vended credentials through MinIO STS: needs separate MinIO users and policies. Revisit when agents get write access (Module 9).
+
+### Consequences
+
+- Positive:
+  - `main` only contains tables from runs that passed every blocking check, which closes the Module 4 gap.
+  - A run is published atomically across all its tables, as one Nessie merge.
+  - Failed runs keep a branch with the exact data that failed, for diagnosis (`run_job branches`, `python -m core.catalog diff`).
+  - Spark and DuckDB share one open catalog protocol, so adding another engine only needs configuration.
+  - Agents and humans can query any branch with DuckDB without a Spark cluster.
+- Negative:
+  - Nessie's Iceberg REST support is still marked experimental upstream.
+  - Each orchestrated run adds a few catalog API calls and leaves branches behind when it fails, so failed branches need cleanup.
+  - Engines need MinIO credentials, so the catalog does not control storage access.
+  - Partial runs from the Dagster UI publish only if `catalog/main` is included in the selection.
+
+### Follow-up
+
+- Module 6: record publication lineage (branch, merge hash) in OpenLineage events.
+- Module 7: expose `query` (DuckDB, read-only) and branch inspection as MCP tools.
+- Module 9: give agents their own Nessie branches with vended, scoped credentials.

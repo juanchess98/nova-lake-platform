@@ -6,9 +6,10 @@ dagster = pytest.importorskip("dagster", reason="Dagster is installed from requi
 
 from dagster import AssetKey, Definitions  # noqa: E402
 
+from core.config import CATALOG_REF_ENV_VAR  # noqa: E402
 from core.pipeline import ENTITIES, JOBS, tables  # noqa: E402
 from core.quality import ERROR  # noqa: E402
-from orchestration.assets import spark_submit_command  # noqa: E402
+from orchestration.assets import PUBLISH_KEY, run_env, spark_submit_command  # noqa: E402
 from orchestration.definitions import PIPELINE_JOB_NAME, defs  # noqa: E402
 
 
@@ -21,6 +22,7 @@ def asset_graph():
 def test_assets_cover_registry_tables_and_raw_sources(asset_graph):
     expected = {AssetKey([table.layer, table.name]) for table in tables()}
     expected |= {AssetKey(["raw", entity]) for entity in ENTITIES}
+    expected.add(PUBLISH_KEY)
 
     assert set(asset_graph.get_all_asset_keys()) == expected
 
@@ -47,7 +49,21 @@ def test_checks_are_declared_and_error_checks_block(asset_graph):
 def test_pipeline_job_builds_every_registry_job():
     job = defs.resolve_job_def(PIPELINE_JOB_NAME)
 
-    assert {node.name for node in job.graph.node_defs} == {spec.name for spec in JOBS}
+    assert {node.name for node in job.graph.node_defs} == {spec.name for spec in JOBS} | {"catalog__main"}
+
+
+def test_publish_waits_for_every_table(asset_graph):
+    # Write-audit-publish: main changes only after every table (and its blocking checks) in the run succeeded.
+    publish = asset_graph.get(PUBLISH_KEY)
+
+    assert set(publish.parent_keys) == {AssetKey([table.layer, table.name]) for table in tables()}
+    assert not publish.child_keys
+
+
+def test_run_jobs_write_to_the_run_branch_not_main():
+    env = run_env("1a2b3c4d-0000-1111-2222-333344445555")
+
+    assert env == {CATALOG_REF_ENV_VAR: "run-1a2b3c4d"}
 
 
 def test_spark_submit_command_runs_the_registry_script():

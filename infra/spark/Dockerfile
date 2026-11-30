@@ -1,14 +1,16 @@
 # Module 4 (ADR-012): Java 17 base with Python 3.11 in /opt/venv. Current Dagster releases need Python >= 3.11,
 # and Spark requires the driver (a Dagster run) and the workers to use the same Python minor version, so every
 # NovaLake runtime image derives from this one.
-FROM apache/spark:3.5.1-scala2.12-java17-python3-ubuntu AS spark
+# Module 5 (ADR-013): Spark 3.5.10 + Iceberg 1.12.0. Iceberg talks to Nessie through Iceberg REST and to MinIO
+# through S3FileIO (iceberg-aws-bundle), so the Nessie client jar and the Hadoop S3A jars are no longer needed.
+# DuckDB and its Iceberg extensions are installed at build time so queries work without downloads at runtime.
+FROM apache/spark:3.5.10-scala2.12-java17-python3-ubuntu AS spark
 
-ARG ICEBERG_VERSION=1.5.2
-ARG ICEBERG_RUNTIME_JAR=iceberg-spark-runtime-3.5_2.12-${ICEBERG_VERSION}.jar
-ARG NESSIE_SPARK_EXTENSIONS_VERSION=0.103.3
-ARG NESSIE_SPARK_EXTENSIONS_JAR=nessie-spark-extensions-3.5_2.12-${NESSIE_SPARK_EXTENSIONS_VERSION}.jar
-ARG HADOOP_AWS_VERSION=3.3.4
-ARG AWS_JAVA_SDK_BUNDLE_VERSION=1.12.262
+ARG ICEBERG_VERSION=1.12.0
+ARG DUCKDB_VERSION=2.0.1
+ARG MAVEN=https://repo1.maven.org/maven2/org/apache/iceberg
+
+ENV DUCKDB_EXTENSION_DIRECTORY=/opt/duckdb/extensions
 
 USER root
 
@@ -22,15 +24,14 @@ RUN apt-get update \
     && apt-get update \
     && apt-get install -y --no-install-recommends python3.11 python3.11-venv \
     && python3.11 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir pytest==8.3.5 pyyaml==6.0.2 dagster-pipes==1.13.31 \
-    && curl -fL "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-3.5_2.12/${ICEBERG_VERSION}/${ICEBERG_RUNTIME_JAR}" \
-      -o "/opt/spark/jars/${ICEBERG_RUNTIME_JAR}" \
-    && curl -fL "https://repo1.maven.org/maven2/org/projectnessie/nessie-integrations/nessie-spark-extensions-3.5_2.12/${NESSIE_SPARK_EXTENSIONS_VERSION}/${NESSIE_SPARK_EXTENSIONS_JAR}" \
-      -o "/opt/spark/jars/${NESSIE_SPARK_EXTENSIONS_JAR}" \
-    && curl -fL "https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/${HADOOP_AWS_VERSION}/hadoop-aws-${HADOOP_AWS_VERSION}.jar" \
-      -o "/opt/spark/jars/hadoop-aws-${HADOOP_AWS_VERSION}.jar" \
-    && curl -fL "https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/${AWS_JAVA_SDK_BUNDLE_VERSION}/aws-java-sdk-bundle-${AWS_JAVA_SDK_BUNDLE_VERSION}.jar" \
-      -o "/opt/spark/jars/aws-java-sdk-bundle-${AWS_JAVA_SDK_BUNDLE_VERSION}.jar" \
+    && /opt/venv/bin/pip install --no-cache-dir \
+      pytest==8.3.5 pyyaml==6.0.2 dagster-pipes==1.13.31 duckdb==${DUCKDB_VERSION} \
+    && curl -fL "${MAVEN}/iceberg-spark-runtime-3.5_2.12/${ICEBERG_VERSION}/iceberg-spark-runtime-3.5_2.12-${ICEBERG_VERSION}.jar" \
+      -o "/opt/spark/jars/iceberg-spark-runtime-3.5_2.12-${ICEBERG_VERSION}.jar" \
+    && curl -fL "${MAVEN}/iceberg-aws-bundle/${ICEBERG_VERSION}/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" \
+      -o "/opt/spark/jars/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" \
+    && /opt/venv/bin/python -c "import duckdb; con = duckdb.connect(config={'extension_directory': '${DUCKDB_EXTENSION_DIRECTORY}'}); [con.install_extension(e) for e in ('iceberg', 'httpfs', 'avro')]" \
+    && chmod -R a+rX /opt/duckdb \
     && ln -sf /opt/venv/bin/python /usr/local/bin/python \
     && apt-get purge -y --auto-remove software-properties-common gnupg \
     && apt-get clean \
@@ -67,7 +68,7 @@ USER root
 COPY infra/lab/pyspark_novalake_kernel.json /tmp/pyspark_novalake_kernel.json
 
 RUN /opt/venv/bin/pip install --no-cache-dir \
-    pyspark==3.5.1 \
+    pyspark==3.5.10 \
     jupyterlab==4.2.5 \
     ipykernel==6.29.5 \
     pandas==2.2.3 \

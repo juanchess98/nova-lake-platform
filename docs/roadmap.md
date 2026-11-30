@@ -85,7 +85,7 @@ An asset graph gives agents a machine-readable model of what exists, what depend
 
 Pipelines are orchestrated as a dependency graph with run history and quality status per asset.
 
-Status: current baseline (see `docs/architecture/module_04_asset_orchestration.md` and ADR-012)
+Status: completed (see `docs/architecture/module_04_asset_orchestration.md` and ADR-012)
 
 ### Module 5 - Open Catalog, Write-Audit-Publish, and a Second Engine
 
@@ -104,6 +104,8 @@ Status: current baseline (see `docs/architecture/module_04_asset_orchestration.m
 #### Outcome
 
 NovaLake becomes multi-engine over one open catalog, and every write happens in an isolated branch that can be audited before publication.
+
+Status: current baseline (see `docs/architecture/module_05_wap_and_duckdb.md` and ADR-013)
 
 ### Module 6 - Data Contracts and Lineage
 

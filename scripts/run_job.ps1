@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("build", "up", "down", "reset", "test", "pipeline", "bronze", "silver", "gold", "all")]
+    [ValidateSet("build", "up", "down", "reset", "test", "pipeline", "branches", "bronze", "silver", "gold", "all")]
     [string]$Step
 )
 
@@ -77,7 +77,12 @@ switch ($Step) {
     }
     "pipeline" {
         # Orchestrated run: the full asset graph with checks, recorded in Dagster (http://localhost:3000).
+        # It writes to a Nessie branch and publishes to main only if every blocking check passed.
         Invoke-Compose -ComposeArgs @("exec", "dagster-webserver", "dagster", "job", "execute", "-m", "orchestration.definitions", "-j", "novalake_pipeline")
+    }
+    "branches" {
+        # Nessie branches. Runs that failed a blocking check (or were not published) keep theirs.
+        Invoke-Compose -ComposeArgs @("exec", "-T", "spark-master", "python", "-m", "core.catalog", "list")
     }
     "bronze" { Invoke-JobList -JobPaths $bronzeJobs }
     "silver" { Invoke-JobList -JobPaths $silverJobs }

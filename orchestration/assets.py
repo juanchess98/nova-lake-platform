@@ -4,10 +4,15 @@ Each registry job becomes one ``multi_asset`` (a Silver job materializes both it
 quarantine tables). The asset body runs the unchanged job script with ``spark-submit`` through
 Dagster Pipes; the job reports materialization metadata and check results back to Dagster.
 ERROR-severity checks are blocking, so a failed check stops downstream assets in the same run.
+
+Write-audit-publish (ADR-013): every step of a run writes to the run's Nessie branch
+(``run-<run id>``). The ``catalog/main`` asset depends on every table, so it runs only when all
+blocking checks passed; it merges the branch into ``main`` and deletes it. A failed run leaves
+``main`` untouched and keeps its branch for inspection.
 """
 
 import os
-from typing import List
+from typing import Dict, List
 
 from dagster import (
     AssetCheckSpec,
@@ -15,15 +20,21 @@ from dagster import (
     AssetKey,
     AssetsDefinition,
     AssetSpec,
+    MaterializeResult,
+    MetadataValue,
     PipesSubprocessClient,
+    asset,
     multi_asset,
 )
 
-from core.config import PROJECT_ROOT
-from core.pipeline import ENTITIES, JOBS, JobSpec, TableSpec
+from core.catalog import NessieBranches, run_branch_name
+from core.config import CATALOG_REF_ENV_VAR, DEFAULT_BRANCH, PROJECT_ROOT
+from core.pipeline import ENTITIES, JOBS, JobSpec, TableSpec, tables
 from core.quality import ERROR
 
 SPARK_SUBMIT = "/opt/spark/bin/spark-submit"
+PUBLISH_KEY = AssetKey(["catalog", DEFAULT_BRANCH])
+PUBLISH_GROUP = "publish"
 
 
 def table_key(table: TableSpec) -> AssetKey:
@@ -85,14 +96,49 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
 
     @multi_asset(name=job.name, specs=specs, check_specs=check_specs)
     def _job_asset(context: AssetExecutionContext, pipes_subprocess_client: PipesSubprocessClient):
+        branch = NessieBranches().ensure(run_branch_name(context.run_id))
+        context.log.info(f"Writing {', '.join(t.key for t in job.writes)} to Nessie branch {branch.name}")
         return pipes_subprocess_client.run(
             context=context,
             command=spark_submit_command(job.script),
             cwd=str(PROJECT_ROOT),
+            env=run_env(context.run_id),
         ).get_results()
 
     return _job_asset
 
 
+def run_env(run_id: str) -> Dict[str, str]:
+    """Environment for a run's Spark job: read and write the run's branch, never ``main``."""
+    return {CATALOG_REF_ENV_VAR: run_branch_name(run_id)}
+
+
 def job_assets() -> List[AssetsDefinition]:
     return [build_job_asset(job) for job in JOBS]
+
+
+@asset(
+    key=PUBLISH_KEY,
+    deps=[table_key(table) for table in tables()],
+    group_name=PUBLISH_GROUP,
+    kinds={"nessie"},
+    description=(
+        "Published lakehouse state: the run's Nessie branch merged into main. Runs only after every table "
+        "in the run passed its blocking checks."
+    ),
+)
+def publish_main(context: AssetExecutionContext) -> MaterializeResult:
+    nessie = NessieBranches()
+    branch = run_branch_name(context.run_id)
+    published = nessie.changed_tables(branch)
+    main_hash = nessie.merge(branch, message=f"Publish Dagster run {context.run_id}")
+    nessie.delete(branch)
+    context.log.info(f"Merged {branch} into {DEFAULT_BRANCH} ({len(published)} tables) and deleted the branch")
+    return MaterializeResult(
+        metadata={
+            "branch": branch,
+            "main_hash": main_hash,
+            "tables_published": MetadataValue.json(published),
+            "table_count": len(published),
+        }
+    )

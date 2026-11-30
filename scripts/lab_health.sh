@@ -22,7 +22,8 @@ mapfile -t spark_conf_args < <(
   run_compose exec -T spark-master python /opt/novalake/scripts/spark_conf_cli.py --target spark-sql
 )
 
-: "${NOVALAKE_CATALOG_URI:=http://localhost:19120/api/v1}"
+# Host-side URL of Nessie's Iceberg REST endpoint (the .env URIs use the Docker network name).
+CATALOG_CHECK_URI="http://localhost:19120/iceberg/main/v1"
 
 echo "[1/6] Checking notebook-lab container status..."
 status="$(run_compose ps --format json notebook-lab | tr -d '\r\n')"
@@ -50,8 +51,8 @@ s.close()
 print('OK: TCP connection to spark-master:7077')
 PY"
 
-echo "[4/6] Checking Nessie endpoint ${NOVALAKE_CATALOG_URI}/config ..."
-nessie_http_code="$(curl -s -o /dev/null -w "%{http_code}" "${NOVALAKE_CATALOG_URI}/config")"
+echo "[4/6] Checking Nessie endpoint ${CATALOG_CHECK_URI}/config ..."
+nessie_http_code="$(curl -s -o /dev/null -w "%{http_code}" "${CATALOG_CHECK_URI}/config")"
 if [[ "$nessie_http_code" != "200" ]]; then
   echo "FAIL: Nessie endpoint returned HTTP $nessie_http_code"
   exit 1
