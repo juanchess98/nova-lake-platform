@@ -13,6 +13,7 @@ from transformations.bronze_to_silver.common import (
     SilverResult,
     capture_raw_record,
     combine,
+    contract_rules,
     dedupe_latest,
     finalize_valid,
     publish_silver,
@@ -20,10 +21,6 @@ from transformations.bronze_to_silver.common import (
     split_by_rules,
     with_reference_flag,
 )
-
-VALID_STATUSES = ["shipped", "delivered", "delayed"]
-VALID_CARRIERS = ["DHL", "FedEx", "UPS", "USPS", "Servientrega", "Correos"]
-VALID_COUNTRIES = ["US", "CA", "MX", "CO", "ES", "BR", "AR", "CL"]
 
 SILVER_COLUMNS = [
     "shipment_id",
@@ -39,13 +36,8 @@ SILVER_COLUMNS = [
 
 
 def quality_rules() -> List[QualityRule]:
-    return [
-        QualityRule("invalid_shipment_id", F.col("shipment_id").rlike(r"^SHP\d{8}$")),
-        QualityRule("invalid_order_id", F.col("order_id").rlike(r"^ORD\d{8}$")),
-        QualityRule("missing_shipment_timestamp", F.col("shipment_timestamp").isNotNull()),
-        QualityRule("invalid_shipment_status", F.col("shipment_status").isin(VALID_STATUSES)),
-        QualityRule("invalid_carrier", F.col("carrier").isin(VALID_CARRIERS)),
-        QualityRule("invalid_shipping_country", F.col("shipping_country").isin(VALID_COUNTRIES)),
+    """Contract rules (metadata/datasets.yaml) plus the cross-column rules the contract cannot express."""
+    return contract_rules("shipments") + [
         QualityRule(
             "delivery_before_shipment",
             F.col("delivery_timestamp").isNull() | (F.col("delivery_timestamp") >= F.col("shipment_timestamp")),

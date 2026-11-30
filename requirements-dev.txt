@@ -2,3 +2,5 @@
 ruff==0.8.6
 dagster==1.13.31
 duckdb==2.0.1
+openlineage-python==1.55.0
+pillow==12.2.0

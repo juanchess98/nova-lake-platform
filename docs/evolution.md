@@ -1,0 +1,147 @@
+# NovaLake Platform Evolution
+
+This document tells the story of the platform: what it looks like today, how it got here, and why each tool joined. The module documents in `docs/architecture/` describe each step in detail, and the ADRs in `docs/decisions.md` record each decision. This page connects them, so a reader can see the product grow and the value each addition brought.
+
+It is a living document. Every module updates it (see "Keeping This Document Current").
+
+## Current Platform (Module 6)
+
+### Components
+
+![NovaLake platform: control plane, data plane, and platform services](diagrams/platform.svg)
+
+Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_diagrams.ps1` or `./scripts/render_diagrams.sh`.
+
+1. Dagster starts a run and creates the Nessie branch `run-<run id>`.
+2. Bronze jobs load the raw CSV files and check their columns against the contract.
+3. Silver jobs standardize types, apply the rules generated from the contract plus cross-column and reference rules, and send rejected rows to quarantine with their reasons.
+4. Gold jobs build six data products from Silver.
+5. Every table is checked after it is written (row counts, keys, schema against the contract, KPI ranges). A failed blocking check stops everything downstream.
+6. If every check passed, `catalog/main` merges the branch into `main` in one atomic commit. Otherwise `main` is unchanged and the branch stays for diagnosis.
+7. Each job reports what it read and wrote to Marquez, with schemas, snapshots, and check results.
+
+## Evolution at a Glance
+
+![The platform growing from Module 1 to Module 6. Green components arrived in the module shown.](diagrams/evolution.gif)
+
+| Module | Question it answered | Added | Value | What it made possible |
+| --- | --- | --- | --- | --- |
+| 1. Lakehouse Foundation | Can we run an end-to-end analytical flow locally? | Spark, Iceberg, medallion layers, synthetic data, six Gold products | A working, reproducible lakehouse | Everything else: a real pipeline to improve |
+| 2. Storage Evolution | Can compute and storage scale apart? | MinIO (S3 API) | Tables live in object storage, as in the cloud | Multiple engines and services sharing the same files |
+| 3. Catalog & Metadata | Who knows which tables exist and where? | Project Nessie | A dedicated catalog with history and branches | Branch-based isolation (Module 5) |
+| 3.5 Agent-Ready Baseline | Can the repository verify itself? | Quarantine, persistent catalog, tests, CI, `CLAUDE.md` | Bad data is visible, not dropped; every change is tested | Safe, fast iteration for humans and coding agents |
+| 4. Asset Orchestration | What exists, what depends on what, what failed? | Dagster, pipeline registry, table checks | A graph with run history and quality status per table | Blocking checks, and one place to observe the platform |
+| 5. WAP & DuckDB | Can a bad run be kept away from readers? | Nessie Iceberg REST, write-audit-publish, DuckDB | `main` only receives validated data; a second engine reads it | Safe experimentation in branches; light read path for agents |
+| 6. Contracts & Lineage | Is the specification enforced, and can we trace data? | Contract format 2, schema checks, contract versioning, OpenLineage, Marquez | One enforced specification; lineage as open data | Machine-readable context for agents (Module 7) |
+
+## The Story, Module by Module
+
+### Module 1: Lakehouse Foundation
+
+![Module 1: Lakehouse Foundation: the platform after this module, with its additions in green](diagrams/evolution/m1.svg)
+
+- **Starting point:** nothing. The goal was a realistic analytical flow that anyone can run on a laptop.
+- **Added:** a deterministic commerce data generator (six entities), Spark jobs for raw -> Bronze -> Silver -> Gold, Apache Iceberg tables, and shared helpers (`core/config.py`, `core/spark.py`). The contract existed as documentation.
+- **Why these tools:** Iceberg is an open table format with ACID writes, snapshots, and schema evolution, readable by many engines (ADR-001). The medallion layers separate raw history, clean entities, and business products from day one (ADR-003). Spark is the most widely used open engine for batch lakehouse work.
+- **Value:** a reproducible pipeline with six business data products (daily revenue, sales by country, top products, customer revenue, payment success rate, shipment delivery).
+- **Limits left:** tables on the local disk, metadata tied to file paths, quality filters that silently dropped rows, manual runs.
+
+### Module 2: Storage Evolution
+
+![Module 2: Storage Evolution: the platform after this module, with its additions in green](diagrams/evolution/m2.svg)
+
+- **Problem:** local files are not how lakehouses run. Compute and storage were coupled.
+- **Added:** MinIO, an S3-compatible object store, as the Iceberg warehouse (ADR-007).
+- **Value:** the same architecture as a cloud lakehouse: storage outlives compute, and any engine with S3 access can read the tables.
+- **Made possible:** adding more engines and services over the same files (DuckDB in Module 5).
+
+### Module 3: Catalog & Metadata Foundation
+
+![Module 3: Catalog & Metadata Foundation: the platform after this module, with its additions in green](diagrams/evolution/m3.svg)
+
+- **Problem:** without a catalog, "which tables exist and which version is current" depends on file paths.
+- **Added:** Project Nessie as the Iceberg catalog (ADR-008), and centralized catalog configuration (ADR-009).
+- **Why Nessie:** besides tracking tables, it versions the whole catalog like Git: commits, branches, merges. That was the seed of write-audit-publish.
+- **Value:** metadata separate from storage, with history.
+- **Limits left:** the catalog was in memory (lost on restart), and nothing verified the code automatically.
+
+### Module 3.5: Agent-Ready Baseline
+
+![Module 3.5: Agent-Ready Baseline: the platform after this module, with its additions in green](diagrams/evolution/m3_5.svg)
+
+- **Problem:** the direction changed to an agent-operable platform (ADR-010). Before agents (or humans) change a platform, it must tell them when they broke something.
+- **Added:** quarantine tables with rejection reasons instead of silent filters, Nessie persisted in Postgres, an `ops` schema that matches the contract, transformation and contract tests, GitHub Actions CI, and `CLAUDE.md` (ADR-011).
+- **Value:** no data disappears without a reason, and every change is checked in seconds. This is the feedback loop the later modules rely on.
+- **Made possible:** confident refactoring in every later module.
+
+### Module 4: Asset-Based Orchestration (Dagster)
+
+![Module 4: Asset-Based Orchestration (Dagster): the platform after this module, with its additions in green](diagrams/evolution/m4.svg)
+
+- **Problem:** the pipeline was 18 scripts run in sequence. Nobody could see what depended on what, or which table failed and why.
+- **Added:** Dagster with software-defined assets, the pipeline registry (`core/pipeline.py`), table checks on every published table, and Dagster Pipes to run Spark jobs and receive their results (ADR-012). One Dockerfile for all runtime images on Python 3.11.
+- **Why Dagster:** it models tables (assets), not tasks, so the graph is the data flow itself. Checks, metadata, and run history attach to each table.
+- **Value:** parallel runs, run history, quality status per table, and a blocking check that stops bad data from flowing downstream.
+- **Made possible:** one observable, machine-readable model of the platform.
+
+### Module 5: Open Catalog, Write-Audit-Publish, and DuckDB
+
+![Module 5: Open Catalog, Write-Audit-Publish, and DuckDB: the platform after this module, with its additions in green](diagrams/evolution/m5.svg)
+
+- **Problem:** a failed check stopped downstream steps, but the bad table was already visible on `main`.
+- **Added:** Nessie's Iceberg REST endpoint (an open protocol any engine speaks), write-audit-publish with one branch per run, the `catalog/main` publish step, and DuckDB as a read-only second engine (ADR-013).
+- **Why these tools:** Iceberg REST decouples engines from the catalog's client library. Nessie branches give isolation for free. DuckDB answers queries in milliseconds without a cluster.
+- **Value:** readers only see validated data; failed runs keep their branch for diagnosis; any branch can be queried with DuckDB.
+- **Made possible:** safe experimentation. Later, agents will work only in their own branches (Module 9).
+
+### Module 6: Data Contracts and Lineage
+
+![Module 6: Data Contracts and Lineage: the platform after this module, with its additions in green](diagrams/evolution/m6.svg)
+
+- **Problem:** the contract was documentation that the code repeated by hand, and it had already drifted (Silver wrote `decimal(13,2)` where the contract said `decimal(12,2)`). Lineage existed only inside Dagster.
+- **Added:** contract format 2 with versions, owners, freshness, keys, constraints, and Gold data products; Silver rules generated from the contract; schema checks on Silver and Gold; a CI check for contract versions; OpenLineage events from every job, collected by Marquez (ADR-014, ADR-015). dbt and SQLMesh were evaluated and deferred (ADR-016).
+- **Why these tools:** OpenLineage is an open standard, so lineage is not locked into one tool. Marquez is its reference implementation and runs on the existing Postgres.
+- **Value:** one specification that the pipeline, Dagster, CI, and agents all read and enforce; schema drift fails the run; breaking contract changes need an explicit version; lineage from raw files to Gold with schemas, versions, owners, and check results.
+- **Made possible:** the context an agent needs to explain the platform: what exists, what it should look like, where it came from, and what failed.
+
+## Capability Growth
+
+| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes |
+| Object storage | | yes | yes | yes | yes | yes | yes |
+| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST |
+| Rejected rows kept with reasons | | | | yes | yes | yes | yes |
+| Automated tests and CI | | | | yes | yes | yes | yes + contract versions |
+| Orchestrated asset graph and run history | | | | | yes | yes | yes |
+| Blocking quality checks | | | | | yes | yes | yes + schema |
+| Validated publication (WAP) | | | | | | yes | yes |
+| Second query engine | | | | | | DuckDB | DuckDB |
+| Enforced, versioned contract | | | | | | | yes |
+| Ownership and freshness | | | | | | | yes |
+| Open lineage | | | | | | | yes |
+
+## Principles Behind Every Addition
+
+- **A tool joins only for a workload it serves,** recorded in an ADR with the alternatives considered. ADR-016 shows the other side: a tool evaluated and not adopted yet.
+- **Open standards over products:** Iceberg, Iceberg REST, S3, OpenLineage. Any component can be replaced without rewriting the data.
+- **Previous modules stay stable:** table names, namespaces, and job interfaces do not change without an ADR.
+- **Verification before autonomy:** tests, checks, isolation, and observability come before giving agents write access.
+
+## What Comes Next
+
+| Module | Builds on | Adds |
+| --- | --- | --- |
+| 7. Platform MCP server, read-only agent | Contract (6), lineage (6), Dagster runs and checks (4), DuckDB (5) | Typed tools for agents to list datasets, read lineage and run status, and query; fault-injection scenarios to measure their diagnoses |
+| 8. CDC ingestion | Postgres `ops` schema (3.5), Iceberg `MERGE INTO`, Dagster observability (4) | Debezium and Kafka for incremental Bronze and Silver |
+| 9. Agent builder and operator | Nessie branches and WAP (5), CI and contract versioning (3.5, 6), MCP server (7) | Agents propose fixes and data products in their own branches; humans approve merges |
+| 10. Streaming analytics (optional) | CDC feed (8) | Near-real-time Gold products |
+
+## Keeping This Document Current
+
+Every module, as part of its definition of done:
+
+1. updates "Current Platform" when components or flows change: `docs/diagrams/src/platform.d2`, the table, and the data flow;
+2. adds a row to "Evolution at a Glance" and a section to "The Story" with the problem, what was added, why those tools, the value, and what it made possible;
+3. adds `docs/diagrams/src/evolution_<module>.d2` (faded: not built yet; green: added by the module) and re-renders the diagrams;
+4. updates "Capability Growth" and "What Comes Next".

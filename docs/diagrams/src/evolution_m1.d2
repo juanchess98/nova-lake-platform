@@ -1,0 +1,46 @@
+# NovaLake after Module 1. Starts from the current platform (platform.d2), fades what did not exist yet,
+# restores the labels of that time, and highlights in green what this module added.
+# Rendered to docs/diagrams/evolution/m1.svg by scripts/render_diagrams.
+...@platform
+
+title: |md
+  # Module 1 · Lakehouse foundation
+  Added: Spark, Apache Iceberg, medallion layers, synthetic data, six Gold products · Value: a reproducible end-to-end lakehouse on a laptop
+|
+control.engineering.guide.style.opacity: 0.1
+control.engineering.ci.style.opacity: 0.1
+control.spec.registry.style.opacity: 0.1
+control.spec.contract: "Data contract\ndocumentation only" {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+control.orchestration.dagster.style.opacity: 0.1
+control.orchestration.publish.style.opacity: 0.1
+data.sources.generator: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.sources.csv: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.compute.spark: "Apache Spark 3.5\nbronze · silver · gold jobs" {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.lakehouse.catalog: "Hadoop catalog\nIceberg metadata in files" {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.lakehouse.storage: "Local warehouse\ndata/warehouse\ntable files" {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.serve.duckdb.style.opacity: 0.1
+data.serve.agents.style.opacity: 0.1
+data.serve.lab: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.serve.people: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+services.marquez.style.opacity: 0.1
+services.postgres.style.opacity: 0.1
+control.spec.(contract -> registry)[0].style.opacity: 0.1
+control.orchestration.(dagster -> publish)[0].style.opacity: 0.1
+control.(engineering.ci -> spec.contract)[0].style.opacity: 0.1
+control.(spec.registry -> orchestration.dagster)[0].style.opacity: 0.1
+data.sources.(generator -> csv)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+data.lakehouse.(catalog -> storage)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+data.serve.(people -> duckdb)[0].style.opacity: 0.1
+data.serve.(people -> lab)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+data.serve.(agents -> duckdb)[0].style.opacity: 0.1
+data.(sources.csv -> compute.spark)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+data.(compute.spark -> lakehouse.catalog)[0]: "write tables" {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+data.(lakehouse.storage -> serve.duckdb)[0].style.opacity: 0.1
+services.(marquez -> postgres)[0].style.opacity: 0.1
+(control.orchestration.dagster -> data.compute.spark)[0].style.opacity: 0.1
+(control.spec.contract -> data.compute.spark)[0].style.opacity: 0.1
+(control.orchestration.publish -> data.lakehouse.catalog)[0].style.opacity: 0.1
+(data.compute.spark -> services.marquez)[0].style.opacity: 0.1
+
+legend.grid-columns: 7
+legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}

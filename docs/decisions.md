@@ -419,7 +419,7 @@ Pipeline runs were 18 sequential `spark-submit` calls in shell scripts. Nothing 
   - Two more containers and a larger image
   - Every table write is followed by check queries (extra Spark actions)
   - The registry in `core/pipeline.py` must be kept in sync with job scripts (enforced by `tests/test_pipeline_registry.py`)
-  - Python 3.11 comes from the deadsnakes PPA because the official Spark 3.5.1 images ship 3.8 or 3.10
+  - Python 3.11 comes from the deadsnakes PPA because the official Spark 3.5.1 images ship 3.8 or 3.10 (Module 6: replaced by a standalone Python installed with `uv`, after Launchpad outages broke image builds)
 
 ### Follow-up
 
@@ -478,3 +478,154 @@ After Module 4, a blocking check stopped downstream assets, but the failing tabl
 - Module 6: record publication lineage (branch, merge hash) in OpenLineage events.
 - Module 7: expose `query` (DuckDB, read-only) and branch inspection as MCP tools.
 - Module 9: give agents their own Nessie branches with vended, scoped credentials.
+
+## ADR-014: The Data Contract Drives the Pipeline
+
+- Status: Accepted
+- Date: 2026-11-30
+
+### Context
+
+`metadata/datasets.yaml` described the six entities, but the pipeline repeated it by hand. Silver jobs hard-coded allowed values and ID patterns, Gold grains and descriptions lived in `core/pipeline.py`, and nothing checked that the tables matched the contract. They did not: Silver wrote monetary columns as `decimal(13,2)` while the contract said `decimal(12,2)`, because `round()` widens a decimal's precision. Agents (Module 7) need one machine-readable specification they can trust, and contract changes need a review rule before agents can propose them (Module 9).
+
+### Decision
+
+- The contract (format 2) holds, per entity:
+  - version, owner, freshness, source file, primary and unique keys, foreign keys;
+  - columns with type, nullability, and value constraints: `pattern`, `allowed_values`, `minimum`, `exclusive_minimum`, `maximum`.
+- A new `data_products` section declares each Gold product's version, description, grain, and schema. Defaults (owner, freshness) apply when a dataset does not override them.
+- `core/contracts.py` parses the contract into typed objects, with no Spark or Dagster dependency, and the pipeline reads them:
+  - Bronze reads each entity's `file_path` and checks its columns. `has_contract_columns` is ERROR, and the new `no_unexpected_columns` check is WARN.
+  - Silver baseline record rules are generated from column constraints with fixed names: `invalid_<col>`, `missing_<col>`, `negative_<col>`, `non_positive_<col>`, and `<col>_out_of_range`. Jobs keep only cross-column and reference rules. A test requires a reference rule for every contract foreign key.
+  - Silver and Gold tables get an ERROR `matches_contract_schema` check (columns and Spark types). Gold uniqueness uses the contract grain.
+  - Dagster assets get owners, `FreshnessPolicy.time_window` (warn after 26 h, fail after 50 h for the daily schedule), the contract version, and the column schema.
+- Versioning: every entity and data product has a semantic version. `scripts/check_contract.py` runs in CI on pull requests and compares the contract with the base branch:
+  - breaking changes (removed column, changed type or nullability, changed key or grain) need a major bump;
+  - added columns need at least a minor bump;
+  - removing a dataset is rejected.
+- Silver now casts monetary columns straight to `decimal(12,2)`, so the tables match the contract. The values are unchanged; Gold sums become `decimal(23,2)` instead of `decimal(24,2)`. This ADR is the approval that change needs.
+- The rule `unsupported_currency` is renamed `invalid_currency` to follow the convention.
+
+### Alternatives Considered
+
+- JSON Schema or the Open Data Contract Standard (ODCS) as the file format: richer, but more ceremony than six entities need. The parsed model in `core/contracts.py` could export ODCS later.
+- Great Expectations or Soda generated from the contract: another runtime and configuration layer, for rules that are a few lines of Spark each.
+- Generate all Silver standardization from the contract (types and casing): standardization is entity-specific (canonical segments, upper- and lower-casing), and generating it would hide logic that reviewers need to see.
+- Version the whole contract file instead of each dataset: a change to one entity would force a version bump on every consumer.
+
+### Consequences
+
+- Positive:
+  - One specification for schemas, keys, constraints, owners, and freshness, read by the pipeline, Dagster, CI, and agents.
+  - Schema drift between code and contract fails the run (`matches_contract_schema`) instead of reaching Gold silently.
+  - Contract changes that break consumers cannot merge without an explicit major version.
+  - New sources with extra columns are flagged (WARN) instead of ignored.
+- Negative:
+  - Contract mistakes now stop the pipeline (by design). Schema checks add one Spark action per table.
+  - Gold types are written in the contract by hand and must follow Spark's decimal arithmetic.
+  - Rejection reason names changed: `unsupported_currency` became `invalid_currency`, and new `missing_*` reasons can appear.
+
+## ADR-015: OpenLineage Events and Marquez
+
+- Status: Accepted
+- Date: 2026-11-30
+
+### Context
+
+Dagster shows lineage between assets, but only inside Dagster and only at the asset level. Agents diagnosing a failure (Module 7) need lineage as data in an open format: which job read and wrote which datasets, when, with which schema, and whether its checks passed. The `openlineage-dagster` integration lags the OpenLineage client by many releases, and the Spark OpenLineage agent adds a JVM agent per application.
+
+### Decision
+
+- Each Spark job emits OpenLineage events from its runtime (`core/lineage.py`, called by `spark_job`):
+  - START when it begins, and COMPLETE or FAIL when it ends;
+  - inputs from the pipeline registry;
+  - outputs with `schema`, `version` (Iceberg snapshot), `dataQualityAssertions` (table checks), `ownership`, `documentation`, a `nessie_ref` tag, and `outputStatistics` (row count).
+- Orchestrated jobs carry a `parent` run facet pointing to the Dagster run, so a pipeline run groups its steps. The `catalog/main` publish step emits a `publish_main` event with the branch and the new `main` hash.
+- Raw CSV files are datasets in the `file` namespace, and tables are in the `novalake` namespace (`silver.orders`).
+- Marquez 0.51 (API on :5000, UI on :3001) collects the events. It runs in the default stack, with its database in the NovaLake Postgres service, created at startup like Dagster's. Search is disabled (no OpenSearch).
+- Lineage never fails a job: when `NOVALAKE_LINEAGE_URL` is empty nothing is sent, and send errors are logged once.
+
+### Alternatives Considered
+
+- `openlineage-dagster`: stale against the current client, and it sees Dagster steps but not the tables a Spark job wrote.
+- The OpenLineage Spark agent: gives column-level lineage automatically, but adds a JVM agent and configuration to every application, and does not know the registry, the checks, or the Nessie branch. Revisit when column lineage is needed.
+- Store lineage only in Dagster: not an open format, and no history independent of the orchestrator.
+- DataHub or OpenMetadata: full catalogs with more services (Kafka, Elasticsearch) than a local stack should carry for lineage alone.
+
+### Consequences
+
+- Positive:
+  - Lineage from raw files to Gold, with schemas, versions, owners, and check results, in an open format that any OpenLineage consumer can read.
+  - Agents can answer "what feeds this table", "what changed", and "which check failed" through the Marquez API.
+- Negative:
+  - Two more containers (Marquez API and UI).
+  - Lineage is table-level, not column-level.
+  - Jobs that do not use `spark_job` emit nothing.
+
+## ADR-016: SQL Modeling Layer for Gold (dbt vs SQLMesh): Deferred
+
+- Status: Deferred (evaluated)
+- Date: 2026-11-30
+
+### Context
+
+The roadmap asked to evaluate a SQL modeling layer for Gold transformations. Gold is six PySpark builder functions, unit-tested with a local SparkSession. The contract defines their schemas and grains, the registry their dependencies, Dagster their orchestration and checks, and OpenLineage their lineage.
+
+### Evaluation
+
+| Criterion | dbt (dbt-spark) | SQLMesh |
+| --- | --- | --- |
+| License | dbt Core under Apache 2.0. Reported: the newer engine's licensing differs, and dbt Labs merged with Fivetran in 2026. | Apache 2.0. Reported: governed by the Linux Foundation since 2026. |
+| Spark + Iceberg | Through a Spark Thrift server (one more service). Iceberg is configured on the Spark side. | Native Spark engine, and documented use with Iceberg. |
+| DuckDB | dbt-duckdb for reads and local tests | Native DuckDB engine |
+| Fit with write-audit-publish | Separate build; branch handling would be custom | Plan/apply and virtual environments are close to the Nessie branch model |
+| Overlap with NovaLake | Tests, docs, and lineage duplicate the contract, registry, and Dagster checks | Same overlap, and column-level lineage is extra value |
+
+### Decision
+
+- Do not add a SQL modeling layer now. Six products do not justify another service, project format, and test system that overlaps the contract and the registry.
+- If one is added, prefer SQLMesh: Apache 2.0 with neutral governance (as reported), native Spark and DuckDB engines, and plan/apply semantics that fit Nessie branches. Re-check licenses and governance before adopting.
+- Revisit when Gold grows past about 15 products, or when agents start authoring data products in Module 9, where SQL models are easier to review than PySpark.
+
+### Consequences
+
+- Gold stays in PySpark, with the contract as its specification and the builder tests as its safety net.
+- Facts marked "reported" come from secondary sources in late 2026 and need verification against the projects' own license files before any adoption.
+
+## ADR-017: Architecture Diagrams as Code with D2
+
+- Status: Accepted
+- Date: 2026-11-30
+
+### Context
+
+NovaLake documents its evolution module by module (`docs/evolution.md`), but its diagrams did not keep up. Modules 1 and 2 had hand-made PNGs that nobody updated, and later modules used small Mermaid diagrams inside the text. Mermaid renders on GitHub, but large architecture diagrams come out generic, with tangled edges and little layout control. The project needed one current architecture view, plus a way to show the same platform growing over time, kept as reviewable text that humans and agents can update.
+
+### Decision
+
+- Architecture diagrams are written in D2 (MPL-2.0) under `docs/diagrams/src/`:
+  - `theme.d2`: shared styles (planes, layers, components, data and metadata edges, "added" highlight);
+  - `platform.d2`: the current platform in three planes (control, data, platform services), laid out with grids;
+  - `evolution_<module>.d2`: the platform after each module. Each starts from `platform.d2`, fades what did not exist yet, restores the labels of that time, and highlights in green what the module added.
+- `scripts/render_diagrams.ps1` and `.sh` render them with the pinned `terrastruct/d2:v0.10.1` Docker image, so nothing is installed on the host. The rendered SVGs are committed next to the docs (`docs/diagrams/platform.svg`, `docs/diagrams/evolution/<module>.svg`), because GitHub does not render D2.
+- `scripts/diagram_animation.py` (Pillow) turns the module frames into `docs/diagrams/evolution.gif`.
+- Mermaid stays for small diagrams inside the text, such as the data flow of one run.
+- The Module 1 and 2 PNGs and their Mermaid sources stay as historical records.
+
+### Alternatives Considered
+
+- Mermaid with styles: renders on GitHub, but large diagrams cannot control layout and cannot use custom icons there.
+- Python `diagrams` (mingrammer): real logos, but Graphviz layout is hard to control and several NovaLake tools have no icons.
+- Structurizr (C4): one model with several views, but it needs Structurizr Lite to export and more modeling process than the project needs.
+- draw.io or Excalidraw: full visual control, but not text that agents can update or reviewers can diff.
+
+### Consequences
+
+- Positive:
+  - One consistent visual language across the current architecture and every module.
+  - The evolution is visible: the same layout, with each module's additions highlighted.
+  - Diagrams change in pull requests like code, and agents can update them.
+- Negative:
+  - Rendered SVGs and the GIF are committed and must be regenerated after a source change. Rendering is deterministic, so a CI check can enforce this later.
+  - D2 0.10.1 limits how much one file can expand, so its board features (steps, scenarios) and chained imports do not fit this diagram. Each module is a separate file instead, and the animation is a GIF.
+  - The GIF needs Pillow (`requirements-dev.txt`). Without it, the scripts render only the SVGs.

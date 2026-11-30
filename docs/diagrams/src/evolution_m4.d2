@@ -1,0 +1,36 @@
+# NovaLake after Module 4. Starts from the current platform (platform.d2), fades what did not exist yet,
+# restores the labels of that time, and highlights in green what this module added.
+# Rendered to docs/diagrams/evolution/m4.svg by scripts/render_diagrams.
+...@platform
+
+title: |md
+  # Module 4 · Asset-based orchestration
+  Added: Dagster asset graph, pipeline registry, table checks · Value: what exists, what depends on what, and what failed, in one place
+|
+control.engineering.ci: "GitHub Actions CI\nruff · pytest"
+control.spec.registry: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+control.spec.contract: "Data contract\nchecked by tests"
+control.orchestration.dagster: "Asset graph\nchecks · run history · schedule" {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+control.orchestration.publish.style.opacity: 0.1
+data.compute.spark: "Apache Spark 3.5\nbronze · silver · gold jobs\nquarantine for rejects"
+data.lakehouse.catalog: "Project Nessie\nIceberg catalog\n(persisted in Postgres)"
+data.serve.duckdb.style.opacity: 0.1
+data.serve.agents.style.opacity: 0.1
+services.marquez.style.opacity: 0.1
+services.postgres: "PostgreSQL\nops · nessie · dagster" {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+control.spec.(contract -> registry)[0].style.opacity: 0.1
+control.orchestration.(dagster -> publish)[0].style.opacity: 0.1
+control.(engineering.ci -> spec.contract)[0].style.opacity: 0.1
+control.(spec.registry -> orchestration.dagster)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+data.serve.(people -> duckdb)[0].style.opacity: 0.1
+data.serve.(agents -> duckdb)[0].style.opacity: 0.1
+data.(lakehouse.storage -> serve.duckdb)[0].style.opacity: 0.1
+services.(marquez -> postgres)[0].style.opacity: 0.1
+(control.orchestration.dagster -> data.compute.spark)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+(control.spec.contract -> data.compute.spark)[0].style.opacity: 0.1
+(control.orchestration.publish -> data.lakehouse.catalog)[0].style.opacity: 0.1
+(data.compute.spark -> services.marquez)[0].style.opacity: 0.1
+data.(compute.spark -> lakehouse.catalog)[0].label: "write tables"
+
+legend.grid-columns: 7
+legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}

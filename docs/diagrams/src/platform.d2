@@ -1,0 +1,128 @@
+# NovaLake platform: current components and how they connect (Module 6 baseline).
+# The root board is the current platform; the scenarios at the end show it after each module.
+...@theme
+
+grid-rows: 3
+grid-gap: 60
+
+title: |md
+  # NovaLake platform
+  Local-first lakehouse · Module 6 baseline: enforced contracts, write-audit-publish, and open lineage
+| {near: top-center}
+
+legend: {
+  near: bottom-center
+  label: ""
+  style: {fill: transparent; stroke: transparent}
+  grid-columns: 6
+  grid-gap: 16
+  l_data: "" {shape: circle; width: 10; height: 10; style.opacity: 0}
+  l_data_to: "data" {shape: text}
+  l_data -> l_data_to: {class: data}
+  l_meta: "" {shape: circle; width: 10; height: 10; style.opacity: 0}
+  l_meta_to: "metadata, lineage, control" {shape: text}
+  l_meta -> l_meta_to: {class: meta}
+  l_spec: "kept in Git" {class: spec; width: 130; height: 44}
+  l_future: "planned" {class: future; width: 110; height: 44}
+}
+
+control: "CONTROL PLANE · what should run, and how it is verified" {
+  class: plane
+  grid-columns: 4
+  grid-gap: 60
+
+  engineering: "Engineering loop" {
+    class: layer
+    grid-rows: 2
+    grid-gap: 50
+    guide: "CLAUDE.md\nrules for coding agents" {class: spec}
+    ci: "GitHub Actions CI\nruff · pytest · contract versions" {class: svc}
+  }
+
+  spec: Specification {
+    class: layer
+    grid-rows: 2
+    grid-gap: 50
+    registry: "Pipeline registry\ncore/pipeline.py" {class: spec}
+    contract: "Data contract\nmetadata/datasets.yaml" {class: spec}
+    contract -> registry: "keys, schemas,\nowners, freshness" {class: meta}
+  }
+
+  orchestration: "Orchestration · Dagster :3000" {
+    class: layer
+    grid-columns: 2
+    grid-gap: 50
+    dagster: "Asset graph\nchecks · freshness · schedule" {class: svc}
+    publish: "catalog/main\npublish step (WAP)" {class: svc}
+    dagster -> publish: "all blocking\nchecks passed" {class: meta}
+  }
+
+  spacer: "" {width: 500; height: 10; style: {opacity: 0}}
+
+  engineering.ci -> spec.contract: "version\ncheck" {class: meta}
+  spec.registry -> orchestration.dagster: "assets\nand checks" {class: meta}
+}
+
+data: "DATA PLANE · raw files to published data products" {
+  class: plane
+  grid-columns: 4
+  grid-gap: 60
+
+  sources: Sources {
+    class: layer
+    grid-rows: 2
+    grid-gap: 50
+    generator: "Data generator\nsynthetic commerce data" {class: svc}
+    csv: "Raw CSV files\ndata/raw · 6 entities" {class: spec}
+    generator -> csv: {class: data}
+  }
+
+  compute: Compute {
+    class: layer
+    spark: "Apache Spark 3.5\nbronze · silver · gold jobs\n(only writer)" {class: svc; height: 96}
+  }
+
+  lakehouse: "Lakehouse · Apache Iceberg tables" {
+    class: layer
+    grid-rows: 2
+    grid-gap: 50
+    catalog: "Project Nessie\nIceberg REST catalog\nbranches main, run-*" {class: svc; height: 96}
+    storage: "MinIO\nS3 object storage\ntable files" {class: store}
+    catalog -> storage: "table\nlocations" {class: meta}
+  }
+
+  serve: "Consumption" {
+    class: layer
+    grid-columns: 2
+    grid-gap: 50
+    duckdb: "DuckDB\nread-only, any branch" {class: svc}
+    agents: "AI agents · MCP tools\n(Module 7)" {class: future}
+    lab: "JupyterLab\nSpark sessions (lab profile)" {class: svc}
+    people: "Analysts" {class: actor}
+    people -> duckdb: {class: flow}
+    people -> lab: {class: flow}
+    agents -> duckdb: {class: meta}
+  }
+
+  sources.csv -> compute.spark: "read" {class: data}
+  compute.spark -> lakehouse.catalog: "write on the\nrun's branch" {class: data}
+  lakehouse.storage -> serve.duckdb: "published\ntables" {class: data}
+}
+
+services: "PLATFORM SERVICES · state and observability" {
+  class: plane
+  grid-columns: 4
+  grid-gap: 60
+  spacer1: "" {width: 380; height: 10; style: {opacity: 0}}
+  marquez: "Marquez :3001\nOpenLineage store and UI" {class: svc}
+  postgres: "PostgreSQL\nops · nessie · dagster · marquez" {class: store}
+  spacer2: "" {width: 500; height: 10; style: {opacity: 0}}
+  marquez -> postgres: {class: meta}
+}
+
+
+# Across planes.
+control.orchestration.dagster -> data.compute.spark: "spark-submit (Pipes)" {class: flow}
+control.spec.contract -> data.compute.spark: "rules and\nschema checks" {class: meta}
+control.orchestration.publish -> data.lakehouse.catalog: "merge into main" {class: flow}
+data.compute.spark -> services.marquez: "OpenLineage events" {class: meta}

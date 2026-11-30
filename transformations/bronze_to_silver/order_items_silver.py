@@ -8,11 +8,13 @@ from pyspark.sql import functions as F
 from core.jobs import spark_job
 from core.spark import get_logger, table_identifier
 from transformations.bronze_to_silver.common import (
+    CONTRACT_DECIMAL,
     REFERENCE_PREFIX,
     QualityRule,
     SilverResult,
     capture_raw_record,
     combine,
+    contract_rules,
     dedupe_latest,
     finalize_valid,
     publish_silver,
@@ -23,13 +25,8 @@ from transformations.bronze_to_silver.common import (
 
 
 def quality_rules() -> List[QualityRule]:
-    return [
-        QualityRule("invalid_order_item_id", F.col("order_item_id").rlike(r"^ITEM\d{8}$")),
-        QualityRule("invalid_order_id", F.col("order_id").rlike(r"^ORD\d{8}$")),
-        QualityRule("invalid_product_id", F.col("product_id").rlike(r"^PROD\d{6}$")),
-        QualityRule("quantity_out_of_range", F.col("quantity").between(1, 5)),
-        QualityRule("non_positive_unit_price", F.col("unit_price") > 0),
-        QualityRule("negative_discount_amount", F.col("discount_amount") >= 0),
+    """Contract rules (metadata/datasets.yaml) plus the cross-column rules the contract cannot express."""
+    return contract_rules("order_items") + [
         QualityRule(
             "line_total_mismatch",
             F.round((F.col("quantity") * F.col("unit_price")) - F.col("discount_amount"), 2)
@@ -57,9 +54,9 @@ def standardize_order_items(df: DataFrame) -> DataFrame:
         .withColumn("order_id", F.upper(F.trim(F.col("order_id"))))
         .withColumn("product_id", F.upper(F.trim(F.col("product_id"))))
         .withColumn("quantity", F.col("quantity").cast("int"))
-        .withColumn("unit_price", F.round(F.col("unit_price").cast("decimal(12,2)"), 2))
-        .withColumn("discount_amount", F.round(F.col("discount_amount").cast("decimal(12,2)"), 2))
-        .withColumn("line_total", F.round(F.col("line_total").cast("decimal(12,2)"), 2))
+        .withColumn("unit_price", F.col("unit_price").cast(CONTRACT_DECIMAL))
+        .withColumn("discount_amount", F.col("discount_amount").cast(CONTRACT_DECIMAL))
+        .withColumn("line_total", F.col("line_total").cast(CONTRACT_DECIMAL))
     )
 
 

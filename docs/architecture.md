@@ -2,6 +2,8 @@
 
 This page is the architecture entry point for NovaLake.
 
+Start with `docs/evolution.md`: the current architecture and data flow, and how each module and tool changed the platform.
+
 ## Baseline
 
 - Module 1 formal architecture: `docs/architecture/module_01_lakehouse_foundation.md`
@@ -10,10 +12,16 @@ This page is the architecture entry point for NovaLake.
 - Module 3.5 formal architecture: `docs/architecture/module_03_5_agent_ready_baseline.md`
 - Module 4 formal architecture: `docs/architecture/module_04_asset_orchestration.md`
 - Module 5 formal architecture: `docs/architecture/module_05_wap_and_duckdb.md`
+- Module 6 formal architecture: `docs/architecture/module_06_contracts_and_lineage.md`
 
-Module 5 (Open Catalog, Write-Audit-Publish, and DuckDB) is the current baseline of the project.
+Module 6 (Data Contracts and Lineage) is the current baseline of the project.
 
-Rendered diagram references:
+Architecture diagrams (D2, ADR-017):
+- Current platform: `docs/diagrams/platform.svg` (source `docs/diagrams/src/platform.d2`)
+- Platform after each module: `docs/diagrams/evolution/<module>.svg`, animated in `docs/diagrams/evolution.gif`
+- Regenerate: `.\scripts\render_diagrams.ps1` or `./scripts/render_diagrams.sh`
+
+Historical diagram references (Modules 1 and 2):
 - Module 1 diagram: `docs/diagrams/module-1.png`
 - Module 2 storage evolution diagram: `docs/diagrams/module-2 Storage Evolution.png`
 
@@ -27,7 +35,7 @@ Rendered diagram references:
 - Stabilization notes: `docs/stabilization.md`
 - Roadmap: `docs/roadmap.md`
 
-## Source Diagrams
+## Historical Source Diagrams
 
 - Module 1: `docs/diagrams/module1-v1.mmd`
 - Module 2 storage evolution stub: `docs/diagrams/module2-storage-evolution-stub.mmd`

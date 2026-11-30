@@ -1,6 +1,6 @@
 # NovaLake: Guide for Coding Agents
 
-NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST + MinIO + Postgres, orchestrated by Dagster, with DuckDB as a read-only second engine, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes.
+NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST + MinIO + Postgres, orchestrated by Dagster, with DuckDB as a read-only second engine and OpenLineage events collected by Marquez, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes.
 
 ## Layout
 
@@ -8,14 +8,16 @@ NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST +
 - `core/catalog.py`: Nessie branch client (create, diff, merge, delete) for write-audit-publish.
 - `core/duck.py`: DuckDB read path; attaches the same catalog read-only as `novalake`.
 - `core/spark.py`: Spark session, table identifiers (`novalake.<namespace>.<table>`), Iceberg writes.
-- `core/pipeline.py`: the pipeline registry. Which script writes which tables, what it reads, and each table's checks. Dagster assets are generated from it.
+- `core/contracts.py`: the data contract as typed objects (schemas, keys, constraints, owners, freshness, versions), the generated Silver rule names, and the contract version rules.
+- `core/pipeline.py`: the pipeline registry. Which script writes which tables and what it reads; table checks come from the contract plus Gold KPI checks. Dagster assets are generated from it.
 - `core/quality.py`: table-level checks (`DataCheck`) evaluated on published tables.
-- `core/jobs.py`: job runtime. `spark_job(...)` owns the Spark session; `job.publish(layer, table, df)` writes, runs the table's checks, and reports to Dagster (Pipes) or the logs.
+- `core/jobs.py`: job runtime. `spark_job(...)` owns the Spark session and sends OpenLineage events; `job.publish(layer, table, df)` writes, runs the table's checks, and reports to Dagster (Pipes) or the logs.
+- `core/lineage.py`: OpenLineage event builders and the non-blocking emitter (Marquez).
 - `orchestration/`: Dagster code location (assets, checks, the `catalog/main` publish asset, `novalake_pipeline` job, schedule) and instance config.
 - `ingestion/batch/`: raw CSV -> `novalake.bronze.*` (one script per entity).
 - `transformations/bronze_to_silver/`: Bronze -> `novalake.silver.*`, with rejects in `novalake.quarantine.*`.
 - `transformations/silver_to_gold/`: Silver -> `novalake.gold.*` data products.
-- `metadata/datasets.yaml`: the data contract for the six entities.
+- `metadata/datasets.yaml`: the data contract (format 2): six entities and six Gold data products. The pipeline reads it.
 - `sql/postgres_init/`: operational `ops` schema (must match the contract) and the `nessie` catalog database.
 - `infra/`: Docker Compose and images. `scripts/`: PowerShell and Bash wrappers.
 
@@ -33,8 +35,11 @@ Windows hosts use the PowerShell wrappers; use the `.sh` equivalents elsewhere.
 - Spark SQL: `.\scripts\sql_shell.ps1 -Query "SELECT ..."`
 - DuckDB (read-only, any branch, no Spark): `.\scripts\duck_query.ps1 -Query "SELECT ..." [-Ref <branch>]`
 - Health: `.\scripts\lab_health.ps1` (needs the `lab` profile)
+- Lineage: Marquez UI http://localhost:3001, API http://localhost:5000/api/v1
+- Contract change check: `python scripts/check_contract.py --base origin/main`
+- Architecture diagrams: edit `docs/diagrams/src/*.d2`, then `.\scripts\render_diagrams.ps1` (D2 in Docker; the GIF needs Pillow). Commit the sources and the rendered SVGs and GIF together.
 
-CI (`.github/workflows/ci.yml`) runs `ruff check` and `pytest` with Spark required on Python 3.11.
+CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (pull requests), and `pytest` with Spark required on Python 3.11.
 
 ## Conventions
 
@@ -44,11 +49,14 @@ CI (`.github/workflows/ci.yml`) runs `ruff check` and `pytest` with Spark requir
 - DuckDB is read-only. Spark jobs are the only writers.
 - A new or changed job updates `core/pipeline.py` (script, reads, writes, checks). `tests/test_pipeline_registry.py` compares it with the script's `table_identifier` reads and its publish calls.
 - Table checks are `DataCheck`s in `core/pipeline.py`. Use `ERROR` when downstream products must not use the table (it blocks them in Dagster and fails CLI runs) and `WARN` when the table is usable but needs attention.
+- Column-level rules (patterns, allowed values, ranges, not null) belong in the contract, not in job code: `quality_rules()` returns `contract_rules("<entity>")` plus only cross-column rules. Reference rules stay in the job, one `unknown_<entity>` rule per contract foreign key.
 - Silver quality checks are `QualityRule(name, condition)` entries returned by `quality_rules()` / `reference_rules()` functions (never module-level Column objects: they need an active Spark session). Use `split_by_rules` so failures go to quarantine with a reason; never add a bare `.filter()` that silently drops invalid rows.
 - Rule names are snake_case descriptions of the failure (`unknown_customer`, `total_amount_mismatch`). Agents and humans read them in `_rejection_reasons`. Check names describe the expectation (`not_empty`, `unique_order_id`, `success_rate_in_range`).
 - Do not change Silver or Gold output schemas, table names, or the `novalake.bronze|silver|gold` namespaces without an ADR.
 - A change to an entity's columns updates `metadata/datasets.yaml`, `sql/postgres_init/001_init_ops_schema.sql`, the raw generator, and the Silver job together. `tests/test_contracts.py` fails if they drift.
+- A schema change to a dataset bumps its contract `version`: major for removed columns or changed types, nullability, keys, or grain; minor for added columns. Gold output types must match the `data_products` schema (`matches_contract_schema` blocks the run otherwise).
 - New technology or contract changes need an ADR in `docs/decisions.md` and an update to the module architecture doc.
+- Each module updates `docs/evolution.md`: the current architecture and data flow, and why its new tools joined and what value they added.
 - Every behavior change comes with a test.
 
 ## Boundaries

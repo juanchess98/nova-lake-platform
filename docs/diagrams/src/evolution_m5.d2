@@ -1,0 +1,33 @@
+# NovaLake after Module 5. Starts from the current platform (platform.d2), fades what did not exist yet,
+# restores the labels of that time, and highlights in green what this module added.
+# Rendered to docs/diagrams/evolution/m5.svg by scripts/render_diagrams.
+...@platform
+
+title: |md
+  # Module 5 · Open catalog, write-audit-publish, and DuckDB
+  Added: Iceberg REST, one Nessie branch per run, publish step, DuckDB · Value: readers only see validated data
+|
+control.engineering.ci: "GitHub Actions CI\nruff · pytest"
+control.spec.contract: "Data contract\nchecked by tests"
+control.orchestration.dagster: "Asset graph\nchecks · run history · schedule"
+control.orchestration.publish: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.compute.spark: "Apache Spark 3.5\nbronze · silver · gold jobs\nquarantine for rejects"
+data.lakehouse.catalog: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.serve.duckdb: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.serve.agents.style.opacity: 0.1
+services.marquez.style.opacity: 0.1
+services.postgres: "PostgreSQL\nops · nessie · dagster"
+control.spec.(contract -> registry)[0].style.opacity: 0.1
+control.orchestration.(dagster -> publish)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+control.(engineering.ci -> spec.contract)[0].style.opacity: 0.1
+data.serve.(people -> duckdb)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+data.serve.(agents -> duckdb)[0].style.opacity: 0.1
+data.(compute.spark -> lakehouse.catalog)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+data.(lakehouse.storage -> serve.duckdb)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+services.(marquez -> postgres)[0].style.opacity: 0.1
+(control.spec.contract -> data.compute.spark)[0].style.opacity: 0.1
+(control.orchestration.publish -> data.lakehouse.catalog)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+(data.compute.spark -> services.marquez)[0].style.opacity: 0.1
+
+legend.grid-columns: 7
+legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}

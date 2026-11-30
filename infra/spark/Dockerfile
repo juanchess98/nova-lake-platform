@@ -4,28 +4,30 @@
 # Module 5 (ADR-013): Spark 3.5.10 + Iceberg 1.12.0. Iceberg talks to Nessie through Iceberg REST and to MinIO
 # through S3FileIO (iceberg-aws-bundle), so the Nessie client jar and the Hadoop S3A jars are no longer needed.
 # DuckDB and its Iceberg extensions are installed at build time so queries work without downloads at runtime.
+# Module 6: Python 3.11 is a standalone build installed by uv (pinned) instead of the deadsnakes PPA, whose
+# Launchpad endpoints made builds fail when they were unreachable.
 FROM apache/spark:3.5.10-scala2.12-java17-python3-ubuntu AS spark
 
 ARG ICEBERG_VERSION=1.12.0
 ARG DUCKDB_VERSION=2.0.1
+ARG UV_VERSION=0.13.10
+ARG PYTHON_VERSION=3.11
 ARG MAVEN=https://repo1.maven.org/maven2/org/apache/iceberg
 
 ENV DUCKDB_EXTENSION_DIRECTORY=/opt/duckdb/extensions
+ENV UV_PYTHON_INSTALL_DIR=/opt/python
 
 USER root
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-    curl \
-    ca-certificates \
-    gnupg \
-    software-properties-common \
-    && add-apt-repository -y ppa:deadsnakes/ppa \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends python3.11 python3.11-venv \
-    && python3.11 -m venv /opt/venv \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && python3 -m pip install --no-cache-dir "uv==${UV_VERSION}" \
+    && uv python install "${PYTHON_VERSION}" \
+    && uv venv /opt/venv --python "${PYTHON_VERSION}" --seed \
+    && chmod -R a+rX /opt/python \
     && /opt/venv/bin/pip install --no-cache-dir \
       pytest==8.3.5 pyyaml==6.0.2 dagster-pipes==1.13.31 duckdb==${DUCKDB_VERSION} \
+      openlineage-python==1.55.0 \
     && curl -fL "${MAVEN}/iceberg-spark-runtime-3.5_2.12/${ICEBERG_VERSION}/iceberg-spark-runtime-3.5_2.12-${ICEBERG_VERSION}.jar" \
       -o "/opt/spark/jars/iceberg-spark-runtime-3.5_2.12-${ICEBERG_VERSION}.jar" \
     && curl -fL "${MAVEN}/iceberg-aws-bundle/${ICEBERG_VERSION}/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" \
@@ -33,7 +35,7 @@ RUN apt-get update \
     && /opt/venv/bin/python -c "import duckdb; con = duckdb.connect(config={'extension_directory': '${DUCKDB_EXTENSION_DIRECTORY}'}); [con.install_extension(e) for e in ('iceberg', 'httpfs', 'avro')]" \
     && chmod -R a+rX /opt/duckdb \
     && ln -sf /opt/venv/bin/python /usr/local/bin/python \
-    && apt-get purge -y --auto-remove software-properties-common gnupg \
+    && python3 -m pip uninstall -y uv \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 

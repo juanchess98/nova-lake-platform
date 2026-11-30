@@ -13,9 +13,12 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
+from core import contracts
 from core.config import QUARANTINE_NAMESPACE
 from core.jobs import JobRun
 
+# Monetary columns in the contract. Cast directly: rounding a decimal widens its precision (decimal(13,2)).
+CONTRACT_DECIMAL = "decimal(12,2)"
 RAW_RECORD_COLUMN = "_raw_record"
 REJECTION_REASONS_COLUMN = "_rejection_reasons"
 REJECTED_AT_COLUMN = "_rejected_at"
@@ -31,6 +34,38 @@ class QualityRule:
 
     name: str
     condition: Column
+
+
+def _rule_condition(rule: contracts.ColumnRule) -> Column:
+    column = F.col(rule.column)
+    if rule.kind == contracts.PATTERN:
+        return column.rlike(rule.params["pattern"])
+    if rule.kind == contracts.ALLOWED_VALUES:
+        return column.isin(rule.params["values"])
+    if rule.kind == contracts.NOT_NULL:
+        return column.isNotNull()
+    if rule.kind == contracts.RANGE:
+        condition = column.isNotNull()
+        if "minimum" in rule.params:
+            condition = condition & (column >= rule.params["minimum"])
+        if "exclusive_minimum" in rule.params:
+            condition = condition & (column > rule.params["exclusive_minimum"])
+        if "maximum" in rule.params:
+            condition = condition & (column <= rule.params["maximum"])
+        return condition
+    raise ValueError(f"Unknown contract rule kind '{rule.kind}' for {rule.name}")
+
+
+def contract_rules(entity: str) -> List[QualityRule]:
+    """Baseline record rules generated from the column constraints in metadata/datasets.yaml.
+
+    Jobs add the rules the contract cannot express (cross-column arithmetic, reference checks).
+    Call it inside the job, as Columns need an active Spark session.
+    """
+    return [
+        QualityRule(rule.name, _rule_condition(rule))
+        for rule in contracts.load_contract().entities[entity].column_rules()
+    ]
 
 
 class SilverResult(NamedTuple):

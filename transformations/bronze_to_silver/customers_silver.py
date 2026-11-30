@@ -6,12 +6,14 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.window import Window
 
+from core.contracts import load_contract
 from core.jobs import spark_job
 from core.spark import get_logger, table_identifier
 from transformations.bronze_to_silver.common import (
     QualityRule,
     SilverResult,
     capture_raw_record,
+    contract_rules,
     dedupe_latest,
     finalize_valid,
     parse_boolean,
@@ -19,18 +21,16 @@ from transformations.bronze_to_silver.common import (
     split_by_rules,
 )
 
-VALID_COUNTRIES = ["US", "CA", "MX", "CO", "ES", "BR", "AR", "CL"]
-VALID_SEGMENTS = ["Standard", "Premium", "VIP"]
+VALID_SEGMENTS = list(
+    next(column for column in load_contract().entities["customers"].columns if column.name == "customer_segment")
+    .allowed_values
+    or ()
+)
 
 
 def quality_rules() -> List[QualityRule]:
-    return [
-        QualityRule("invalid_customer_id", F.col("customer_id").rlike(r"^CUST\d{6}$")),
-        QualityRule("missing_email", F.col("email").isNotNull()),
-        QualityRule("missing_signup_date", F.col("signup_date").isNotNull()),
-        QualityRule("invalid_country", F.col("country").isin(VALID_COUNTRIES)),
-        QualityRule("invalid_customer_segment", F.col("customer_segment").isin(VALID_SEGMENTS)),
-    ]
+    """Every customers record rule comes from the contract (metadata/datasets.yaml)."""
+    return contract_rules("customers")
 
 
 def canonical_segment(column_name: str) -> Column:

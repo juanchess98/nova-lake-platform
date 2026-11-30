@@ -30,6 +30,7 @@ Every module ships with:
 - a working local demo (scripted, repeatable)
 - at least one ADR for new technology or contract changes
 - an updated architecture document and diagram
+- an updated `docs/evolution.md`: current architecture, the problem the module solved, why its tools were chosen, and the value they added
 - automated tests that run in CI
 
 ## Completed Modules
@@ -105,7 +106,7 @@ Status: completed (see `docs/architecture/module_04_asset_orchestration.md` and 
 
 NovaLake becomes multi-engine over one open catalog, and every write happens in an isolated branch that can be audited before publication.
 
-Status: current baseline (see `docs/architecture/module_05_wap_and_duckdb.md` and ADR-013)
+Status: completed (see `docs/architecture/module_05_wap_and_duckdb.md` and ADR-013)
 
 ### Module 6 - Data Contracts and Lineage
 
@@ -120,6 +121,8 @@ Status: current baseline (see `docs/architecture/module_05_wap_and_duckdb.md` an
 #### Outcome
 
 Metadata stops being only documentation and becomes the specification that pipelines and agents rely on.
+
+Status: current baseline (see `docs/architecture/module_06_contracts_and_lineage.md`, ADR-014, ADR-015, and ADR-016)
 
 ### Module 7 - Platform MCP Server and Read-Only Agent Operator
 
@@ -179,7 +182,7 @@ The platform supports both batch and low-latency analytical patterns.
 
 - Object storage: the MinIO community distribution changed in 2025. Keep the pinned image for now, and evaluate SeaweedFS or Garage only if maintenance becomes a problem.
 - Spark 4.x upgrade: deferred until the Iceberg and Nessie integrations used by NovaLake are confirmed stable on it.
-- SQL modeling layer: decided in Module 6.
+- SQL modeling layer: evaluated in Module 6 and deferred (ADR-016). Revisit when Gold grows or agents author data products (Module 9).
 
 ## Cross-Module Continuity
 

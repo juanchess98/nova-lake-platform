@@ -12,7 +12,8 @@ blocking checks passed; it merges the branch into ``main`` and deletes it. A fai
 """
 
 import os
-from typing import Dict, List
+from datetime import timedelta
+from typing import Dict, List, Optional
 
 from dagster import (
     AssetCheckSpec,
@@ -20,15 +21,21 @@ from dagster import (
     AssetKey,
     AssetsDefinition,
     AssetSpec,
+    FreshnessPolicy,
     MaterializeResult,
     MetadataValue,
     PipesSubprocessClient,
+    TableColumn,
+    TableColumnConstraints,
+    TableSchema,
     asset,
     multi_asset,
 )
 
+from core import lineage
 from core.catalog import NessieBranches, run_branch_name
 from core.config import CATALOG_REF_ENV_VAR, DEFAULT_BRANCH, PROJECT_ROOT
+from core.contracts import load_contract
 from core.pipeline import ENTITIES, JOBS, JobSpec, TableSpec, tables
 from core.quality import ERROR
 
@@ -63,12 +70,49 @@ def raw_source_specs() -> List[AssetSpec]:
     return [
         AssetSpec(
             AssetKey(["raw", entity]),
-            description=f"Synthetic source file data/raw/{entity}.csv (scripts/data_generator).",
+            description=f"Synthetic source file {dataset.file_path} (scripts/data_generator).",
             group_name="raw",
             kinds={"csv"},
+            owners=[dataset.owner],
+            metadata={"path": dataset.file_path, "contract_version": dataset.version},
         )
-        for entity in ENTITIES
+        for entity, dataset in ((entity, load_contract().entities[entity]) for entity in ENTITIES)
     ]
+
+
+def freshness_policy(table: TableSpec) -> Optional[FreshnessPolicy]:
+    """Contract freshness: warn and fail when the table was not updated within the windows."""
+    if table.freshness is None:
+        return None
+    return FreshnessPolicy.time_window(
+        fail_window=timedelta(hours=table.freshness.fail_after_hours),
+        warn_window=timedelta(hours=table.freshness.warn_after_hours),
+    )
+
+
+def column_schema(table: TableSpec) -> Optional[TableSchema]:
+    """Contract columns for Silver and Gold (Bronze keeps every source column as a string)."""
+    if table.layer not in ("silver", "gold"):
+        return None
+    dataset = load_contract().dataset(table.name)
+    return TableSchema(
+        columns=[
+            TableColumn(column.name, column.type, constraints=TableColumnConstraints(nullable=column.nullable))
+            for column in dataset.columns
+        ]
+    )
+
+
+def table_metadata(table: TableSpec, job: JobSpec) -> Dict[str, object]:
+    metadata: Dict[str, object] = {
+        "table": f"novalake.{table.layer}.{table.name}",
+        "script": job.script,
+        "contract_version": table.contract_version,
+    }
+    schema = column_schema(table)
+    if schema is not None:
+        metadata["dagster/column_schema"] = schema
+    return metadata
 
 
 def build_job_asset(job: JobSpec) -> AssetsDefinition:
@@ -79,7 +123,9 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
             description=table.description,
             group_name=table.layer,
             kinds={"spark", "iceberg"},
-            metadata={"table": f"novalake.{table.layer}.{table.name}", "script": job.script},
+            owners=[table.owner] if table.owner else None,
+            freshness_policy=freshness_policy(table),
+            metadata=table_metadata(table, job),
         )
         for table in job.writes
     ]
@@ -102,15 +148,19 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
             context=context,
             command=spark_submit_command(job.script),
             cwd=str(PROJECT_ROOT),
-            env=run_env(context.run_id),
+            env=run_env(context.run_id, context.job_name),
         ).get_results()
 
     return _job_asset
 
 
-def run_env(run_id: str) -> Dict[str, str]:
-    """Environment for a run's Spark job: read and write the run's branch, never ``main``."""
-    return {CATALOG_REF_ENV_VAR: run_branch_name(run_id)}
+def run_env(run_id: str, job_name: str = "") -> Dict[str, str]:
+    """Environment for a run's Spark job: read and write the run's branch, never ``main``, and report
+    lineage under the Dagster run."""
+    env = {CATALOG_REF_ENV_VAR: run_branch_name(run_id), lineage.PARENT_RUN_ENV_VAR: run_id}
+    if job_name:
+        env[lineage.PARENT_JOB_ENV_VAR] = job_name
+    return env
 
 
 def job_assets() -> List[AssetsDefinition]:
@@ -133,6 +183,11 @@ def publish_main(context: AssetExecutionContext) -> MaterializeResult:
     published = nessie.changed_tables(branch)
     main_hash = nessie.merge(branch, message=f"Publish Dagster run {context.run_id}")
     nessie.delete(branch)
+    lineage.LineageEmitter().emit(
+        lineage.publish_event(
+            lineage.new_run_id(), branch, main_hash, published, parent_run_id=context.run_id, parent_job=context.job_name
+        )
+    )
     context.log.info(f"Merged {branch} into {DEFAULT_BRANCH} ({len(published)} tables) and deleted the branch")
     return MaterializeResult(
         metadata={

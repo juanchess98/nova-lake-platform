@@ -8,11 +8,13 @@ from pyspark.sql import functions as F
 from core.jobs import spark_job
 from core.spark import get_logger, table_identifier
 from transformations.bronze_to_silver.common import (
+    CONTRACT_DECIMAL,
     REFERENCE_PREFIX,
     QualityRule,
     SilverResult,
     capture_raw_record,
     combine,
+    contract_rules,
     dedupe_latest,
     finalize_valid,
     publish_silver,
@@ -20,9 +22,6 @@ from transformations.bronze_to_silver.common import (
     split_by_rules,
     with_reference_flag,
 )
-
-VALID_STATUSES = ["paid", "pending", "failed"]
-VALID_PAYMENT_METHODS = ["credit_card", "debit_card", "paypal", "bank_transfer", "wallet"]
 
 SILVER_COLUMNS = [
     "payment_id",
@@ -38,15 +37,8 @@ SILVER_COLUMNS = [
 
 
 def quality_rules() -> List[QualityRule]:
-    return [
-        QualityRule("invalid_payment_id", F.col("payment_id").rlike(r"^PAY\d{8}$")),
-        QualityRule("invalid_order_id", F.col("order_id").rlike(r"^ORD\d{8}$")),
-        QualityRule("missing_payment_timestamp", F.col("payment_timestamp").isNotNull()),
-        QualityRule("invalid_payment_method", F.col("payment_method").isin(VALID_PAYMENT_METHODS)),
-        QualityRule("invalid_payment_status", F.col("payment_status").isin(VALID_STATUSES)),
-        QualityRule("negative_payment_amount", F.col("payment_amount") >= 0),
-        QualityRule("unsupported_currency", F.col("currency") == F.lit("USD")),
-    ]
+    """Every payments record rule comes from the contract (metadata/datasets.yaml)."""
+    return contract_rules("payments")
 
 
 def reference_rules() -> List[QualityRule]:
@@ -67,7 +59,7 @@ def standardize_payments(df: DataFrame) -> DataFrame:
         .withColumn("payment_timestamp", F.to_timestamp("payment_timestamp"))
         .withColumn("payment_method", F.lower(F.trim(F.col("payment_method"))))
         .withColumn("payment_status", F.lower(F.trim(F.col("payment_status"))))
-        .withColumn("payment_amount", F.round(F.col("payment_amount").cast("decimal(12,2)"), 2))
+        .withColumn("payment_amount", F.col("payment_amount").cast(CONTRACT_DECIMAL))
         .withColumn("currency", F.upper(F.trim(F.col("currency"))))
     )
 

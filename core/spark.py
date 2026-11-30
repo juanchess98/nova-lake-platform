@@ -8,10 +8,11 @@ from pyspark.sql import functions as F
 from core.config import (
     ICEBERG_CATALOG,
     MEDALLION_LAYERS,
+    PROJECT_ROOT,
     QUARANTINE_NAMESPACE,
-    RAW_DATA_DIR,
     spark_runtime_config,
 )
+from core.contracts import load_contract
 
 LOGGER_NAME = "novalake.jobs"
 ICEBERG_FORMAT_VERSION = "2"
@@ -42,8 +43,8 @@ def ensure_namespace(spark: SparkSession, layer: str) -> None:
 
 
 def read_raw_csv(spark: SparkSession, dataset_name: str) -> DataFrame:
-    """Read a raw CSV file from the canonical raw data directory."""
-    input_path = RAW_DATA_DIR / f"{dataset_name}.csv"
+    """Read an entity's raw CSV from the ``file_path`` in its data contract. Bronze keeps every column as a string."""
+    input_path = PROJECT_ROOT / load_contract().entities[dataset_name].file_path
     if not input_path.exists():
         raise FileNotFoundError(f"Raw dataset not found: {input_path}")
 

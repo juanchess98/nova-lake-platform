@@ -4,7 +4,8 @@ import re
 
 import pytest
 
-from core.pipeline import ENTITIES, JOBS, load_contract, table_spec, tables
+from core.contracts import load_contract
+from core.pipeline import ENTITIES, JOBS, table_spec, tables
 from core.quality import ERROR
 
 READ_PATTERN = re.compile(r'table_identifier\("(\w+)", "(\w+)"\)')
@@ -43,7 +44,7 @@ def test_every_read_is_a_raw_source_or_an_upstream_table():
 
 
 def test_every_contract_entity_has_bronze_silver_and_quarantine_tables():
-    assert set(load_contract()) == set(ENTITIES)
+    assert set(load_contract().entities) == set(ENTITIES)
     keys = {table.key for table in tables()}
     for entity in ENTITIES:
         assert {f"bronze.{entity}", f"silver.{entity}", f"quarantine.{entity}"} <= keys
@@ -54,10 +55,37 @@ def test_table_names_are_unique():
     assert len(keys) == len(set(keys))
 
 
-def test_silver_checks_use_the_contract_primary_key():
-    for entity, spec in load_contract().items():
+def test_silver_checks_use_the_contract_keys_and_schema():
+    for entity, dataset in load_contract().entities.items():
         check_names = {check.name for check in table_spec("silver", entity).checks}
-        assert f"unique_{spec['primary_key']}" in check_names
+        assert f"unique_{'_'.join(dataset.key)}" in check_names
+        assert {f"unique_{'_'.join(columns)}" for columns in dataset.unique_keys} <= check_names
+        assert "matches_contract_schema" in check_names
+
+
+def test_every_data_product_has_a_gold_job_with_its_grain_and_schema():
+    gold_tables = {table.name for table in tables() if table.layer == "gold"}
+    products = load_contract().data_products
+
+    assert gold_tables == set(products)
+    for name, product in products.items():
+        check_names = {check.name for check in table_spec("gold", name).checks}
+        assert {f"unique_{'_'.join(product.key)}", "matches_contract_schema"} <= check_names
+
+
+def test_tables_carry_contract_owner_freshness_and_version():
+    for table in tables():
+        assert table.owner.startswith("team:"), table.key
+        assert table.freshness is not None and table.freshness.warn_after_hours < table.freshness.fail_after_hours
+        assert table.contract_version, table.key
+
+
+def test_silver_jobs_enforce_every_contract_foreign_key():
+    # Reference rules need a join, so jobs write them; the contract says which ones must exist.
+    for entity, dataset in load_contract().entities.items():
+        script = next(job for job in JOBS if job.name == f"silver_{entity}").path.read_text(encoding="utf-8")
+        for foreign_key in dataset.foreign_keys:
+            assert f'QualityRule("{foreign_key.rule_name}"' in script, f"{entity}: {foreign_key.rule_name}"
 
 
 def test_every_published_table_has_a_blocking_not_empty_check_except_quarantine():

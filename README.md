@@ -2,7 +2,19 @@
 
 NovaLake is a modular, local-first lakehouse platform that demonstrates how a modern data platform evolves module by module, toward an **agent-operable data platform** that AI agents can build and operate safely under human control (see ADR-010 and `docs/roadmap.md`).
 
-**Current baseline:** Module 5 - Open Catalog, Write-Audit-Publish, and DuckDB. Next: Module 6 - Data Contracts and Lineage.
+**Current baseline:** Module 6 - Data Contracts and Lineage. Next: Module 7 - Platform MCP Server and Read-Only Agent Operator.
+
+## Module 6 Deliverables
+
+Module 6 makes the data contract the specification the pipeline runs on, and records lineage in an open format:
+
+- **Contract-driven pipeline:** `metadata/datasets.yaml` (format 2) declares, per dataset, its version, owner, freshness, keys, and column constraints, and the Gold data products with their grain and schema. Bronze reads source files from it, Silver generates its baseline record rules from it (`invalid_<col>`, `missing_<col>`, ...), and every Silver and Gold table is checked against its contract schema.
+- **Contract versioning in CI:** `scripts/check_contract.py` rejects pull requests that change a table schema without the right version bump (major for breaking, minor for added columns).
+- **Owners and freshness in Dagster:** assets carry the contract owner, a freshness policy (warn after 26 h, fail after 50 h), the contract version, and the column schema.
+- **OpenLineage and Marquez:** every job reports what it read and wrote, with schemas, row counts, Iceberg snapshots, check results, and its Nessie branch. Marquez (`http://localhost:3001`) shows lineage from the raw CSV files to Gold.
+- **A drift found and fixed:** Silver wrote money columns as `decimal(13,2)` while the contract said `decimal(12,2)`. The new schema check caught it, and Silver now matches the contract (values unchanged).
+
+Upgrading from Module 5: no `reset` is needed. `run_job up` rebuilds the images, starts Marquez, and creates its database.
 
 ## Module 5 Deliverables
 
@@ -89,6 +101,7 @@ Module 2 behavior that remains unchanged:
 
 ## Documentation Map
 
+- Platform evolution (current architecture, why each tool joined, and the value it added): `docs/evolution.md`
 - Architecture index: `docs/architecture.md`
 - Module 1 formal architecture: `docs/architecture/module_01_lakehouse_foundation.md`
 - Module 2 formal architecture: `docs/architecture/module_02_storage_evolution.md`
@@ -96,6 +109,8 @@ Module 2 behavior that remains unchanged:
 - Module 3.5 formal architecture: `docs/architecture/module_03_5_agent_ready_baseline.md`
 - Module 4 formal architecture: `docs/architecture/module_04_asset_orchestration.md`
 - Module 5 formal architecture: `docs/architecture/module_05_wap_and_duckdb.md`
+- Module 6 formal architecture: `docs/architecture/module_06_contracts_and_lineage.md`
+- Data contract model and versioning rules: `core/contracts.py`
 - Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
 - Use case: `docs/use_case.md`
@@ -105,8 +120,8 @@ Module 2 behavior that remains unchanged:
 - Architectural decisions (ADRs): `docs/decisions.md`
 - Stabilization notes: `docs/stabilization.md`
 - Metadata contract: `metadata/datasets.yaml`
-- Rendered diagrams: `docs/diagrams/module-1.png`, `docs/diagrams/module-2 Storage Evolution.png`
-- Diagram sources: `docs/diagrams/module1-v1.mmd`, `docs/diagrams/module2-storage-evolution-stub.mmd`
+- Architecture diagrams (D2, ADR-017): `docs/diagrams/platform.svg`, `docs/diagrams/evolution/`, and `docs/diagrams/evolution.gif`, from the sources in `docs/diagrams/src/`
+- Historical diagrams (Modules 1 and 2): `docs/diagrams/module-1.png`, `docs/diagrams/module-2 Storage Evolution.png`
 
 ## Platform Initialization Guide
 
@@ -177,6 +192,7 @@ Bash:
 Service endpoints after startup:
 
 - Dagster UI: `http://localhost:3000`
+- Marquez lineage UI: `http://localhost:3001` (API: `http://localhost:5000/api/v1`)
 - Spark master UI: `http://localhost:8080`
 - Spark worker UI: `http://localhost:8081`
 - Nessie Iceberg REST catalog: `http://localhost:19120/iceberg` (Nessie API: `http://localhost:19120/api/v2`)
@@ -324,7 +340,15 @@ Bash:
 ./scripts/sql_shell.sh -q "SELECT reason, count(*) AS n FROM (SELECT explode(_rejection_reasons) AS reason FROM novalake.quarantine.orders) GROUP BY reason ORDER BY n DESC"
 ```
 
-Review asset checks in the Dagster UI (**Assets**, then a table's **Checks** tab), or in the job logs.
+Review asset checks in the Dagster UI (**Assets**, then a table's **Checks** tab), or in the job logs. Each asset also shows its owner, freshness, and column schema from the contract.
+
+Explore lineage in Marquez at `http://localhost:3001`: pick the `novalake` namespace and open a dataset such as `gold.daily_revenue` to see the graph back to the raw CSV files. Each dataset lists its schema, check results (`dataQualityAssertions`), owner, Iceberg snapshot, and Nessie branch.
+
+Before changing `metadata/datasets.yaml`, check whether the change needs a version bump (CI runs the same check on pull requests):
+
+```bash
+python scripts/check_contract.py --base origin/main
+```
 
 Run the test suite inside the Dagster container, which has Spark and Dagster (the host may lack a Spark-compatible Python):
 
@@ -427,8 +451,8 @@ If you want the shortest safe sequence:
 - Module 3: Catalog & Metadata Foundation
 - Module 3.5: Agent-Ready Baseline (CI, data tests, quarantine tables, persistent catalog)
 - Module 4: Asset-Based Orchestration (Dagster assets, asset checks, run history)
-- Module 5: Open Catalog, Write-Audit-Publish, and DuckDB as a second engine (current baseline)
-- Module 6: Data Contracts and Lineage
+- Module 5: Open Catalog, Write-Audit-Publish, and DuckDB as a second engine
+- Module 6: Data Contracts and Lineage (contract-driven checks, contract versioning, OpenLineage + Marquez) (current baseline)
 - Module 7: Platform MCP Server and Read-Only Agent Operator
 - Module 8: CDC Ingestion
 - Module 9: Agent Builder and Operator (write access with human approval)

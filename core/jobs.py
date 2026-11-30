@@ -9,17 +9,23 @@ table, evaluates the checks declared for it in ``core/pipeline.py``, and reports
   the run publishes (write-audit-publish, ADR-013);
 - launched from the CLI: results are logged, and the job exits with an error after publishing
   if an ERROR-severity check failed, so ``run_job`` stops instead of building on a bad table.
+
+Every job also sends OpenLineage START and COMPLETE/FAIL events (``core/lineage.py``, ADR-015) with
+what it read and wrote, the written schemas, row counts, snapshots, and check results.
 """
 
 import os
+import sys
 from contextlib import contextmanager
 from logging import Logger
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from pyspark.sql import DataFrame, SparkSession
 
-from core.config import catalog_ref
-from core.pipeline import table_spec
+from core import lineage
+from core.config import PROJECT_ROOT, catalog_ref
+from core.pipeline import job_for_script, table_spec
 from core.quality import ERROR, CheckResult
 from core.spark import create_spark_session, ensure_namespace, table_identifier, write_iceberg_table
 
@@ -80,6 +86,7 @@ class JobRun:
         self.logger = logger
         self._reporter = reporter
         self.failed_checks: List[str] = []
+        self.published: List[lineage.PublishedTable] = []
 
     def publish(self, layer: str, table: str, df: DataFrame, describe: Optional[Describe] = None) -> DataFrame:
         """Write ``df`` to ``novalake.<layer>.<table>``, then check and report the published table."""
@@ -100,10 +107,23 @@ class JobRun:
         self._reporter.materialization(key, metadata)
         self.logger.info("Published %s on %s: %d rows", identifier, metadata["catalog_ref"], metadata["row_count"])
 
+        results = []
         for check in table_spec(layer, table).checks:
             result = check.run(written)
             self._reporter.check(key, result)
             self._log_check(identifier, result)
+            results.append(result)
+        self.published.append(
+            lineage.PublishedTable(
+                layer=layer,
+                table=table,
+                schema=[(field.name, field.dataType.simpleString()) for field in written.schema.fields],
+                row_count=metadata["row_count"],
+                snapshot_id=metadata["snapshot_id"],
+                catalog_ref=metadata["catalog_ref"],
+                checks=results,
+            )
+        )
         return written
 
     def _snapshot_id(self, identifier: str) -> Optional[str]:
@@ -134,17 +154,43 @@ def _reporter() -> Iterator[Any]:
         yield _PipesReporter(pipes)
 
 
+def _registry_job(app_name: str) -> Tuple[str, str, Sequence[str]]:
+    """(lineage job name, description, reads) for the running script, from the pipeline registry."""
+    try:
+        script = Path(sys.argv[0]).resolve().relative_to(PROJECT_ROOT).as_posix()
+        job = job_for_script(script)
+    except (KeyError, ValueError):
+        return app_name, f"Spark job {app_name}", ()
+    writes = ", ".join(table.key for table in job.writes)
+    return job.name, f"{job.script}: writes {writes}", job.reads
+
+
 @contextmanager
 def spark_job(app_name: str, logger: Logger) -> Iterator[JobRun]:
     """Run a job body with a Spark session and a reporting channel, and clean both up."""
     logger.info("Starting job %s", app_name)
+    emitter = lineage.LineageEmitter()
+    job_name, description, reads = _registry_job(app_name)
+    lineage_run = {
+        "job_name": job_name,
+        "description": description,
+        "run_id": lineage.new_run_id(),
+        "reads": reads,
+        "parent_run_id": os.getenv(lineage.PARENT_RUN_ENV_VAR),
+        "parent_job": os.getenv(lineage.PARENT_JOB_ENV_VAR),
+    }
+    emitter.emit(lineage.start_event(**lineage_run))
     with _reporter() as reporter:
         run = JobRun(create_spark_session(app_name), logger, reporter)
         try:
             yield run
+        except BaseException as error:
+            emitter.emit(lineage.end_event(**lineage_run, outputs=run.published, error=error))
+            raise
         finally:
             run.spark.stop()
             logger.info("Spark session stopped")
+    emitter.emit(lineage.end_event(**lineage_run, outputs=run.published))
 
     if run.failed_checks and not is_orchestrated():
         raise DataCheckError(f"ERROR-severity checks failed: {', '.join(run.failed_checks)}")

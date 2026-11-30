@@ -7,6 +7,8 @@ dagster = pytest.importorskip("dagster", reason="Dagster is installed from requi
 from dagster import AssetKey, Definitions  # noqa: E402
 
 from core.config import CATALOG_REF_ENV_VAR  # noqa: E402
+from core.contracts import load_contract  # noqa: E402
+from core.lineage import PARENT_JOB_ENV_VAR, PARENT_RUN_ENV_VAR  # noqa: E402
 from core.pipeline import ENTITIES, JOBS, tables  # noqa: E402
 from core.quality import ERROR  # noqa: E402
 from orchestration.assets import PUBLISH_KEY, run_env, spark_submit_command  # noqa: E402
@@ -61,9 +63,22 @@ def test_publish_waits_for_every_table(asset_graph):
 
 
 def test_run_jobs_write_to_the_run_branch_not_main():
-    env = run_env("1a2b3c4d-0000-1111-2222-333344445555")
+    run_id = "1a2b3c4d-0000-1111-2222-333344445555"
+    env = run_env(run_id, "novalake_pipeline")
 
-    assert env == {CATALOG_REF_ENV_VAR: "run-1a2b3c4d"}
+    assert env[CATALOG_REF_ENV_VAR] == "run-1a2b3c4d"
+    # Lineage events of the job point to the Dagster run as their parent.
+    assert env[PARENT_RUN_ENV_VAR] == run_id and env[PARENT_JOB_ENV_VAR] == "novalake_pipeline"
+
+
+def test_assets_carry_contract_owner_freshness_and_schema(asset_graph):
+    for table in tables():
+        node = asset_graph.get(AssetKey([table.layer, table.name]))
+        assert node.owners == [table.owner], table.key
+        assert node.freshness_policy is not None, table.key
+        assert node.metadata["contract_version"] == table.contract_version
+    gold_schema = asset_graph.get(AssetKey(["gold", "daily_revenue"])).metadata["dagster/column_schema"]
+    assert [column.name for column in gold_schema.columns] == load_contract().dataset("daily_revenue").column_names
 
 
 def test_spark_submit_command_runs_the_registry_script():
