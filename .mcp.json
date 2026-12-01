@@ -1,8 +1,9 @@
 {
   "mcpServers": {
     "novalake": {
-      "type": "http",
-      "url": "http://localhost:8765/mcp"
+      "type": "stdio",
+      "command": "docker",
+      "args": ["exec", "-i", "novalake-mcp", "python", "-m", "platform_mcp.server"]
     }
   }
 }

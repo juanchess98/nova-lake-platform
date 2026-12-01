@@ -174,3 +174,111 @@ def test_baseline_reads_warnings_and_quarantine():
     }
     diagnosis = diagnose(status, rejections)
     assert (diagnosis.root_cause, diagnosis.dataset) == ("broken_references", "order_items")
+
+
+
+# --- MCP endpoint and preflight -------------------------------------------------------------------
+
+
+def test_claude_agent_reaches_the_server_over_stdio_from_the_host():
+    from evals.agents import DOCKER_MCP_COMMAND, MCPEndpoint
+
+    endpoint = MCPEndpoint.from_args("http://localhost:8765/mcp", DOCKER_MCP_COMMAND)
+    config = ClaudeCodeAgent(endpoint, binary="claude").mcp_config()["mcpServers"]["novalake"]
+    assert config == {
+        "type": "stdio",
+        "command": "docker",
+        "args": ["exec", "-i", "novalake-mcp", "python", "-m", "platform_mcp.server"],
+    }
+    http = ClaudeCodeAgent(MCPEndpoint.from_args("http://mcp:8765/mcp"), binary="claude").mcp_config()
+    assert http["mcpServers"]["novalake"] == {"type": "http", "url": "http://mcp:8765/mcp"}
+
+
+def test_baseline_needs_http():
+    from evals.agents import DOCKER_MCP_COMMAND, BaselineAgent, MCPEndpoint
+
+    with pytest.raises(ValueError):
+        BaselineAgent(MCPEndpoint.from_args("http://mcp:8765/mcp", DOCKER_MCP_COMMAND))
+
+
+def http_response(body: bytes) -> bytes:
+    head = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: %d\r\nconnection: close\r\n\r\n"
+    return head % len(body) + body
+
+
+def serve(responses):
+    """A TCP server that answers its next requests with ``responses``, in order; returns its URL."""
+    import socket
+    import threading
+
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(len(responses))
+
+    def answer():
+        for raw in responses:
+            connection, _ = listener.accept()
+            with connection:
+                connection.recv(65536)
+                connection.sendall(raw)
+        listener.close()
+
+    threading.Thread(target=answer, daemon=True).start()
+    return f"http://127.0.0.1:{listener.getsockname()[1]}/fake"  # not /mcp: host security software may rewrite it
+
+
+INIT_REPLY = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"serverInfo": {"name": "novalake", "version": "1"}}}).encode()
+ACCEPTED = b"HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+
+
+def test_preflight_counts_the_tools_over_http():
+    from evals.agents import MCPEndpoint, check_mcp_server
+
+    tools = json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "a"}, {"name": "b"}]}}).encode()
+    url = serve([http_response(INIT_REPLY), ACCEPTED, http_response(tools)])
+    assert check_mcp_server(MCPEndpoint(url=url), timeout=5) == ("novalake", 2)
+
+
+def test_preflight_rejects_a_rewritten_tool_list():
+    from evals.agents import MCPEndpoint, MCPUnavailable, check_mcp_server
+
+    # Seen on a host with Avast: initialize passed, then tools/list came back as a chunked header over an
+    # unchunked body, so the agent connected but saw no tools.
+    mangled = b'HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-type: application/json\r\n\r\n{"jsonrpc":"2.0"}'
+    url = serve([http_response(INIT_REPLY), ACCEPTED, mangled])
+    with pytest.raises(MCPUnavailable, match="security software"):
+        check_mcp_server(MCPEndpoint(url=url), timeout=5)
+
+
+def test_preflight_rejects_a_closed_port_and_a_missing_command():
+    import socket
+
+    from evals.agents import MCPEndpoint, MCPUnavailable, check_mcp_server
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    with pytest.raises(MCPUnavailable):
+        check_mcp_server(MCPEndpoint(url=f"http://127.0.0.1:{port}/mcp"), timeout=5)
+    with pytest.raises(MCPUnavailable, match="run_job up"):
+        check_mcp_server(MCPEndpoint(command=("novalake-no-such-command",)), timeout=5)
+
+
+FAKE_STDIO_SERVER = """
+import json, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    if message.get("id") == 1:
+        print(json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"serverInfo": {"name": "x"}}}), flush=True)
+    if message.get("id") == 2:
+        print(json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"tools": []}}), flush=True)
+"""
+
+
+def test_preflight_over_stdio_with_a_server_that_lists_no_tools():
+    import sys
+
+    from evals.agents import MCPEndpoint, MCPUnavailable, check_mcp_server
+
+    with pytest.raises(MCPUnavailable, match="list its tools"):
+        check_mcp_server(MCPEndpoint(command=(sys.executable, "-c", FAKE_STDIO_SERVER)), timeout=20)

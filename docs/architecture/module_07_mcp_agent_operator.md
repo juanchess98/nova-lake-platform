@@ -89,8 +89,10 @@ Scoring: root cause 0.4, dataset 0.3, named checks 0.2 (share of the expected ch
 
 ## Operations
 
-- MCP endpoint: `http://localhost:8765/mcp` (Streamable HTTP, host loopback only). Claude Code in this repository picks it up from `.mcp.json`. Inside a container: `python -m platform_mcp.server` (stdio).
-- Evaluations: `.\scripts\run_evals.ps1 -Agent baseline` (in the Dagster container) or `-Agent claude [-Model <model>] [-ClaudeBin <path>]` (on the host, needs a logged-in Claude Code CLI). Reports: `evals/reports/<timestamp>-<agent>.md` and `.json`.
+- MCP endpoint: `http://localhost:8765/mcp` (Streamable HTTP, host loopback only), used by clients inside Docker (`http://mcp:8765/mcp`, the baseline).
+- Host clients use stdio through the container: `docker exec -i novalake-mcp python -m platform_mcp.server`. `.mcp.json` registers that command for Claude Code, and `run_evals -Agent claude` passes it to the harness (`--mcp-command`). Reason: Avast on the development host rewrote local HTTP responses that looked like MCP (a `transfer-encoding: chunked` header over an unchunked body), first for any path ending in `mcp` and then for the `tools/list` body on another path. The CLI connected but saw no tools. A `docker exec` pipe has no HTTP to rewrite.
+- Before launching any scenario, the harness runs `initialize` and `tools/list` over the agent's transport (`evals.agents.check_mcp_server`) and stops with an explanation if the server does not list its tools.
+- Evaluations: `.\scripts\run_evals.ps1 -Agent baseline` (in the Dagster container) or `-Agent claude [-Model <model>] [-ClaudeBin <path>]` (on the host, needs a logged-in Claude Code CLI and Docker). Reports: `evals/reports/<timestamp>-<agent>.md` and `.json`.
 - Each scenario runs the pipeline, about three minutes on the local cluster.
 
 ## Verification (2026-11-30)
@@ -114,7 +116,21 @@ Scoring: root cause 0.4, dataset 0.3, named checks 0.2 (share of the expected ch
   - `unexpected_column_products` failed the run: the extra column reached Silver and failed `matches_contract_schema`. Silver now keeps only the contract columns.
   - A third issue was in the baseline itself: in `broken_references_order_items` the cascade reason `order_subtotal_mismatch` outnumbered `unknown_product`. Any `unknown_*` reason now means broken references.
 - Regular pipeline after the changes: run `3fa9b0b1` succeeded with 68/68 checks and published 24 tables; Gold is unchanged (1155 days, 22,234,502.95).
-- Claude Code agent: the adapter runs the CLI bundled with the desktop app, which needs its own login outside the app (`claude auth login`). Its scores are not recorded yet.
+- Claude Code agent: the adapter runs the CLI bundled with the desktop app, which needs its own login outside the app (`claude auth login`).
+  - Over HTTP from the host it scored 0.10 twice without diagnosing anything: Avast rewrote the server's responses, first on the `/mcp` path and then the `tools/list` body, and Claude reported that it had no tools. Host clients now use stdio through `docker exec`.
+  - Over stdio (2026-12-01, default model, reports `20261201T165234Z-claude` and `20261201T175551Z-claude`): 6/6 scenarios passed, mean score 1.00, the same as the baseline. Costs are the CLI's API-equivalent estimate; the runs used a Claude Pro subscription.
+
+    | Scenario | Turns | Agent time | Est. cost | What it found |
+    | --- | --- | --- | --- | --- |
+    | missing_column_orders | 4 | 14 s | US$0.10 | `payment_method` missing from the CSV (`has_contract_columns`), downstream steps skipped |
+    | unexpected_column_products | 4 | 12 s | US$0.08 | extra `discount_code` column (WARN), silver and gold built normally |
+    | missing_file_shipments | 4 | 13 s | US$0.07 | `FileNotFoundError` for `shipments.csv` in the step's error log |
+    | empty_file_customers | 4 | 15 s | US$0.07 | header only, 0 rows, blocking `not_empty` |
+    | invalid_values_payments | 6 | 15 s | US$0.10 | 3,424 of 16,800 payments with `refunded`, outside the allowed values |
+    | broken_references_order_items | 7 | 24 s | US$0.12 | 3,519 rows with `PROD999999` (`unknown_product`), and the 5,395 cascade `order_subtotal_mismatch` rows explained as a consequence |
+
+  - Unlike the baseline, Claude explains the impact (skipped steps, quarantine size, cascades) and recommends an action for each run.
+- After these changes, 174 tests pass in the Dagster container, including the real server over HTTP and over stdio answering the harness preflight.
 
 ## Known Limits
 

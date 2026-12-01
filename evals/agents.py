@@ -1,6 +1,6 @@
 """Agents that diagnose a run through the NovaLake MCP server.
 
-The harness is agent-agnostic: an agent receives a run id and the MCP server URL and returns a
+The harness is agent-agnostic: an agent receives a run id and the MCP server (``MCPEndpoint``) and returns a
 ``Diagnosis``. Three adapters:
 
 - ``baseline``: deterministic rules over the same MCP tools (no LLM). A floor for LLM agents and a
@@ -11,14 +11,19 @@ The harness is agent-agnostic: an agent receives a run id and the MCP server URL
 """
 
 import asyncio
+import http.client
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from evals.diagnosis import ROOT_CAUSES, RUN_OUTCOMES, Diagnosis, extract_json
 
@@ -48,6 +53,116 @@ Answer with only one JSON object, no other text:
 
 def build_prompt(run_id: str) -> str:
     return PROMPT.format(run_id=run_id, outcomes=list(RUN_OUTCOMES), causes=list(ROOT_CAUSES))
+
+
+# --- Where the agent reaches the MCP server ----------------------------------------------------
+
+# From the host, agents start the server over stdio inside its container instead of using HTTP:
+# security software on the host (Avast was seen doing it) can rewrite local HTTP responses that look
+# like MCP traffic and break them, while a docker exec pipe carries no HTTP at all.
+DOCKER_MCP_COMMAND = "docker exec -i novalake-mcp python -m platform_mcp.server"
+
+
+@dataclass(frozen=True)
+class MCPEndpoint:
+    """The novalake MCP server as an agent reaches it: a Streamable HTTP URL or a stdio command."""
+
+    url: str = DEFAULT_MCP_URL
+    command: Tuple[str, ...] = ()
+
+    @classmethod
+    def from_args(cls, url: str, command: str = "") -> "MCPEndpoint":
+        return cls(url=url, command=tuple(shlex.split(command)) if command else ())
+
+    def client_config(self) -> Dict[str, Any]:
+        """The server entry of an MCP client config (the ``mcpServers`` format of Claude Code)."""
+        if self.command:
+            return {"type": "stdio", "command": self.command[0], "args": list(self.command[1:])}
+        return {"type": "http", "url": self.url}
+
+    def __str__(self) -> str:
+        return " ".join(self.command) if self.command else self.url
+
+
+class MCPUnavailable(RuntimeError):
+    """The MCP server cannot be reached, or does not list its tools, from where the agent runs."""
+
+
+_INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "novalake-evals", "version": "1"}},
+}
+_INITIALIZED = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+_LIST_TOOLS = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+
+
+def _http_exchange(url: str, timeout: float) -> List[Dict[str, Any]]:
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    replies = []
+    for message in (_INITIALIZE, _INITIALIZED, _LIST_TOOLS):
+        request = urllib.request.Request(url, data=json.dumps(message).encode(), method="POST", headers=headers)
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read().decode("utf-8")
+            if "mcp-session-id" in response.headers:  # a stateful server: keep the session
+                headers["mcp-session-id"] = response.headers["mcp-session-id"]
+        if "id" in message:
+            replies.append(json.loads(body))
+    return replies
+
+
+def _stdio_exchange(command: Tuple[str, ...], timeout: float) -> List[Dict[str, Any]]:
+    process = subprocess.Popen(
+        list(command),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    watchdog = threading.Timer(timeout, process.kill)
+    watchdog.start()
+    try:
+        replies = []
+        for message in (_INITIALIZE, _INITIALIZED, _LIST_TOOLS):
+            process.stdin.write(json.dumps(message) + "\n")
+            process.stdin.flush()
+            while "id" in message:
+                line = process.stdout.readline()
+                if not line:
+                    raise MCPUnavailable(f"the server exited or timed out: {process.stderr.read()[-500:]}")
+                reply = json.loads(line)
+                if reply.get("id") == message["id"]:
+                    replies.append(reply)
+                    break
+        return replies
+    finally:
+        watchdog.cancel()
+        process.kill()
+        process.wait()
+
+
+def check_mcp_server(endpoint: MCPEndpoint, timeout: float = 60.0) -> Tuple[str, int]:
+    """Initialize an MCP session and list the tools; return (server name, tool count) or raise ``MCPUnavailable``.
+
+    The harness calls it before launching any run, from the process the agent runs in and over the
+    agent's own transport, so a broken connection costs seconds instead of a pipeline run and an agent
+    session. It lists the tools too: a server that initializes but cannot list them is useless to an
+    agent. Standard library only: it must work on a host without the ``mcp`` package.
+    """
+    hint = "Is the stack up (run_job up)?"
+    if not endpoint.command:
+        hint += " If it works inside Docker but not here, security software may be rewriting local HTTP traffic."
+    try:
+        replies = _stdio_exchange(endpoint.command, timeout) if endpoint.command else _http_exchange(endpoint.url, timeout)
+    except (MCPUnavailable, OSError, ValueError, http.client.HTTPException) as error:
+        raise MCPUnavailable(f"MCP server {endpoint} did not answer: {error!r}. {hint}") from error
+    name = replies[0].get("result", {}).get("serverInfo", {}).get("name")
+    tools = replies[1].get("result", {}).get("tools")
+    if not name or not tools:
+        raise MCPUnavailable(f"MCP server {endpoint} did not initialize and list its tools: {str(replies)[:300]}. {hint}")
+    return str(name), len(tools)
 
 
 @dataclass
@@ -131,14 +246,16 @@ async def baseline_diagnosis(client: Any, run_id: str) -> Diagnosis:
 class BaselineAgent:
     name = "baseline"
 
-    def __init__(self, mcp_url: str = DEFAULT_MCP_URL) -> None:
-        self.mcp_url = mcp_url
+    def __init__(self, endpoint: MCPEndpoint = MCPEndpoint()) -> None:
+        if endpoint.command:
+            raise ValueError("The baseline agent runs inside Docker and reaches the MCP server over HTTP (--mcp-url).")
+        self.endpoint = endpoint
 
     def diagnose(self, run_id: str) -> AgentResult:
         from mcp import Client
 
         async def run() -> Diagnosis:
-            async with Client(self.mcp_url) as client:
+            async with Client(self.endpoint.url) as client:
                 return await baseline_diagnosis(client, run_id)
 
         start = time.monotonic()
@@ -166,8 +283,8 @@ DIAGNOSIS_SCHEMA = {
 class ClaudeCodeAgent:
     name = "claude"
 
-    def __init__(self, mcp_url: str = DEFAULT_MCP_URL, binary: str = "", model: str = "") -> None:
-        self.mcp_url = mcp_url
+    def __init__(self, endpoint: MCPEndpoint = MCPEndpoint(), binary: str = "", model: str = "") -> None:
+        self.endpoint = endpoint
         self.binary = binary or os.getenv("NOVALAKE_CLAUDE_BIN", "") or shutil.which("claude") or "claude"
         self.model = model
 
@@ -193,11 +310,14 @@ class ClaudeCodeAgent:
             command += ["--model", self.model]
         return command
 
+    def mcp_config(self) -> Dict[str, Any]:
+        return {"mcpServers": {MCP_SERVER_NAME: self.endpoint.client_config()}}
+
     def diagnose(self, run_id: str) -> AgentResult:
         with tempfile.TemporaryDirectory(prefix="novalake-agent-") as workdir:
             config = os.path.join(workdir, "mcp.json")
             with open(config, "w", encoding="utf-8") as handle:
-                json.dump({"mcpServers": {MCP_SERVER_NAME: {"type": "http", "url": self.mcp_url}}}, handle)
+                json.dump(self.mcp_config(), handle)
             start = time.monotonic()
             completed = subprocess.run(
                 self.command(build_prompt(run_id), config),
@@ -238,9 +358,9 @@ class ClaudeCodeAgent:
 class CommandAgent:
     name = "command"
 
-    def __init__(self, command: str, mcp_url: str = DEFAULT_MCP_URL) -> None:
+    def __init__(self, command: str, endpoint: MCPEndpoint = MCPEndpoint()) -> None:
         self.command_line = command
-        self.mcp_url = mcp_url
+        self.endpoint = endpoint
 
     def diagnose(self, run_id: str) -> AgentResult:
         start = time.monotonic()
@@ -252,7 +372,12 @@ class CommandAgent:
             text=True,
             encoding="utf-8",
             timeout=AGENT_TIMEOUT_SECONDS,
-            env={**os.environ, "NOVALAKE_MCP_URL": self.mcp_url, "NOVALAKE_RUN_ID": run_id},
+            env={
+                **os.environ,
+                "NOVALAKE_MCP_URL": self.endpoint.url,
+                "NOVALAKE_MCP_COMMAND": shlex.join(self.endpoint.command),
+                "NOVALAKE_RUN_ID": run_id,
+            },
         )
         parsed = extract_json(completed.stdout)
         diagnosis = Diagnosis.from_dict(parsed) if parsed else Diagnosis(summary="No JSON diagnosis in the output.")
@@ -261,13 +386,13 @@ class CommandAgent:
         )
 
 
-def make_agent(kind: str, mcp_url: str, model: str = "", command: str = "", claude_bin: str = "") -> Any:
+def make_agent(kind: str, endpoint: MCPEndpoint, model: str = "", command: str = "", claude_bin: str = "") -> Any:
     if kind == "baseline":
-        return BaselineAgent(mcp_url)
+        return BaselineAgent(endpoint)
     if kind == "claude":
-        return ClaudeCodeAgent(mcp_url, binary=claude_bin, model=model)
+        return ClaudeCodeAgent(endpoint, binary=claude_bin, model=model)
     if kind == "command":
         if not command:
             raise ValueError("--agent command needs --agent-command")
-        return CommandAgent(command, mcp_url)
+        return CommandAgent(command, endpoint)
     raise ValueError(f"Unknown agent {kind!r}")
