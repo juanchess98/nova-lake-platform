@@ -6,13 +6,13 @@ dagster = pytest.importorskip("dagster", reason="Dagster is installed from requi
 
 from dagster import AssetKey, Definitions  # noqa: E402
 
-from core.config import CATALOG_REF_ENV_VAR  # noqa: E402
+from core.config import CATALOG_REF_ENV_VAR, RAW_DIR_ENV_VAR  # noqa: E402
 from core.contracts import load_contract  # noqa: E402
 from core.lineage import PARENT_JOB_ENV_VAR, PARENT_RUN_ENV_VAR  # noqa: E402
 from core.pipeline import ENTITIES, JOBS, tables  # noqa: E402
 from core.quality import ERROR  # noqa: E402
 from orchestration.assets import PUBLISH_KEY, run_env, spark_submit_command  # noqa: E402
-from orchestration.definitions import PIPELINE_JOB_NAME, defs  # noqa: E402
+from orchestration.definitions import EVAL_JOB_NAME, PIPELINE_JOB_NAME, defs  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -69,6 +69,18 @@ def test_run_jobs_write_to_the_run_branch_not_main():
     assert env[CATALOG_REF_ENV_VAR] == "run-1a2b3c4d"
     # Lineage events of the job point to the Dagster run as their parent.
     assert env[PARENT_RUN_ENV_VAR] == run_id and env[PARENT_JOB_ENV_VAR] == "novalake_pipeline"
+    assert RAW_DIR_ENV_VAR not in env
+
+
+def test_eval_runs_read_injected_raw_files_and_never_publish():
+    # Module 7: the run tag novalake/raw_dir points the jobs at a modified copy of the raw files.
+    env = run_env("1a2b3c4d-0000", "novalake_eval", "evals/.work/abcd/raw")
+    assert env[RAW_DIR_ENV_VAR] == "evals/.work/abcd/raw"
+    with pytest.raises(ValueError):
+        run_env("1a2b3c4d-0000", "novalake_eval", "../../etc")
+
+    job = defs.resolve_job_def(EVAL_JOB_NAME)
+    assert {node.name for node in job.graph.node_defs} == {spec.name for spec in JOBS}  # no catalog__main
 
 
 def test_assets_carry_contract_owner_freshness_and_schema(asset_graph):

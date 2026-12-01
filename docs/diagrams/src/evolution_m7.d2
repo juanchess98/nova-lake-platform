@@ -1,0 +1,16 @@
+# NovaLake after Module 7. Starts from the current platform (platform.d2), fades what did not exist yet,
+# restores the labels of that time, and highlights in green what this module added.
+# Rendered to docs/diagrams/evolution/m7.svg by scripts/render_diagrams.
+...@platform
+
+title: |md
+  # Module 7 · Platform MCP server and read-only agent operator
+  Added: MCP server with 11 read-only tools, fault-injection evaluations, an AI agent operator · Value: agents diagnose runs through bounded tools, and their accuracy is measured
+|
+control.engineering.evals: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.serve.agents: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+services.mcp: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+(data.serve.agents -> services.mcp)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+
+legend.grid-columns: 6
+legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}

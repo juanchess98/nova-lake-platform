@@ -4,7 +4,7 @@ This document tells the story of the platform: what it looks like today, how it 
 
 It is a living document. Every module updates it (see "Keeping This Document Current").
 
-## Current Platform (Module 6)
+## Current Platform (Module 7)
 
 ### Components
 
@@ -12,17 +12,45 @@ It is a living document. Every module updates it (see "Keeping This Document Cur
 
 Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_diagrams.ps1` or `./scripts/render_diagrams.sh`.
 
+| Layer | Component | Role | Since |
+| --- | --- | --- | --- |
+| Specification | Data contract (`metadata/datasets.yaml`) | Schemas, keys, constraints, owners, freshness, and versions that the pipeline enforces | 1 (documentation), 6 (enforced) |
+| Specification | Pipeline registry (`core/pipeline.py`) | Which job reads and writes which tables, and their checks | 4 |
+| Orchestration | Dagster | Asset graph, checks, run history, freshness, schedule | 4 |
+| Compute | Spark 3.5 | Batch transformations; the only writer | 1 |
+| Compute | DuckDB | Interactive, read-only queries on any branch | 5 |
+| Table format | Apache Iceberg | ACID tables, snapshots, schema evolution | 1 |
+| Catalog | Project Nessie (Iceberg REST) | Table metadata with Git-like branches | 3 (REST in 5) |
+| Storage | MinIO | S3-compatible object storage for table files | 2 |
+| Operational store | PostgreSQL | `ops` schema, Nessie, Dagster, and Marquez state | 3.5 |
+| Observability | OpenLineage + Marquez | Open lineage events and graph | 6 |
+| Agent access | NovaLake MCP server | Eleven read-only tools over the contract, runs, checks, lineage, branches, quarantine, and DuckDB | 7 |
+| Agent access | Agent evaluations (`evals/`) | Fault injection on a copy of the raw files and scored diagnoses | 7 |
+| Engineering | pytest, ruff, GitHub Actions, `CLAUDE.md` | Self-verification for humans and coding agents | 3.5 |
+
+### Data Flow of One Run
+
+```mermaid
+flowchart LR
+    raw["raw CSV"] -->|"Bronze: load, check columns"| bronze["novalake.bronze.*"]
+    bronze -->|"Silver: standardize,<br/>contract rules, references"| silver["novalake.silver.*"]
+    bronze -->|"rejected rows + reasons"| quarantine["novalake.quarantine.*"]
+    silver -->|"Gold: build data products"| gold["novalake.gold.*"]
+    gold -->|"all blocking checks passed"| main["Nessie main<br/>(what readers see)"]
+```
+
 1. Dagster starts a run and creates the Nessie branch `run-<run id>`.
 2. Bronze jobs load the raw CSV files and check their columns against the contract.
 3. Silver jobs standardize types, apply the rules generated from the contract plus cross-column and reference rules, and send rejected rows to quarantine with their reasons.
 4. Gold jobs build six data products from Silver.
-5. Every table is checked after it is written (row counts, keys, schema against the contract, KPI ranges). A failed blocking check stops everything downstream.
+5. Every table is checked after it is written (row counts, keys, schema against the contract, KPI ranges). A failed blocking check stops everything downstream, and a failed job logs its error to the run.
 6. If every check passed, `catalog/main` merges the branch into `main` in one atomic commit. Otherwise `main` is unchanged and the branch stays for diagnosis.
 7. Each job reports what it read and wrote to Marquez, with schemas, snapshots, and check results.
+8. An operator, human or agent, diagnoses the run through the MCP tools: run status and errors, failed checks, quarantine, source files, lineage, and the branch's data.
 
 ## Evolution at a Glance
 
-![The platform growing from Module 1 to Module 6. Green components arrived in the module shown.](diagrams/evolution.gif)
+![The platform growing from Module 1 to Module 7. Green components arrived in the module shown.](diagrams/evolution.gif)
 
 | Module | Question it answered | Added | Value | What it made possible |
 | --- | --- | --- | --- | --- |
@@ -33,6 +61,7 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 | 4. Asset Orchestration | What exists, what depends on what, what failed? | Dagster, pipeline registry, table checks | A graph with run history and quality status per table | Blocking checks, and one place to observe the platform |
 | 5. WAP & DuckDB | Can a bad run be kept away from readers? | Nessie Iceberg REST, write-audit-publish, DuckDB | `main` only receives validated data; a second engine reads it | Safe experimentation in branches; light read path for agents |
 | 6. Contracts & Lineage | Is the specification enforced, and can we trace data? | Contract format 2, schema checks, contract versioning, OpenLineage, Marquez | One enforced specification; lineage as open data | Machine-readable context for agents (Module 7) |
+| 7. MCP Server & Agent Operator | Can an agent diagnose a failed run, and how well? | MCP server with read-only tools, fault-injection evaluations, job errors in the run log | Agents operate through bounded tools; their accuracy is measured | Branch-scoped write access with human approval (Module 9) |
 
 ## The Story, Module by Module
 
@@ -104,22 +133,34 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 - **Value:** one specification that the pipeline, Dagster, CI, and agents all read and enforce; schema drift fails the run; breaking contract changes need an explicit version; lineage from raw files to Gold with schemas, versions, owners, and check results.
 - **Made possible:** the context an agent needs to explain the platform: what exists, what it should look like, where it came from, and what failed.
 
+### Module 7: Platform MCP Server and Read-Only Agent Operator
+
+![Module 7: Platform MCP Server and Read-Only Agent Operator: the platform after this module, with its additions in green](diagrams/evolution/m7.svg)
+
+- **Problem:** everything an operator needs existed, but behind five APIs and UIs (Dagster, Marquez, Nessie, DuckDB, the contract). Agents had no bounded way in, and nobody knew how well an agent could diagnose a failure.
+- **Added:** the NovaLake MCP server with eleven read-only tools; read-only SQL that only accepts one SELECT and cannot touch files or the network; fault-injection scenarios that break a copy of the raw files and run the pipeline without publishing (`novalake_eval`); a harness that scores diagnoses from a rule-based baseline and from Claude Code; job exceptions logged to the Dagster run (ADR-018).
+- **Why these tools:** MCP is the protocol agent clients already speak, and its tool annotations carry the permission tier. Running the real pipeline on real branches makes the evaluations honest, and Nessie keeps them away from `main`.
+- **Value:** a human or an agent asks "what failed, why, and where did the data come from" in one place. Agent accuracy is a number per failure type, not an impression. A failed job now says why in the run log, also for humans in the UI.
+- **Made possible:** giving agents write access in Module 9 only in their own branch, starting from measured diagnoses.
+
 ## Capability Growth
 
-| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes |
-| Object storage | | yes | yes | yes | yes | yes | yes |
-| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST |
-| Rejected rows kept with reasons | | | | yes | yes | yes | yes |
-| Automated tests and CI | | | | yes | yes | yes | yes + contract versions |
-| Orchestrated asset graph and run history | | | | | yes | yes | yes |
-| Blocking quality checks | | | | | yes | yes | yes + schema |
-| Validated publication (WAP) | | | | | | yes | yes |
-| Second query engine | | | | | | DuckDB | DuckDB |
-| Enforced, versioned contract | | | | | | | yes |
-| Ownership and freshness | | | | | | | yes |
-| Open lineage | | | | | | | yes |
+| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes | yes |
+| Object storage | | yes | yes | yes | yes | yes | yes | yes |
+| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST | REST |
+| Rejected rows kept with reasons | | | | yes | yes | yes | yes | yes |
+| Automated tests and CI | | | | yes | yes | yes | yes + contract versions | yes + agent evaluations |
+| Orchestrated asset graph and run history | | | | | yes | yes | yes | yes + job errors |
+| Blocking quality checks | | | | | yes | yes | yes + schema | yes + schema |
+| Validated publication (WAP) | | | | | | yes | yes | yes |
+| Second query engine | | | | | | DuckDB | DuckDB | DuckDB |
+| Enforced, versioned contract | | | | | | | yes | yes |
+| Ownership and freshness | | | | | | | yes | yes |
+| Open lineage | | | | | | | yes | yes |
+| Agent tools (read tier) | | | | | | | | yes |
+| Measured agent diagnoses | | | | | | | | yes |
 
 ## Principles Behind Every Addition
 
@@ -132,9 +173,8 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 
 | Module | Builds on | Adds |
 | --- | --- | --- |
-| 7. Platform MCP server, read-only agent | Contract (6), lineage (6), Dagster runs and checks (4), DuckDB (5) | Typed tools for agents to list datasets, read lineage and run status, and query; fault-injection scenarios to measure their diagnoses |
 | 8. CDC ingestion | Postgres `ops` schema (3.5), Iceberg `MERGE INTO`, Dagster observability (4) | Debezium and Kafka for incremental Bronze and Silver |
-| 9. Agent builder and operator | Nessie branches and WAP (5), CI and contract versioning (3.5, 6), MCP server (7) | Agents propose fixes and data products in their own branches; humans approve merges |
+| 9. Agent builder and operator | Nessie branches and WAP (5), CI and contract versioning (3.5, 6), MCP server and evaluations (7) | A branch-write tool tier: agents propose fixes and data products in their own branches, scored by the Module 7 harness; humans approve merges |
 | 10. Streaming analytics (optional) | CDC feed (8) | Near-real-time Gold products |
 
 ## Keeping This Document Current

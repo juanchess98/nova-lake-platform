@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from core import quality
-from core.jobs import JobRun, _PipesReporter
+from core.jobs import JobRun, _PipesReporter, failure_message
 from core.pipeline import table_spec
 from transformations.bronze_to_silver.common import rejection_summary
 from transformations.silver_to_gold.daily_revenue import build_daily_revenue
@@ -169,6 +169,21 @@ def test_pipes_reporter_sends_asset_keys_and_severity():
             },
         ),
     ]
+
+
+def test_pipes_reporter_logs_the_job_error_to_dagster():
+    # Module 7: the cause of a failed job reaches Dagster (and the MCP tools), not only the process output.
+    logged = []
+
+    class Log:
+        def error(self, message):
+            logged.append(message)
+
+    pipes = FakePipes()
+    pipes.log = Log()
+    _PipesReporter(pipes).error(failure_message("bronze_shipments", FileNotFoundError("Raw dataset not found")))
+
+    assert logged == ["Job bronze_shipments failed: FileNotFoundError: Raw dataset not found"]
 
 
 def test_only_failed_error_checks_fail_a_cli_run():

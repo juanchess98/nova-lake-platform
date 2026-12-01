@@ -9,30 +9,32 @@ title: |md
 |
 control.engineering.guide.style.opacity: 0.1
 control.engineering.ci.style.opacity: 0.1
+control.engineering.evals.style.opacity: 0.1
 control.spec.registry.style.opacity: 0.1
-control.spec.contract: "Data contract\ndocumentation only"
+control.spec.contract.label: "Data contract\ndocumentation only"
 control.orchestration.dagster.style.opacity: 0.1
 control.orchestration.publish.style.opacity: 0.1
-data.compute.spark: "Apache Spark 3.5\nbronze · silver · gold jobs"
-data.lakehouse.catalog: "Hadoop catalog\nIceberg metadata in files"
+data.compute.spark.label: "Apache Spark 3.5\nbronze · silver · gold jobs"
+data.lakehouse.catalog.label: "Hadoop catalog\nIceberg metadata in files"
 data.lakehouse.storage: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
 data.serve.duckdb.style.opacity: 0.1
 data.serve.agents.style.opacity: 0.1
 services.marquez.style.opacity: 0.1
 services.postgres.style.opacity: 0.1
+services.mcp.style.opacity: 0.1
 control.spec.(contract -> registry)[0].style.opacity: 0.1
 control.orchestration.(dagster -> publish)[0].style.opacity: 0.1
 control.(engineering.ci -> spec.contract)[0].style.opacity: 0.1
 control.(spec.registry -> orchestration.dagster)[0].style.opacity: 0.1
 data.serve.(people -> duckdb)[0].style.opacity: 0.1
-data.serve.(agents -> duckdb)[0].style.opacity: 0.1
 data.(lakehouse.storage -> serve.duckdb)[0].style.opacity: 0.1
 services.(marquez -> postgres)[0].style.opacity: 0.1
 (control.orchestration.dagster -> data.compute.spark)[0].style.opacity: 0.1
 (control.spec.contract -> data.compute.spark)[0].style.opacity: 0.1
 (control.orchestration.publish -> data.lakehouse.catalog)[0].style.opacity: 0.1
 (data.compute.spark -> services.marquez)[0].style.opacity: 0.1
+(data.serve.agents -> services.mcp)[0].style.opacity: 0.1
 data.(compute.spark -> lakehouse.catalog)[0].label: "write tables"
 
-legend.grid-columns: 7
+legend.grid-columns: 6
 legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}

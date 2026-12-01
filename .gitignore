@@ -39,3 +39,7 @@ spark-warehouse/
 
 # Stray pytest temp dirs on Windows
 pytest-cache-files-*/
+
+# Module 7 evaluations: injected raw files and local reports
+evals/.work/
+evals/reports/

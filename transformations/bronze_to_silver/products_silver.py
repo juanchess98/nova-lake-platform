@@ -48,7 +48,7 @@ def standardize_products(df: DataFrame) -> DataFrame:
 
 
 def transform_products(bronze_df: DataFrame) -> SilverResult:
-    standardized_df = standardize_products(capture_raw_record(bronze_df))
+    standardized_df = standardize_products(capture_raw_record(bronze_df, "products"))
     checked = split_by_rules(standardized_df, quality_rules())
     valid_df = dedupe_latest(checked.valid, ["product_id"])
     return SilverResult(valid=finalize_valid(valid_df), rejected=checked.rejected)

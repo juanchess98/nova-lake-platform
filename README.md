@@ -2,7 +2,25 @@
 
 NovaLake is a modular, local-first lakehouse platform that demonstrates how a modern data platform evolves module by module, toward an **agent-operable data platform** that AI agents can build and operate safely under human control (see ADR-010 and `docs/roadmap.md`).
 
-**Current baseline:** Module 6 - Data Contracts and Lineage. Next: Module 7 - Platform MCP Server and Read-Only Agent Operator.
+**Current baseline:** Module 7 - Platform MCP Server and Read-Only Agent Operator. Next: Module 8 - CDC Ingestion.
+
+## Module 7 Deliverables
+
+Module 7 gives agents typed, read-only access to the platform and measures how well they diagnose failures:
+
+- **NovaLake MCP server** (`http://localhost:8765/mcp`): eleven read-only tools over the contract and registry, Dagster runs and checks, Marquez lineage, Nessie branches, quarantine, raw source files, and DuckDB. Every tool is in the `read` permission tier. `.mcp.json` registers it for Claude Code in this repository.
+- **Read-only SQL for agents:** the `query` tool runs one SELECT on any branch with DuckDB, with no access to local files or the network, a row cap, and a timeout.
+- **Fault-injection evaluations:** six scenarios (missing column, unexpected column, missing file, empty file, invalid values, broken references) break a copy of the raw files, run the pipeline on a branch without publishing (`novalake_eval`), and score the agent's diagnosis. Agents: a rule-based baseline and Claude Code (headless, limited to the MCP tools).
+- **Job errors in the run log:** a failed job now logs its exception to Dagster, so the cause is visible in the UI and to agents, not only in the process output.
+
+Run the evaluations:
+
+```powershell
+.\scripts\run_evals.ps1 -Agent baseline
+.\scripts\run_evals.ps1 -Agent claude -Scenarios missing_column_orders
+```
+
+Upgrading from Module 6: `run_job up` rebuilds the images (adds the MCP SDK) and starts the `mcp` service. No `reset` is needed.
 
 ## Module 6 Deliverables
 
@@ -110,6 +128,7 @@ Module 2 behavior that remains unchanged:
 - Module 4 formal architecture: `docs/architecture/module_04_asset_orchestration.md`
 - Module 5 formal architecture: `docs/architecture/module_05_wap_and_duckdb.md`
 - Module 6 formal architecture: `docs/architecture/module_06_contracts_and_lineage.md`
+- Module 7 formal architecture: `docs/architecture/module_07_mcp_agent_operator.md`
 - Data contract model and versioning rules: `core/contracts.py`
 - Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
@@ -177,7 +196,7 @@ DataOps note:
 
 ### Step 2. Build and start the platform services
 
-This starts PostgreSQL, Spark, MinIO, Nessie, and Dagster (webserver and daemon). The startup command also builds the runtime images (Spark with Iceberg, Nessie, and S3A dependencies, and Dagster on top of it).
+This starts PostgreSQL, Spark, MinIO, Nessie, Dagster (webserver and daemon), Marquez, and the NovaLake MCP server. The startup command also builds the runtime images (Spark with Iceberg, Nessie, and S3A dependencies, and Dagster on top of it).
 
 PowerShell:
 ```powershell
@@ -193,6 +212,7 @@ Service endpoints after startup:
 
 - Dagster UI: `http://localhost:3000`
 - Marquez lineage UI: `http://localhost:3001` (API: `http://localhost:5000/api/v1`)
+- NovaLake MCP server (read-only tools for agents): `http://localhost:8765/mcp`
 - Spark master UI: `http://localhost:8080`
 - Spark worker UI: `http://localhost:8081`
 - Nessie Iceberg REST catalog: `http://localhost:19120/iceberg` (Nessie API: `http://localhost:19120/api/v2`)
@@ -452,8 +472,8 @@ If you want the shortest safe sequence:
 - Module 3.5: Agent-Ready Baseline (CI, data tests, quarantine tables, persistent catalog)
 - Module 4: Asset-Based Orchestration (Dagster assets, asset checks, run history)
 - Module 5: Open Catalog, Write-Audit-Publish, and DuckDB as a second engine
-- Module 6: Data Contracts and Lineage (contract-driven checks, contract versioning, OpenLineage + Marquez) (current baseline)
-- Module 7: Platform MCP Server and Read-Only Agent Operator
+- Module 6: Data Contracts and Lineage (contract-driven checks, contract versioning, OpenLineage + Marquez)
+- Module 7: Platform MCP Server and Read-Only Agent Operator (read-only MCP tools, fault-injection evaluations) (current baseline)
 - Module 8: CDC Ingestion
 - Module 9: Agent Builder and Operator (write access with human approval)
 - Module 10: Streaming Analytics (optional)

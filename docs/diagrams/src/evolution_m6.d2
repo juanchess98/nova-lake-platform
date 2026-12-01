@@ -8,16 +8,20 @@ title: |md
   Added: enforced and versioned contract, schema checks, owners, freshness, OpenLineage, Marquez · Value: one specification, and lineage as open data
 |
 control.engineering.ci: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+control.engineering.evals.style.opacity: 0.1
 control.spec.contract: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
 control.orchestration.dagster: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
 data.compute.spark: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.serve.agents.style.opacity: 0.1
 services.marquez: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
 services.postgres: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
-control.spec.(contract -> registry)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
-control.(engineering.ci -> spec.contract)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
-services.(marquez -> postgres)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
-(control.spec.contract -> data.compute.spark)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
-(data.compute.spark -> services.marquez)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+services.mcp.style.opacity: 0.1
+control.spec.(contract -> registry)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+control.(engineering.ci -> spec.contract)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+services.(marquez -> postgres)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+(control.spec.contract -> data.compute.spark)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+(data.compute.spark -> services.marquez)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+(data.serve.agents -> services.mcp)[0].style.opacity: 0.1
 
-legend.grid-columns: 7
+legend.grid-columns: 6
 legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}

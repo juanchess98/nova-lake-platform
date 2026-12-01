@@ -242,6 +242,30 @@ services:
     ports:
       - "3001:3001"
 
+  # Module 7 (ADR-018): the platform MCP server. Read-only tools for agents over Dagster, Marquez, Nessie,
+  # the contract, and DuckDB. Published on the host loopback only: http://localhost:8765/mcp.
+  mcp:
+    image: novalake/dagster:1.13.31
+    container_name: novalake-mcp
+    env_file:
+      - ../.env
+    depends_on:
+      - dagster-webserver
+      - marquez
+      - nessie
+    environment:
+      PYTHONPATH: /opt/novalake:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
+      NOVALAKE_DAGSTER_URL: http://dagster-webserver:3000/graphql
+      NOVALAKE_MARQUEZ_URL: http://marquez:5000
+      NOVALAKE_MCP_ALLOWED_HOSTS: localhost,127.0.0.1,mcp
+    entrypoint: ["python", "-m", "platform_mcp.server", "--transport", "streamable-http", "--port", "8765"]
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      # Read-only: the tools read the contract, the registry, and raw files; they never write.
+      - ../:/opt/novalake:ro
+    working_dir: /opt/novalake
+
   notebook-lab:
     build:
       context: ..

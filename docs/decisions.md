@@ -629,3 +629,53 @@ NovaLake documents its evolution module by module (`docs/evolution.md`), but its
   - Rendered SVGs and the GIF are committed and must be regenerated after a source change. Rendering is deterministic, so a CI check can enforce this later.
   - D2 0.10.1 limits how much one file can expand, so its board features (steps, scenarios) and chained imports do not fit this diagram. Each module is a separate file instead, and the animation is a GIF.
   - The GIF needs Pillow (`requirements-dev.txt`). Without it, the scripts render only the SVGs.
+
+## ADR-018: Platform MCP Server, Tool Permission Tiers, and Fault-Injection Evaluations
+
+- Status: Accepted
+- Date: 2026-11-30
+
+### Context
+
+Modules 3.5 to 6 gave NovaLake what an operator needs: run history and checks (Dagster), isolated runs (Nessie branches), an enforced contract, quarantine with reasons, and lineage (Marquez). Agents could not use any of it directly: each answer lived behind a different API or UI. Module 7 gives agents typed, bounded access, and measures whether they can diagnose real failures before Module 9 gives them write access. ADR-010 asked for an ADR on MCP tool permission tiers.
+
+### Decision
+
+- **MCP server** (`platform_mcp/`, MCP Python SDK 2.3.0, MIT) with eleven read-only tools: `list_datasets`, `describe_dataset`, `list_runs`, `get_run_status`, `get_asset_checks`, `list_branches`, `get_lineage`, `query`, `run_quality_check`, `get_rejections`, `inspect_source_file`.
+  - The tools are plain Python (`platform_mcp/tools.py`) over existing seams: the contract and registry, Dagster GraphQL, Marquez, Nessie (`core.catalog`), and DuckDB (`core.duck`). The server only registers them.
+  - It runs as the Compose service `mcp` (Streamable HTTP, stateless, JSON responses), published on the host loopback only: `http://127.0.0.1:8765/mcp`. DNS rebinding protection is on. `.mcp.json` registers it for Claude Code in this repository. It also runs over stdio.
+  - The repository is mounted read-only into the service.
+- **Permission tiers.** Every tool declares its tier (`novalake/tier` in the tool metadata) and MCP annotations (`readOnlyHint`, not destructive):
+  - `read` (Module 7, this server): observe only. No tool changes tables, branches, runs, or files.
+  - `branch-write` (Module 9): writes only inside the agent's own Nessie and Git branch. It will be a separate server or an explicitly enabled tool set, never mixed into the read server.
+  - `publish` (never an agent tool): merging into `main` and merging pull requests stay human decisions.
+- **Read-only SQL** (`platform_mcp/readonly_sql.py`): one statement, SELECT type only (`DESCRIBE`, `SHOW`, `SUMMARIZE` included), checked with DuckDB's own parser; the local and HTTP file systems disabled and the configuration locked, so a query cannot read container files or reach the network; row cap (500) and timeout (60 s). The catalog is already attached READ_ONLY.
+- **Fault-injection evaluations** (`evals/`):
+  - Six scenarios (`evals/scenarios.yaml`): missing column, unexpected column, missing file, empty file, invalid values, broken references. Each copies `data/raw` to `evals/.work/<random token>/raw` and breaks the copy; `data/raw` is never modified.
+  - The run tag `novalake/raw_dir` points the jobs at that copy (`NOVALAKE_RAW_DIR`, validated to stay inside the project). The new Dagster job `novalake_eval` runs every pipeline step and check without the publish step, so an evaluation never reaches `main`, even when its fault only raises warnings.
+  - The agent gets only the run id and the MCP server. It answers with a structured diagnosis: run outcome, root cause (fixed categories), affected dataset, the checks it found, evidence, and a recommended action.
+  - Scoring: root cause 0.4, dataset 0.3, named checks 0.2, run outcome 0.1; a scenario passes at 0.7.
+  - Agents are adapters: `baseline` (deterministic rules over the same tools, no LLM), `claude` (Claude Code headless, the user's choice for this module), and `command` (any program that reads the prompt and prints JSON). The Claude adapter starts in an empty directory with no built-in tools (`--tools ""`), only the novalake MCP server (`--strict-mcp-config`), and a JSON schema for the answer, so it cannot read the scenarios or the repository.
+  - The harness reaches services over HTTP only (it launches runs through Dagster GraphQL), so it runs in a container (baseline) or on the host (Claude Code).
+
+### Alternatives Considered
+
+- A REST API or a Python SDK for agents: MCP is the protocol agent clients already speak, and tool schemas come from type hints.
+- Write tools in this module (rerun a job, delete a branch): the roadmap gives write access only after diagnosis is measured, and only branch-scoped (Module 9).
+- Text-to-SQL with free SQL access: needs the same guards plus a writable connection risk; one SELECT on a read-only, file-less DuckDB keeps the query tool useful and bounded.
+- Hand-written expected answers judged by an LLM: fixed categories and named checks make scores deterministic and cheap to compute.
+- A local LLM (Ollama) as the default agent: kept possible through the `command` adapter; 7-8B models fit the local GPU but diagnose worse.
+
+### Consequences
+
+- Positive:
+  - Agents (and humans in an MCP client) answer "what failed, why, and where did the data come from" with one protocol.
+  - The baseline proves the tools expose enough evidence for every scenario; LLM agents are measured against the same scenarios and scoring.
+  - Evaluations run the real pipeline on real branches, and never touch `data/raw` or `main`.
+  - The first evaluation runs found two platform gaps, both fixed in this module:
+    - a failed job left only "external process failed with code 1" in Dagster; jobs now log their exception to the run through Pipes;
+    - a new source column, which Bronze only warns about, reached Silver and failed `matches_contract_schema`; Silver now keeps the contract columns and leaves the extra one in `_raw_record`.
+- Negative:
+  - One more service. Each scenario costs a pipeline run (minutes). Claude Code evaluations use the user's plan.
+  - Six scenarios are a small benchmark: they cover the failure types the contract checks today, not multi-cause incidents.
+  - The tools depend on the Dagster GraphQL schema and the Marquez API, which can change on upgrades.

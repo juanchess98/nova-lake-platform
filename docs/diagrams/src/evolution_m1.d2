@@ -9,6 +9,7 @@ title: |md
 |
 control.engineering.guide.style.opacity: 0.1
 control.engineering.ci.style.opacity: 0.1
+control.engineering.evals.style.opacity: 0.1
 control.spec.registry.style.opacity: 0.1
 control.spec.contract: "Data contract\ndocumentation only" {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
 control.orchestration.dagster.style.opacity: 0.1
@@ -24,23 +25,25 @@ data.serve.lab: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-wi
 data.serve.people: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
 services.marquez.style.opacity: 0.1
 services.postgres.style.opacity: 0.1
+services.mcp.style.opacity: 0.1
 control.spec.(contract -> registry)[0].style.opacity: 0.1
 control.orchestration.(dagster -> publish)[0].style.opacity: 0.1
 control.(engineering.ci -> spec.contract)[0].style.opacity: 0.1
 control.(spec.registry -> orchestration.dagster)[0].style.opacity: 0.1
-data.sources.(generator -> csv)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
-data.lakehouse.(catalog -> storage)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+data.sources.(generator -> csv)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+data.lakehouse.(catalog -> storage)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
 data.serve.(people -> duckdb)[0].style.opacity: 0.1
-data.serve.(people -> lab)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
-data.serve.(agents -> duckdb)[0].style.opacity: 0.1
-data.(sources.csv -> compute.spark)[0]: {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
-data.(compute.spark -> lakehouse.catalog)[0]: "write tables" {style.stroke: "#15803D"; style.stroke-width: 3; style.opacity: 1}
+data.serve.(people -> lab)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+data.(sources.csv -> compute.spark)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+data.(compute.spark -> lakehouse.catalog)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
 data.(lakehouse.storage -> serve.duckdb)[0].style.opacity: 0.1
 services.(marquez -> postgres)[0].style.opacity: 0.1
 (control.orchestration.dagster -> data.compute.spark)[0].style.opacity: 0.1
 (control.spec.contract -> data.compute.spark)[0].style.opacity: 0.1
 (control.orchestration.publish -> data.lakehouse.catalog)[0].style.opacity: 0.1
 (data.compute.spark -> services.marquez)[0].style.opacity: 0.1
+(data.serve.agents -> services.mcp)[0].style.opacity: 0.1
+data.(compute.spark -> lakehouse.catalog)[0].label: "write tables"
 
-legend.grid-columns: 7
+legend.grid-columns: 6
 legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}

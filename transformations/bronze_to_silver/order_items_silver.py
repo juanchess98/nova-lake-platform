@@ -79,7 +79,7 @@ def transform_order_items(
     silver_orders_df: DataFrame,
     silver_products_df: DataFrame,
 ) -> SilverResult:
-    standardized_df = standardize_order_items(capture_raw_record(bronze_df))
+    standardized_df = standardize_order_items(capture_raw_record(bronze_df, "order_items"))
     checked = split_by_rules(standardized_df, quality_rules())
     deduped_df = dedupe_latest(checked.valid, ["order_item_id"])
 

@@ -1,0 +1,369 @@
+"""The NovaLake read-only tools (ADR-018), as plain Python so tests can call them without MCP.
+
+Every tool reads; none writes. They answer the questions an operator asks about a failed or
+suspicious run: what should exist (contract, registry), what happened (Dagster runs, checks, step
+errors), where data came from (OpenLineage in Marquez), what a run left behind (Nessie branches,
+quarantine), and what the data looks like now (DuckDB, read-only).
+
+``platform_mcp.server`` registers these methods as MCP tools.
+"""
+
+import csv
+import itertools
+from typing import Any, Callable, Dict, List, Optional
+
+from core.catalog import RUN_BRANCH_PREFIX, NessieBranches, run_branch_name
+from core.config import DEFAULT_BRANCH, PROJECT_ROOT, QUARANTINE_NAMESPACE, resolve_raw_dir
+from core.contracts import DATA_PRODUCT, Contract, Dataset, load_contract
+from core.pipeline import JOBS, tables
+from platform_mcp.clients import RAW_NAMESPACE, DagsterClient, MarquezClient
+from platform_mcp.readonly_sql import QueryResult, run_query
+
+RAW_DIR_TAG = "novalake/raw_dir"
+SOURCE_SAMPLE_ROWS = 3
+REJECTION_SAMPLES = 5
+
+QueryRunner = Callable[..., QueryResult]
+
+# Contract (Spark) types as DuckDB reports them for Iceberg tables.
+DUCKDB_TYPES = {
+    "string": "VARCHAR",
+    "int": "INTEGER",
+    "bigint": "BIGINT",
+    "double": "DOUBLE",
+    "boolean": "BOOLEAN",
+    "date": "DATE",
+    "timestamp": "TIMESTAMP WITH TIME ZONE",
+}
+
+
+def duckdb_type(contract_type: str) -> str:
+    return DUCKDB_TYPES.get(contract_type, contract_type.upper())
+
+
+def _identifier(table: str) -> str:
+    """``silver.orders`` -> ``novalake.silver.orders``; validated against the registry."""
+    parts = table.split(".")
+    if len(parts) == 3 and parts[0] == "novalake":
+        parts = parts[1:]
+    if len(parts) != 2:
+        raise ValueError(f"Use <layer>.<table>, for example silver.orders (got {table!r}).")
+    known = {spec.key for spec in tables()}
+    if ".".join(parts) not in known:
+        raise ValueError(f"Unknown table {table!r}. Known tables: {', '.join(sorted(known))}")
+    return "novalake." + ".".join(parts)
+
+
+def _scalar_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep what helps a diagnosis (counts, reasons, refs); drop schemas and other bulky entries."""
+    kept = {}
+    for key, value in metadata.items():
+        if key.startswith("dagster/"):
+            continue
+        if isinstance(value, (str, int, float, bool)) or key in ("rejections_by_reason", "missing_columns",
+                                                                  "unexpected_columns", "type_mismatches"):
+            kept[key] = value
+    return kept
+
+
+class PlatformTools:
+    def __init__(
+        self,
+        dagster: Optional[DagsterClient] = None,
+        marquez: Optional[MarquezClient] = None,
+        nessie: Optional[NessieBranches] = None,
+        query_runner: Optional[QueryRunner] = None,
+        contract: Optional[Contract] = None,
+    ) -> None:
+        self.dagster = dagster or DagsterClient()
+        self.marquez = marquez or MarquezClient()
+        self.nessie = nessie or NessieBranches()
+        self._query = query_runner or run_query
+        self.contract = contract or load_contract()
+
+    # --- What should exist -------------------------------------------------------------------
+
+    def list_datasets(self) -> Dict[str, Any]:
+        """Every dataset in the data contract with its tables, version, and owner."""
+        datasets = []
+        for dataset in [*self.contract.entities.values(), *self.contract.data_products.values()]:
+            datasets.append(
+                {
+                    "name": dataset.name,
+                    "kind": dataset.kind,
+                    "version": dataset.version,
+                    "owner": dataset.owner,
+                    "description": dataset.description,
+                    "tables": self._tables_for(dataset),
+                }
+            )
+        return {"datasets": datasets}
+
+    def _tables_for(self, dataset: Dataset) -> List[str]:
+        return [spec.key for spec in tables() if spec.name == dataset.name]
+
+    def describe_dataset(self, name: str) -> Dict[str, Any]:
+        """Contract and pipeline facts for one dataset: columns and constraints, keys, freshness,
+        the tables that hold it, their checks, and the job that writes each table."""
+        dataset = self.contract.dataset(name)
+        writers = {table.key: job for job in JOBS for table in job.writes}
+        table_details = []
+        for spec in tables():
+            if spec.name != dataset.name:
+                continue
+            job = writers[spec.key]
+            table_details.append(
+                {
+                    "table": spec.key,
+                    "job": job.name,
+                    "script": job.script,
+                    "reads": list(job.reads),
+                    "checks": [
+                        {"name": check.name, "severity": check.severity, "description": check.description}
+                        for check in spec.checks
+                    ],
+                }
+            )
+        return {
+            "name": dataset.name,
+            "kind": dataset.kind,
+            "version": dataset.version,
+            "owner": dataset.owner,
+            "description": dataset.description,
+            "source_file": dataset.file_path,
+            "key" if dataset.kind != DATA_PRODUCT else "grain": list(dataset.key),
+            "unique_keys": [list(columns) for columns in dataset.unique_keys],
+            "foreign_keys": [
+                {"column": fk.column, "references": f"{fk.entity}.{fk.ref_column}", "reference_rule": fk.rule_name}
+                for fk in dataset.foreign_keys
+            ],
+            "freshness_hours": {
+                "warn_after": dataset.freshness.warn_after_hours,
+                "fail_after": dataset.freshness.fail_after_hours,
+            },
+            "columns": [
+                {
+                    "name": column.name,
+                    "type": column.type,
+                    "nullable": column.nullable,
+                    "rules": [rule.name for rule in column.rules()],
+                    **{
+                        key: value
+                        for key, value in (
+                            ("pattern", column.pattern),
+                            ("allowed_values", list(column.allowed_values) if column.allowed_values else None),
+                            ("minimum", column.minimum),
+                            ("exclusive_minimum", column.exclusive_minimum),
+                            ("maximum", column.maximum),
+                        )
+                        if value is not None
+                    },
+                }
+                for column in dataset.columns
+            ],
+            "tables": table_details,
+        }
+
+    # --- What happened -----------------------------------------------------------------------
+
+    def list_runs(self, limit: int = 10, job: str = "") -> Dict[str, Any]:
+        """Recent Dagster runs, newest first."""
+        return {"runs": self.dagster.runs(limit=max(1, min(limit, 50)), job=job)}
+
+    def get_run_status(self, run_id: str) -> Dict[str, Any]:
+        """One run: status, step results, step errors, failed and warning checks, and row counts."""
+        run = self.dagster.run(run_id)
+        failed_checks = [check for check in run["checks"] if not check["passed"]]
+        branch = run_branch_name(run["run_id"])
+        return {
+            "run_id": run["run_id"],
+            "job": run["job"],
+            "status": run["status"],
+            "start_time": run["start_time"],
+            "end_time": run["end_time"],
+            "tags": run["tags"],
+            "nessie_branch": branch,
+            "nessie_branch_exists": self._branch_exists(branch),
+            "steps": run["steps"],
+            "step_failures": run["step_failures"],
+            "error_logs": run["error_logs"],
+            "failed_checks": [c for c in failed_checks if c["severity"] == "ERROR"],
+            "warning_checks": [c for c in failed_checks if c["severity"] != "ERROR"],
+            "passed_check_count": len(run["checks"]) - len(failed_checks),
+            "materializations": [
+                {"asset": item["asset"], "metadata": _scalar_metadata(item["metadata"])}
+                for item in run["materializations"]
+            ],
+        }
+
+    def _branch_exists(self, branch: str) -> bool:
+        return any(existing.name == branch for existing in self.nessie.list())
+
+    def get_asset_checks(self, table: str, run_id: str = "") -> Dict[str, Any]:
+        """Check results for one table (``silver.orders``) in a run (default: its latest run)."""
+        asset = _identifier(table).removeprefix("novalake.").replace(".", "/")
+        candidates = [run_id] if run_id else [run["run_id"] for run in self.dagster.runs(limit=10)]
+        for candidate in candidates:
+            run = self.dagster.run(candidate)
+            checks = [check for check in run["checks"] if check["asset"] == asset]
+            if checks or run_id:
+                return {"run_id": run["run_id"], "run_status": run["status"], "table": table, "checks": checks}
+        return {"table": table, "checks": [], "note": "No recent run evaluated checks on this table."}
+
+    def list_branches(self) -> Dict[str, Any]:
+        """Nessie branches. Failed or unpublished runs keep their run-<id> branch; main is published data."""
+        branches = []
+        for branch in self.nessie.list():
+            entry: Dict[str, Any] = {"name": branch.name, "hash": branch.hash}
+            if branch.name.startswith(RUN_BRANCH_PREFIX):
+                entry["changed_tables"] = self.nessie.changed_tables(branch.name)
+            branches.append(entry)
+        return {"default_branch": DEFAULT_BRANCH, "branches": branches}
+
+    def get_lineage(self, dataset: str, depth: int = 10) -> Dict[str, Any]:
+        """Upstream and downstream of a table (``gold.daily_revenue``) or raw file (``data/raw/orders.csv``),
+        from the OpenLineage events in Marquez."""
+        namespace = RAW_NAMESPACE if dataset.endswith(".csv") else "novalake"
+        node_id = f"dataset:{namespace}:{dataset}"
+        graph = self.marquez.lineage(dataset, depth=max(1, min(depth, 30)), namespace=namespace).get("graph", [])
+        parents: Dict[str, List[str]] = {}
+        children: Dict[str, List[str]] = {}
+        for node in graph:
+            for edge in node.get("inEdges", []):
+                parents.setdefault(edge["destination"], []).append(edge["origin"])
+                children.setdefault(edge["origin"], []).append(edge["destination"])
+        return {
+            "dataset": dataset,
+            "upstream": self._walk(node_id, parents),
+            "downstream": self._walk(node_id, children),
+        }
+
+    @staticmethod
+    def _walk(start: str, edges: Dict[str, List[str]]) -> Dict[str, List[str]]:
+        seen, frontier = set(), [start]
+        while frontier:
+            current = frontier.pop()
+            for nxt in edges.get(current, []):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    frontier.append(nxt)
+        datasets = sorted(node.split(":", 2)[2] for node in seen if node.startswith("dataset:"))
+        jobs = sorted(node.split(":", 2)[2] for node in seen if node.startswith("job:"))
+        return {"datasets": datasets, "jobs": jobs}
+
+    # --- What the data looks like ------------------------------------------------------------
+
+    def query(self, sql: str, ref: str = DEFAULT_BRANCH, limit: int = 100) -> Dict[str, Any]:
+        """Run one read-only SELECT with DuckDB on a Nessie ref (main or a run-<id> branch)."""
+        result = self._query(sql, ref=ref, limit=limit)
+        return {"ref": ref, "columns": result.columns, "rows": result.rows, "truncated": result.truncated}
+
+    def run_quality_check(self, table: str, ref: str = DEFAULT_BRANCH) -> Dict[str, Any]:
+        """Re-check a table on any ref against its contract, without Spark: row count, columns and
+        types, key uniqueness, and NULLs in non-nullable columns (quarantine: rejection counts)."""
+        identifier = _identifier(table)
+        layer, name = identifier.split(".")[1:]
+        dataset = self.contract.dataset(name)
+        checks: List[Dict[str, Any]] = []
+
+        rows = self._query(f"SELECT count(*) FROM {identifier}", ref=ref).rows[0][0]
+        checks.append({"check": "not_empty", "passed": rows > 0, "row_count": rows})
+
+        described = self._query(f"DESCRIBE {identifier}", ref=ref, limit=500)
+        actual = {row[0]: str(row[1]) for row in described.rows if not str(row[0]).startswith("_")}
+        if layer == QUARANTINE_NAMESPACE:
+            reasons = self._query(
+                f"SELECT reason, count(*) AS row_count FROM (SELECT unnest(_rejection_reasons) AS reason "
+                f"FROM {identifier}) GROUP BY reason ORDER BY row_count DESC",
+                ref=ref,
+            ).rows
+            checks.append({"check": "no_rejected_rows", "passed": rows == 0, "rejections_by_reason": dict(reasons)})
+            return {"table": table, "ref": ref, "checks": checks}
+
+        expected = {column.name: ("VARCHAR" if layer == "bronze" else duckdb_type(column.type)) for column in dataset.columns}
+        missing = sorted(set(expected) - set(actual))
+        unexpected = sorted(set(actual) - set(expected))
+        mismatched = {
+            column: {"expected": expected[column], "actual": actual[column]}
+            for column in set(expected) & set(actual)
+            if layer != "bronze" and actual[column].upper() != expected[column].upper()
+        }
+        checks.append(
+            {
+                "check": "matches_contract_columns",
+                "passed": not missing and not mismatched,
+                "missing_columns": missing,
+                "unexpected_columns": unexpected,
+                "type_mismatches": mismatched,
+            }
+        )
+        if layer == "bronze" or missing:
+            return {"table": table, "ref": ref, "checks": checks}
+
+        key = ", ".join(dataset.key)
+        duplicates = self._query(
+            f"SELECT count(*) FROM (SELECT {key} FROM {identifier} GROUP BY {key} HAVING count(*) > 1)", ref=ref
+        ).rows[0][0]
+        checks.append({"check": f"unique_{'_'.join(dataset.key)}", "passed": duplicates == 0, "duplicate_keys": duplicates})
+
+        required = [column.name for column in dataset.columns if not column.nullable]
+        if required:
+            counts = ", ".join(f"count(*) FILTER (WHERE {column} IS NULL) AS {column}" for column in required)
+            null_row = self._query(f"SELECT {counts} FROM {identifier}", ref=ref)
+            nulls = {column: value for column, value in zip(null_row.columns, null_row.rows[0]) if value}
+            checks.append({"check": "no_nulls_in_required_columns", "passed": not nulls, "null_counts": nulls})
+        return {"table": table, "ref": ref, "checks": checks}
+
+    def get_rejections(self, entity: str, ref: str = DEFAULT_BRANCH, samples: int = REJECTION_SAMPLES) -> Dict[str, Any]:
+        """Rows Silver rejected for an entity (``novalake.quarantine.<entity>``): counts by rule and samples
+        with the original raw record."""
+        if entity not in self.contract.entities:
+            raise ValueError(f"Unknown entity {entity!r}. Entities: {', '.join(self.contract.entities)}")
+        identifier = f"novalake.{QUARANTINE_NAMESPACE}.{entity}"
+        total = self._query(f"SELECT count(*) FROM {identifier}", ref=ref).rows[0][0]
+        reasons = self._query(
+            f"SELECT reason, count(*) AS row_count FROM (SELECT unnest(_rejection_reasons) AS reason "
+            f"FROM {identifier}) GROUP BY reason ORDER BY row_count DESC",
+            ref=ref,
+        ).rows
+        sample_rows = self._query(
+            f"SELECT _rejection_reasons, _raw_record FROM {identifier} LIMIT {max(0, min(samples, 20))}", ref=ref
+        ).rows
+        return {
+            "entity": entity,
+            "ref": ref,
+            "rejected_rows": total,
+            "rejections_by_reason": dict(reasons),
+            "samples": [{"reasons": row[0], "raw_record": row[1]} for row in sample_rows],
+        }
+
+    def inspect_source_file(self, entity: str, run_id: str = "") -> Dict[str, Any]:
+        """The raw CSV a run read for an entity: whether it exists, its header against the contract,
+        its row count, and a few rows. With ``run_id``, uses the run's raw directory tag."""
+        if entity not in self.contract.entities:
+            raise ValueError(f"Unknown entity {entity!r}. Entities: {', '.join(self.contract.entities)}")
+        dataset = self.contract.entities[entity]
+        raw_dir = ""
+        if run_id:
+            raw_dir = self.dagster.run(run_id)["tags"].get(RAW_DIR_TAG, "")
+        relative = dataset.file_path if not raw_dir else f"{raw_dir.rstrip('/')}/{dataset.file_path.rsplit('/', 1)[-1]}"
+        path = (resolve_raw_dir(raw_dir) / dataset.file_path.rsplit("/", 1)[-1]) if raw_dir else PROJECT_ROOT / dataset.file_path
+        report: Dict[str, Any] = {"entity": entity, "path": relative, "exists": path.exists()}
+        if not path.exists():
+            return report
+        with path.open(newline="", encoding="utf-8") as handle:
+            reader = csv.reader(handle)
+            header = next(reader, [])
+            sample = list(itertools.islice(reader, SOURCE_SAMPLE_ROWS))
+            row_count = len(sample) + sum(1 for _ in reader)
+        expected = dataset.column_names
+        report.update(
+            {
+                "header": header,
+                "row_count": row_count,
+                "missing_columns": [column for column in expected if column not in header],
+                "unexpected_columns": [column for column in header if column not in expected],
+                "sample_rows": [dict(zip(header, row)) for row in sample],
+            }
+        )
+        return report

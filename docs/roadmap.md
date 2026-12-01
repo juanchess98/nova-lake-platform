@@ -20,8 +20,8 @@ Direction: NovaLake becomes an **agent-operable data platform**, a local, open-s
 | Verify their own work | automated tests, CI, quality checks | 3.5, 4 |
 | Know what exists | asset graph, machine-readable contracts | 4, 6 |
 | Fail safely | Nessie branches with write-audit-publish | 5 |
-| Diagnose problems | run history, rejected rows, lineage | 3.5, 4, 6 |
-| Act through bounded tools | platform MCP server with permission tiers | 7, 9 |
+| Diagnose problems | run history, rejected rows, lineage, job errors in the run log | 3.5, 4, 6, 7 |
+| Act through bounded tools | platform MCP server with permission tiers (read tier in 7) | 7, 9 |
 | Get human approval | Git pull requests and Nessie branch merges | 9 |
 
 ## Module Definition of Done
@@ -122,7 +122,7 @@ Status: completed (see `docs/architecture/module_05_wap_and_duckdb.md` and ADR-0
 
 Metadata stops being only documentation and becomes the specification that pipelines and agents rely on.
 
-Status: current baseline (see `docs/architecture/module_06_contracts_and_lineage.md`, ADR-014, ADR-015, and ADR-016)
+Status: completed (see `docs/architecture/module_06_contracts_and_lineage.md`, ADR-014, ADR-015, and ADR-016)
 
 ### Module 7 - Platform MCP Server and Read-Only Agent Operator
 
@@ -140,6 +140,8 @@ Status: current baseline (see `docs/architecture/module_06_contracts_and_lineage
 #### Outcome
 
 Agents can observe and explain the platform through bounded tools. Their usefulness is measured, not assumed.
+
+Status: current baseline (see `docs/architecture/module_07_mcp_agent_operator.md` and ADR-018)
 
 ### Module 8 - CDC Ingestion
 

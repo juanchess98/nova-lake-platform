@@ -152,3 +152,21 @@ Every dataset must declare an owner and freshness expectations, and the orchestr
 ### NFR-14 Lineage Is Non-Blocking
 
 Lineage delivery must never fail or noticeably slow a job.
+
+## Module 7 Additions
+
+### FR-17 Agent Tools
+
+Agents must be able to list and describe datasets, read run status, step errors and check results, read lineage, list branches, inspect quarantined rows and source files, and query tables, through one protocol (MCP), without access to the platform's credentials or files.
+
+### FR-18 Agent Evaluations
+
+The platform must inject known faults into a copy of the source data, run the pipeline without publishing, and score an agent's diagnosis of the run against the injected fault. Evaluations must never change the original source files or `main`.
+
+### NFR-15 Read-Only Agent Access
+
+Every tool available to agents in this module must be read-only, declare its permission tier, and refuse statements other than a single SELECT. Write access, if added, must be branch-scoped and kept in a separate tier; publishing to `main` stays a human decision.
+
+### NFR-16 Failure Causes Are Observable
+
+When a job fails, the cause (its exception) must reach the orchestrator's run log, not only the process output, so humans and agents can read it.

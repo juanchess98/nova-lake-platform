@@ -56,7 +56,7 @@ def standardize_orders(df: DataFrame) -> DataFrame:
 
 
 def transform_orders(bronze_df: DataFrame, silver_customers_df: DataFrame) -> SilverResult:
-    standardized_df = standardize_orders(capture_raw_record(bronze_df))
+    standardized_df = standardize_orders(capture_raw_record(bronze_df, "orders"))
     checked = split_by_rules(standardized_df, quality_rules())
     deduped_df = dedupe_latest(checked.valid, ["order_id"])
 
