@@ -194,7 +194,7 @@ def publish_silver(job: JobRun, entity: str, result: SilverResult) -> None:
 
 CDC_OP = "_cdc_op"
 CDC_DELETED = "_cdc_deleted"
-CDC_COLUMNS = ("_cdc_op", "_cdc_offset", "_cdc_source_ts", "_cdc_deleted")
+CDC_COLUMNS = ("_cdc_op", "_cdc_offset", "_cdc_source_ts", "_cdc_deleted", "_cdc_columns")
 INGESTED_AT = "_ingestion_timestamp"
 
 

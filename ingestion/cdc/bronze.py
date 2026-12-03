@@ -14,7 +14,7 @@ Technical columns, added after ``_ingestion_timestamp`` and ``_source_file``:
 ``_ingestion_timestamp`` is the time the row last changed in Bronze: incremental Silver uses it as its watermark.
 """
 
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -47,7 +47,10 @@ CDC_OP = "_cdc_op"
 CDC_OFFSET = "_cdc_offset"
 CDC_SOURCE_TS = "_cdc_source_ts"
 CDC_DELETED = "_cdc_deleted"
-CDC_COLUMNS = (CDC_OP, CDC_OFFSET, CDC_SOURCE_TS, CDC_DELETED)
+# The columns the source row had, as Debezium sent them (NULL for deletes). Events are parsed with the
+# contract schema, so this is where a column added to or dropped from ops shows up (schema drift).
+CDC_SOURCE_COLUMNS = "_cdc_columns"
+CDC_COLUMNS = (CDC_OP, CDC_OFFSET, CDC_SOURCE_TS, CDC_DELETED, CDC_SOURCE_COLUMNS)
 METADATA_COLUMNS = ("_ingestion_timestamp", "_source_file", *CDC_COLUMNS)
 
 DELETE = "d"
@@ -131,6 +134,7 @@ def change_events(kafka_df: DataFrame, entity: str) -> DataFrame:
         F.col("topic"),
         F.col("partition"),
         F.col("offset"),
+        F.col("value").cast("string").alias("v"),
     )
     is_delete = F.col("e.op") == F.lit(DELETE)
     columns = []
@@ -151,7 +155,19 @@ def change_events(kafka_df: DataFrame, entity: str) -> DataFrame:
         F.col("offset").cast("long").alias(CDC_OFFSET),
         F.timestamp_millis(F.coalesce(F.col("e.source.ts_ms"), F.col("e.ts_ms"))).alias(CDC_SOURCE_TS),
         is_delete.alias(CDC_DELETED),
+        F.array_sort(F.json_object_keys(F.get_json_object(F.col("v"), "$.after"))).alias(CDC_SOURCE_COLUMNS),
     )
+
+
+def add_missing_columns(spark: Any, identifier: str, batch: DataFrame) -> List[str]:
+    """Add the batch's technical columns a Bronze table written by an earlier version lacks (before MERGE)."""
+    existing = set(spark.table(identifier).columns)
+    added = []
+    for field in batch.schema.fields:
+        if field.name.startswith("_") and field.name not in existing:
+            spark.sql(f"ALTER TABLE {identifier} ADD COLUMN {field.name} {field.dataType.simpleString()}")
+            added.append(field.name)
+    return added
 
 
 def latest_per_key(events: DataFrame, key: Sequence[str]) -> DataFrame:
@@ -245,6 +261,7 @@ def ingest_cdc_to_bronze(entity: str) -> None:
             ensure_namespace(job.spark, "bronze")
             write_iceberg_table(batch.filter(~F.col(CDC_DELETED)).select(*columns), "bronze", entity)
         elif sum(counts.values()):
+            add_missing_columns(job.spark, identifier, batch.select(*columns))
             batch.select(*columns).createOrReplaceTempView("cdc_batch")
             job.spark.sql(merge_statement(identifier, "cdc_batch", dataset.key, columns))
         set_table_property(job.spark, identifier, cdc.OFFSETS_PROPERTY, cdc.encode_offsets(topic_name, end))

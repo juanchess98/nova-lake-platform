@@ -12,7 +12,8 @@ Module 8 makes the operational Postgres the source of record and loads its chang
 - **Incremental Bronze:** each Bronze job reads only the events since its last offsets and `MERGE`s them by key; deletes stay as marked rows (`_cdc_deleted`). Offsets are stored on the run's Nessie branch, so they reach `main` only when the run publishes.
 - **Incremental Silver:** Silver recomputes only the keys whose rows, or parent rows, changed since its watermark (a customer who moves revalidates their orders), in Silver and quarantine.
 - **Ingestion health:** a `cdc_connector_running` check on every Bronze table, offsets, lag, and events per operation in Dagster, and a twelfth MCP tool, `get_ingestion_status`, with connector state, replication slot, lag per table, and Silver watermarks.
-- **A feed fault for agents:** the evaluation `cdc_connector_paused` pauses the connector during a run; the agent must diagnose `cdc_connector_down`.
+- **Schema drift:** each CDC row records the columns the source sent (`_cdc_columns`), so a column added to or dropped from `ops` is reported by the same Bronze checks as for CSV files.
+- **Feed faults for agents:** `cdc_connector_paused` pauses the connector during a run, and the agent must diagnose `cdc_connector_down`. `cdc_new_column_products` adds a column to `ops.products`, and the agent must find the unexpected column.
 
 Try it:
 

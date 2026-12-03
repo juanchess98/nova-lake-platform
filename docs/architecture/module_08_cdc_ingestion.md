@@ -14,7 +14,7 @@ Module 8 makes the operational Postgres the source of record and loads its chang
 | Offsets | n/a | Bronze table property on the run's Nessie branch: moves to `main` only when the run publishes |
 | Checks | 68 | plus `cdc_connector_running` (WARN) on each Bronze table: 74 |
 | MCP tools | eleven | twelve: `get_ingestion_status` |
-| Evaluations | six file faults | plus a feed fault: `cdc_connector_paused` |
+| Evaluations | six file faults | plus two feed faults: `cdc_connector_paused`, `cdc_new_column_products` |
 
 ## Components
 
@@ -45,11 +45,22 @@ flowchart LR
 
 1. Read the offsets this table consumed last: the table property `novalake.cdc.offsets` on the run's branch.
 2. Read the topic from those offsets to the current end offsets (Spark's Kafka batch source). With no stored offsets, or offsets past the end (the topic was recreated), rebuild from the earliest offset.
-3. Turn each event into a Bronze row. Values become the same text as in the CSV files, so Silver parses both sources the same way. Tombstones are skipped. Four columns are added: `_cdc_op` (`r` snapshot, `c`, `u`, `d`), `_cdc_offset`, `_cdc_source_ts`, and `_cdc_deleted`. `_source_file` becomes `kafka://<topic>/<partition>@<offset>`.
+3. Turn each event into a Bronze row. Values become the same text as in the CSV files, so Silver parses both sources the same way. Tombstones are skipped. Five columns are added: `_cdc_op` (`r` snapshot, `c`, `u`, `d`), `_cdc_offset`, `_cdc_source_ts`, `_cdc_deleted`, and `_cdc_columns` (the column names the source row had). `_source_file` becomes `kafka://<topic>/<partition>@<offset>`.
 4. Keep the latest event per key, then `MERGE INTO` the Bronze table by the contract key. A row changes only when the event's offset is newer than the row's, so reading the same events again changes nothing. A delete updates only the metadata columns, keeping the last values with `_cdc_deleted = true`.
 5. Store the new offsets on the table, then run the table's checks and report to Dagster.
 
 Each Bronze materialization reports: `source`, `topic`, `mode` (rebuild or incremental), `offsets_from`, `offsets_to`, `events`, `events_by_op`, `lag_after_read`, `deleted_rows`, and the connector state.
+
+#### Schema drift
+
+Events are parsed with the contract schema, so a column added to `ops` never becomes a Bronze column, and a dropped one becomes NULL. `_cdc_columns` keeps what the source actually sent, and the Bronze column checks read it:
+
+| Change in `ops` | Check | Severity | Metadata |
+| --- | --- | --- | --- |
+| column added | `no_unexpected_columns` | WARN | `unexpected_columns`, `rows_with_unexpected_columns` |
+| contract column dropped | `has_contract_columns` | ERROR | `missing_columns`, `rows_missing_columns` |
+
+These are the same checks the CSV path uses, so agents read drift the same way for both sources. A drifted row keeps warning until its next change event or a contract change. Tables written before `_cdc_columns` existed get it through `ALTER TABLE ADD COLUMN` on their next merge.
 
 #### Why offsets live on the Nessie branch
 
@@ -97,8 +108,11 @@ The feed fault `pause_connector` pauses the Debezium connector for the duration 
 | Scenario | Fault | Expected outcome | Root cause | Dataset | Evidence |
 | --- | --- | --- | --- | --- | --- |
 | `cdc_connector_paused` | connector paused | succeeded with warnings | `cdc_connector_down` | `all` | `bronze/<each entity>:cdc_connector_running` |
+| `cdc_new_column_products` | `discount_code` added to `ops.products` and set on 50 rows | succeeded with warnings | `unexpected_columns` | `products` | `bronze/products:no_unexpected_columns` |
 
 The dataset is `all` because the cause affects every entity's source, not one table. The agent prompt says so.
+
+`add_source_column` waits until Debezium has published the changed rows before the run starts. When the run ends it drops the column and updates the same rows again without changing them. Their newer events, without the column, are what the next published run merges, so `main` stays clean.
 
 ## Operations
 
@@ -130,9 +144,18 @@ The dataset is `all` because the cause affects every entity's source, not one ta
 - Baseline evaluations (report `20261203T041430Z-baseline`): 7/7 scenarios passed, mean score 1.00. The six file scenarios still run on CSV, and `cdc_connector_paused` was diagnosed as `cdc_connector_down` on `all` with the six `cdc_connector_running` warnings. The harness resumed the connector afterwards (RUNNING), and only `main` remained in Nessie.
 - The `mcp` container has to restart to load the new tool (`docker restart novalake-mcp`; `run_job up` does it when the image changes). After the restart it listed 12 tools.
 
+### Schema drift (2026-12-03)
+
+- Tests: 198 passed in the Dagster container. New tests cover `_cdc_columns` for added, dropped, and deleted rows, both column checks on CDC rows, and the `add_source_column` fault, including its undo after a failed run and its rejection of unsafe column names.
+- Baseline evaluations (report `20261203T223718Z-baseline`): `cdc_new_column_products` and `cdc_connector_paused` both scored 1.00.
+  - In run `a66b555e`, `bronze/products:no_unexpected_columns` warned with `{"unexpected_columns": ["discount_code"], "rows_with_unexpected_columns": {"discount_code": 50}, "source": "cdc"}`.
+  - The products table, written before this change, got `_cdc_columns` through `ALTER TABLE` on the run's branch.
+- After the scenario, `ops.products` had its original columns again.
+- The next regular run (`02c0c002`) merged 100 product events: the 50 drifted updates and the 50 clean touches. The latest event per key won, both column checks passed on `main`, and the run published.
+
 ## Known Limits
 
-- Bronze parses events with the contract schema, so a column added to `ops` is not reported as unexpected (the CSV path still reports it). A schema-change check for CDC is future work.
+- A column added to `ops` is reported (`no_unexpected_columns`), but its values are not kept in Bronze or `_raw_record`. They stay in the Kafka topic until the contract adds the column.
 - One broker, one partition per topic, replication factor 1: a local platform, not production throughput or availability.
 - Silver's scope follows contract foreign keys. A rule that reads other rows of the same entity must declare a scope column that groups them (as `order_items` does).
 - Gold rebuilds in full on every run.

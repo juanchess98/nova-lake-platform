@@ -265,12 +265,63 @@ def test_scope_includes_rows_whose_parents_changed(spark):
 def test_live_rows_drop_deleted_rows_and_cdc_columns(spark):
     common = pytest.importorskip("transformations.bronze_to_silver.common")
     df = spark.createDataFrame(
-        [("O1", "c", 1, T0, False), ("O2", "d", 2, T0, True)],
-        "order_id string, _cdc_op string, _cdc_offset long, _cdc_source_ts timestamp, _cdc_deleted boolean",
+        [("O1", "c", 1, T0, False, ["order_id"]), ("O2", "d", 2, T0, True, None)],
+        "order_id string, _cdc_op string, _cdc_offset long, _cdc_source_ts timestamp, _cdc_deleted boolean, "
+        "_cdc_columns array<string>",
     )
     live = common.live_rows(df)
     assert [row["order_id"] for row in live.collect()] == ["O1"]
     assert live.columns == ["order_id"]
+
+
+# --- Schema drift in the source (Spark) --------------------------------------------------------------
+
+
+def test_change_events_record_the_columns_the_source_sent(spark):
+    bronze = pytest.importorskip("ingestion.cdc.bronze")
+    drifted = {**shipment("SHP3"), "tracking_url": "https://t/3"}
+    dropped = {k: v for k, v in shipment("SHP4").items() if k != "carrier"}
+    records = kafka_records(
+        spark,
+        [
+            ({"shipment_id": "SHP3"}, event("u", drifted)),
+            ({"shipment_id": "SHP4"}, event("u", dropped)),
+            ({"shipment_id": "SHP5"}, event("d", before={"shipment_id": "SHP5"})),
+        ],
+    )
+    rows = {row["shipment_id"]: row for row in bronze.change_events(records, "shipments").collect()}
+    assert rows["SHP3"]["_cdc_columns"] == sorted(drifted)  # the extra column is recorded, not loaded
+    assert "tracking_url" not in rows["SHP3"].asDict()
+    assert "carrier" not in rows["SHP4"]["_cdc_columns"] and rows["SHP4"]["carrier"] is None
+    assert rows["SHP5"]["_cdc_columns"] is None  # a delete has no source row
+
+
+def bronze_rows(spark, columns_per_row):
+    return spark.createDataFrame(
+        # Bronze always has every contract column: events are parsed with the contract schema.
+        [(f"P{i}", "1.00", "c", columns) for i, columns in enumerate(columns_per_row)],
+        "product_id string, unit_price string, _cdc_op string, _cdc_columns array<string>",
+    )
+
+
+def test_column_checks_read_the_source_columns_of_cdc_rows(spark):
+    from core import quality
+
+    contract = ["product_id", "unit_price"]
+    clean = bronze_rows(spark, [["product_id", "unit_price"], None])
+    drifted = bronze_rows(spark, [["product_id", "unit_price"], ["discount_code", "product_id", "unit_price"],
+                                  ["discount_code", "product_id", "unit_price"]])
+    assert quality.no_unexpected_columns(contract).run(clean).passed
+    result = quality.no_unexpected_columns(contract).run(drifted)
+    assert not result.passed and result.severity == quality.WARN
+    assert result.metadata == {"unexpected_columns": ["discount_code"], "source": "cdc", "rows_with_unexpected_columns": {"discount_code": 2}}
+
+    # A column dropped from ops: rows sent after the drop lack it (blocking, like a missing CSV column).
+    dropped = bronze_rows(spark, [["product_id", "unit_price"], ["product_id"], None])
+    result = quality.has_columns(contract).run(dropped)
+    assert not result.passed and result.severity == quality.ERROR
+    assert result.metadata["missing_columns"] == ["unit_price"] and result.metadata["rows_missing_columns"] == {"unit_price": 1}
+    assert quality.has_columns(contract).run(clean).passed
 
 
 # --- Connector check -------------------------------------------------------------------------------
