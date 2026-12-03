@@ -1,6 +1,7 @@
 """Fault-injection evaluation harness (Module 7, ADR-018).
 
-For each scenario in ``evals/scenarios.yaml``:
+First it checks that the MCP server answers from where the agent runs (no run is launched otherwise).
+Then, for each scenario in ``evals/scenarios.yaml``:
 
 1. copy ``data/raw`` to ``evals/.work/<token>/raw`` and inject the scenario's faults there
    (the token is random, so file paths do not reveal the scenario to the agent);
@@ -11,7 +12,8 @@ For each scenario in ``evals/scenarios.yaml``:
 
 The harness talks to the services over HTTP only (Dagster GraphQL, Nessie, MCP), so it runs inside
 a NovaLake container or on the host. ``scripts/run_evals.ps1`` and ``.sh`` choose the right place:
-the baseline runs in the Dagster container; Claude Code runs on the host, where it is installed::
+the baseline runs in the Dagster container over HTTP; Claude Code runs on the host, where it is
+installed, and starts the MCP server over stdio in its container (``--mcp-command``)::
 
     .\\scripts\\run_evals.ps1 -Agent baseline
     .\\scripts\\run_evals.ps1 -Agent claude -Scenarios missing_column_orders,missing_file_shipments
@@ -31,7 +33,7 @@ from typing import Any, Dict, List, Optional
 
 from core.catalog import NessieBranches, NessieError, run_branch_name
 from core.config import NESSIE_API_URI, PROJECT_ROOT
-from evals.agents import DEFAULT_MCP_URL, make_agent
+from evals.agents import DEFAULT_MCP_URL, MCPEndpoint, MCPUnavailable, check_mcp_server, make_agent
 from evals.diagnosis import Scenario, load_scenarios, score
 from evals.faults import prepare_raw_dir
 from platform_mcp.clients import DAGSTER_GRAPHQL_URL, DagsterClient
@@ -112,6 +114,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--scenarios", default="all", help="Comma-separated scenario ids, or all.")
     # Defaults follow the environment: service names inside containers, localhost on the host (see the scripts).
     parser.add_argument("--mcp-url", default=os.getenv("NOVALAKE_MCP_URL", DEFAULT_MCP_URL))
+    parser.add_argument(
+        "--mcp-command",
+        default=os.getenv("NOVALAKE_MCP_COMMAND", ""),
+        help="Start the MCP server over stdio with this command instead of using --mcp-url (host agents).",
+    )
     parser.add_argument("--dagster-url", default=DAGSTER_GRAPHQL_URL)
     parser.add_argument("--nessie-url", default=NESSIE_API_URI)
     parser.add_argument("--model", default="", help="Model for --agent claude.")
@@ -128,7 +135,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             parser.error(f"Unknown scenarios: {', '.join(sorted(unknown))}")
         scenarios = [s for s in scenarios if s.id in wanted]
 
-    agent = make_agent(args.agent, args.mcp_url, args.model, args.agent_command, args.claude_bin)
+    endpoint = MCPEndpoint.from_args(args.mcp_url, args.mcp_command)
+    agent = make_agent(args.agent, endpoint, args.model, args.agent_command, args.claude_bin)
+    try:
+        server, tool_count = check_mcp_server(endpoint)
+    except MCPUnavailable as error:
+        print(f"Not running any scenario: {error}", file=sys.stderr)
+        return 2
+    print(f"MCP server {server!r} lists {tool_count} tools via {endpoint}", flush=True)
     dagster = DagsterClient(args.dagster_url)
     nessie = NessieBranches(args.nessie_url)
     results = [evaluate(scenario, agent, dagster, nessie, args.keep) for scenario in scenarios]

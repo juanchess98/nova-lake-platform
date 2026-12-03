@@ -8,7 +8,7 @@ NovaLake is a modular, local-first lakehouse platform that demonstrates how a mo
 
 Module 7 gives agents typed, read-only access to the platform and measures how well they diagnose failures:
 
-- **NovaLake MCP server** (`http://localhost:8765/mcp`): eleven read-only tools over the contract and registry, Dagster runs and checks, Marquez lineage, Nessie branches, quarantine, raw source files, and DuckDB. Every tool is in the `read` permission tier. `.mcp.json` registers it for Claude Code in this repository.
+- **NovaLake MCP server** (`http://localhost:8765/mcp`): eleven read-only tools over the contract and registry, Dagster runs and checks, Marquez lineage, Nessie branches, quarantine, raw source files, and DuckDB. Every tool is in the `read` permission tier. `.mcp.json` registers it for Claude Code in this repository over stdio (`docker exec` into the `mcp` container).
 - **Read-only SQL for agents:** the `query` tool runs one SELECT on any branch with DuckDB, with no access to local files or the network, a row cap, and a timeout.
 - **Fault-injection evaluations:** six scenarios (missing column, unexpected column, missing file, empty file, invalid values, broken references) break a copy of the raw files, run the pipeline on a branch without publishing (`novalake_eval`), and score the agent's diagnosis. Agents: a rule-based baseline and Claude Code (headless, limited to the MCP tools).
 - **Job errors in the run log:** a failed job now logs its exception to Dagster, so the cause is visible in the UI and to agents, not only in the process output.

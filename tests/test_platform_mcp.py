@@ -255,3 +255,53 @@ def test_tool_errors_are_returned_to_the_agent():
 
     result = asyncio.run(call())
     assert "not declared" in result.structured_content["result"]["error"]
+
+
+
+def free_port():
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_eval_preflight_lists_the_tools_over_http():
+    import threading
+    import time
+
+    from evals.agents import MCPEndpoint, check_mcp_server
+    from platform_mcp.server import build_server
+
+    port = free_port()
+    server = build_server(make_tools())
+    run = server.run_streamable_http_async(host="127.0.0.1", port=port, json_response=True, stateless_http=True)
+    threading.Thread(target=lambda: asyncio.run(run), daemon=True).start()
+    endpoint = MCPEndpoint(url=f"http://127.0.0.1:{port}/mcp")
+    deadline = time.monotonic() + 20
+    while True:
+        try:
+            assert check_mcp_server(endpoint, timeout=2) == ("novalake", 11)
+            break
+        except Exception:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.2)
+
+
+def test_eval_preflight_lists_the_tools_over_stdio():
+    import sys
+
+    from evals.agents import MCPEndpoint, check_mcp_server
+
+    # The same command shape the host uses inside docker exec: the server module over stdio.
+    endpoint = MCPEndpoint(command=(sys.executable, "-m", "platform_mcp.server"))
+    assert check_mcp_server(endpoint, timeout=60) == ("novalake", 11)
+
+
+def test_claude_code_config_matches_the_eval_command():
+    from evals.agents import DOCKER_MCP_COMMAND
+
+    config = json.loads((PROJECT_ROOT / ".mcp.json").read_text())["mcpServers"]["novalake"]
+    assert config["type"] == "stdio"
+    assert [config["command"], *config["args"]] == DOCKER_MCP_COMMAND.split()

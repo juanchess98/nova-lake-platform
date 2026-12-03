@@ -39,7 +39,7 @@ Windows hosts use the PowerShell wrappers; use the `.sh` equivalents elsewhere.
 - Health: `.\scripts\lab_health.ps1` (needs the `lab` profile)
 - Lineage: Marquez UI http://localhost:3001, API http://localhost:5000/api/v1
 - Contract change check: `python scripts/check_contract.py --base origin/main`
-- MCP server (read-only tools): http://localhost:8765/mcp, registered for Claude Code in `.mcp.json`. Inside a container: `python -m platform_mcp.server` (stdio).
+- MCP server (read-only tools): http://localhost:8765/mcp for clients inside Docker. On the host, `.mcp.json` registers it for Claude Code over stdio (`docker exec -i novalake-mcp python -m platform_mcp.server`), because host security software can break local MCP-over-HTTP responses.
 - Agent evaluations: `.\scripts\run_evals.ps1 -Agent baseline|claude [-Scenarios id1,id2] [-Model <model>] [-Keep]`. Each scenario runs the pipeline (job `novalake_eval`, never published), so a full run takes several minutes. `-Agent claude` uses the user's Claude plan: run it only when asked.
 - Architecture diagrams: edit `docs/diagrams/src/*.d2`, then `.\scripts\render_diagrams.ps1` (D2 in Docker; the GIF needs Pillow). Commit the sources and the rendered SVGs and GIF together.
 
