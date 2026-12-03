@@ -5,36 +5,42 @@ its faults there, and points the run at that directory (run tag ``novalake/raw_d
 deterministic (seeded), so a scenario breaks the data the same way every time.
 
 Feed faults (Module 8): the run loads Bronze through change data capture (run tag ``novalake/source=cdc``)
-while the fault is applied to the live feed, and the harness undoes it when the run ends.
-``pause_connector`` pauses the Debezium connector, so Postgres changes stop reaching Kafka.
+while the fault is applied to the live feed, and the harness undoes it when the run ends:
+
+- ``pause_connector`` pauses the Debezium connector, so Postgres changes stop reaching Kafka;
+- ``add_source_column`` adds a column to an ``ops`` table and sets it on some rows, so their change events
+  carry a column the contract does not know (schema drift). The undo drops the column and touches the same
+  rows again: their newer events, without the column, are what the next published run merges.
 """
 
 import csv
 import random
+import re
 import shutil
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Sequence
+from typing import Any, Dict, Iterator, List, Sequence, Tuple
 
 from core.config import RAW_DATA_DIR
 
 FILE_FAULTS = ("drop_column", "add_column", "delete_file", "truncate_file", "set_values")
-FEED_FAULTS = ("pause_connector",)
+FEED_FAULTS = ("pause_connector", "add_source_column")
+ENTITY_FAULTS = FILE_FAULTS + ("add_source_column",)
 FAULT_KINDS = FILE_FAULTS + FEED_FAULTS
 
 
 @dataclass(frozen=True)
 class Fault:
     kind: str
-    entity: str = ""  # file faults only: feed faults affect every entity
+    entity: str = ""  # every fault except pause_connector, which affects every entity
     params: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.kind not in FAULT_KINDS:
             raise ValueError(f"Unknown fault {self.kind!r}. Known faults: {', '.join(FAULT_KINDS)}")
-        if self.kind in FILE_FAULTS and not self.entity:
+        if self.kind in ENTITY_FAULTS and not self.entity:
             raise ValueError(f"Fault {self.kind!r} needs an entity")
 
     @property
@@ -102,12 +108,71 @@ def prepare_raw_dir(target: Path, faults: List[Fault], source: Path = RAW_DATA_D
     return target
 
 
+IDENTIFIER = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+class OpsSource:
+    """The operational Postgres and the Kafka topics, for faults that change source rows."""
+
+    def __init__(self, timeout: float = 90) -> None:
+        self.timeout = timeout
+
+    def _execute(self, statements: Sequence[Tuple[str, Sequence[Any]]]) -> None:
+        """Run ``(sql, params)`` statements in one transaction."""
+        import psycopg2
+
+        from core.config import postgres_dsn
+
+        with psycopg2.connect(postgres_dsn()) as connection, connection.cursor() as cursor:
+            for sql, params in statements:
+                cursor.execute(sql, params)
+
+    def keys(self, entity: str, rows: int) -> List[str]:
+        import psycopg2
+
+        from core.config import postgres_dsn
+        from core.contracts import load_contract
+
+        key = load_contract().entities[entity].key[0]
+        with psycopg2.connect(postgres_dsn()) as connection, connection.cursor() as cursor:
+            cursor.execute(f"SELECT {key} FROM ops.{entity} ORDER BY {key} LIMIT %s", (rows,))
+            return [row[0] for row in cursor.fetchall()]
+
+    def end_offset(self, entity: str) -> int:
+        from core import cdc
+
+        partitions = cdc.topic_offsets([cdc.topic(entity)]).get(cdc.topic(entity), {})
+        return sum(offsets["end"] for offsets in partitions.values())
+
+    def wait_for_events(self, entity: str, since: int, count: int) -> None:
+        """Wait until Debezium has published ``count`` events after offset ``since``."""
+        deadline = time.monotonic() + self.timeout
+        while self.end_offset(entity) < since + count:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Debezium did not publish {count} events for ops.{entity} in {self.timeout:.0f}s")
+            time.sleep(2)
+
+    def add_column(self, entity: str, column: str, value: str, keys: Sequence[str]) -> None:
+        from core.contracts import load_contract
+
+        key = load_contract().entities[entity].key[0]
+        self._execute([
+            (f"ALTER TABLE ops.{entity} ADD COLUMN {column} TEXT", ()),
+            (f"UPDATE ops.{entity} SET {column} = %s WHERE {key} = ANY(%s)", (value, list(keys))),
+        ])
+
+    def drop_column(self, entity: str, column: str, keys: Sequence[str]) -> None:
+        from core.contracts import load_contract
+
+        key = load_contract().entities[entity].key[0]
+        self._execute([
+            (f"ALTER TABLE ops.{entity} DROP COLUMN IF EXISTS {column}", ()),
+            (f"UPDATE ops.{entity} SET {key} = {key} WHERE {key} = ANY(%s)", (list(keys),)),  # newer, clean events
+        ])
+
+
 @contextmanager
-def feed_faults(faults: Sequence[Fault], client: Any = None, timeout: float = 60) -> Iterator[None]:
-    """Apply the feed faults for the duration of a run, and always undo them (resume the connector)."""
-    if not any(fault.kind == "pause_connector" for fault in faults):
-        yield
-        return
+def _paused_connector(client: Any, timeout: float) -> Iterator[None]:
     from core import cdc
 
     client = client or cdc.ConnectClient()
@@ -119,3 +184,33 @@ def feed_faults(faults: Sequence[Fault], client: Any = None, timeout: float = 60
         yield
     finally:
         client.resume()
+
+
+@contextmanager
+def _source_column(fault: Fault, source: Any) -> Iterator[None]:
+    column = str(fault.params["column"])
+    if not IDENTIFIER.match(column):
+        raise ValueError(f"Invalid column name {column!r}")
+    source = source or OpsSource()
+    keys = source.keys(fault.entity, int(fault.params.get("rows", 50)))
+    since = source.end_offset(fault.entity)
+    try:
+        source.add_column(fault.entity, column, str(fault.params.get("value", "")), keys)
+        source.wait_for_events(fault.entity, since, len(keys))
+        yield
+    finally:
+        since = source.end_offset(fault.entity)
+        source.drop_column(fault.entity, column, keys)
+        source.wait_for_events(fault.entity, since, len(keys))
+
+
+@contextmanager
+def feed_faults(faults: Sequence[Fault], client: Any = None, source: Any = None, timeout: float = 60) -> Iterator[None]:
+    """Apply the feed faults for the duration of a run, and always undo them."""
+    with ExitStack() as stack:
+        for fault in faults:
+            if fault.kind == "pause_connector":
+                stack.enter_context(_paused_connector(client, timeout))
+            elif fault.kind == "add_source_column":
+                stack.enter_context(_source_column(fault, source))
+        yield

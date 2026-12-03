@@ -700,7 +700,7 @@ Until Module 7, every run reloaded six CSV snapshots and rebuilt every table. Th
   - values become the same text the CSV files hold, so Silver parses CDC and CSV rows the same way;
   - the latest event per key wins, then `MERGE INTO` updates or inserts by the contract key, only when the event's Kafka offset is newer than the row's (idempotent: rereading events changes nothing);
   - deletes stay as rows marked `_cdc_deleted` (Bronze keeps history; Silver drops them);
-  - new columns `_cdc_op`, `_cdc_offset`, `_cdc_source_ts`, `_cdc_deleted`; `_source_file` holds `kafka://<topic>/<partition>@<offset>`.
+  - new columns `_cdc_op`, `_cdc_offset`, `_cdc_source_ts`, `_cdc_deleted`, and `_cdc_columns` (the column names the source row had, for schema drift); `_source_file` holds `kafka://<topic>/<partition>@<offset>`.
 - **Offsets live on the run's Nessie branch**, as the Bronze table property `novalake.cdc.offsets`. Write-audit-publish stays intact: a failed or evaluation run never moves `main`'s offsets, so the next run reads the same events again. No consumer group or external offset store. If no offsets are stored, or they are past the topic's end (topic recreated), the job rebuilds the table from the compacted topic.
 - **Silver: incremental by scope** (`publish_silver_incremental`). The Silver table property `novalake.cdc.processed_through` is the newest Bronze `_ingestion_timestamp` (of the entity and its contract parents) Silver has processed. A run recomputes only the keys whose rows, or whose parents' rows, changed since then, following the contract's foreign keys. Rows that rules evaluate together share a scope (order items by `order_id`, because the subtotal rule sums an order's lines). The scope is deleted and appended again in Silver and quarantine. With no watermark, or CSV-shaped Bronze, Silver rebuilds in full.
 - **Source mode.** `NOVALAKE_SOURCE=cdc|csv` (default `csv`); Compose sets `cdc` for Dagster and the MCP server. The run tag `novalake/source` overrides it per run. A `novalake/raw_dir` override always means CSV, so the Module 7 evaluations keep their file faults. Direct CLI runs (`run_job bronze`) still load CSV.
@@ -729,5 +729,17 @@ Until Module 7, every run reloaded six CSV snapshots and rebuilt every table. Th
 - Negative:
   - Three more containers (Kafka, Kafka Connect, cdc-setup) and about 1.5 GB more memory.
   - The replication slot retains WAL while the connector is down; a long outage grows Postgres's disk use.
-  - Bronze is parsed with the contract schema, so a column added to `ops` is not detected as an unexpected column (the CSV path still detects it). A schema-change check for CDC is future work.
+  - Bronze is parsed with the contract schema, so a column added to `ops` never reaches the table. It is detected instead from `_cdc_columns` (see the amendment below), but its values are not kept: they stay in Kafka until the contract adds the column.
+
+### Amendment (2026-12-03): schema drift in the CDC feed
+
+The first version left a gap: a column added to or dropped from `ops` went unnoticed, because events are parsed with the contract schema. The CSV path reports both through the Bronze column checks.
+
+- Every CDC Bronze row records the column names Debezium sent in `after`, sorted, in the technical column `_cdc_columns`. Deletes have none.
+- The existing Bronze checks read those columns when present, so drift is reported with the same checks, names, and severities as for CSV:
+  - `no_unexpected_columns` (WARN) lists the columns not in the contract and how many rows carry each;
+  - `has_contract_columns` (ERROR) lists the contract columns that some rows lacked, and how many rows. A dropped column would reach Silver as NULLs.
+- A Bronze table written before this change gets the column through `ALTER TABLE ADD COLUMN` on its next merge. Its older rows hold NULL and are not judged.
+- The check reads the whole table, so a drifted row warns until its next change event, or until the contract adds the column. Agents and humans see what changed and on how many rows.
+- Evaluation: the feed fault `add_source_column` adds a column to an `ops` table and sets it on some rows while the run executes. Afterwards it drops the column and touches the same rows again, so their latest events, which the next published run merges, are clean. Scenario: `cdc_new_column_products`.
   - Single broker and single partition per topic: enough for a local platform, not for production throughput.

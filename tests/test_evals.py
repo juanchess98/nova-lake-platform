@@ -72,6 +72,47 @@ class FakeConnect:
         return cdc.ConnectorStatus(cdc.CONNECTOR_NAME, "PAUSED" if self.calls[-1] == "pause" else "RUNNING")
 
 
+class FakeSource:
+    """Records what the add_source_column fault does to ops; each change publishes one event per row."""
+
+    def __init__(self):
+        self.calls, self.offset = [], 1000
+
+    def keys(self, entity, rows):
+        return [f"PROD{i:06d}" for i in range(1, rows + 1)]
+
+    def end_offset(self, entity):
+        return self.offset
+
+    def wait_for_events(self, entity, since, count):
+        self.calls.append(("wait", since, count))
+
+    def add_column(self, entity, column, value, keys):
+        self.calls.append(("add", entity, column, value, len(keys)))
+        self.offset += len(keys)
+
+    def drop_column(self, entity, column, keys):
+        self.calls.append(("drop", entity, column, len(keys)))
+        self.offset += len(keys)
+
+
+def test_source_column_fault_is_captured_before_the_run_and_undone_after():
+    source = FakeSource()
+    fault = Fault("add_source_column", "products", {"column": "discount_code", "value": "SPRING25", "rows": 3})
+    with pytest.raises(RuntimeError):
+        with feed_faults([fault], source=source):
+            assert source.calls == [("add", "products", "discount_code", "SPRING25", 3), ("wait", 1000, 3)]
+            raise RuntimeError("the run failed")
+    # Dropped, and the same rows touched again so their latest events no longer carry the column.
+    assert source.calls[2:] == [("drop", "products", "discount_code", 3), ("wait", 1003, 3)]
+
+    with pytest.raises(ValueError):
+        with feed_faults([Fault("add_source_column", "products", {"column": "x; DROP TABLE ops.orders"})], source=FakeSource()):
+            pass
+    with pytest.raises(ValueError):
+        Fault("add_source_column")  # needs the entity whose table changes
+
+
 def test_feed_faults_pause_the_connector_and_always_resume_it(tmp_path):
     from evals.run import run_tags
 

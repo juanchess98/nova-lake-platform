@@ -71,12 +71,29 @@ def unique(*columns: str) -> DataCheck:
     return DataCheck(f"unique_{'_'.join(key)}", f"Each ({', '.join(key)}) appears once.", evaluate)
 
 
+CDC_SOURCE_COLUMNS = "_cdc_columns"  # ingestion/cdc/bronze.py: the columns each source row had
+
+
+def _cdc_rows(df: DataFrame) -> DataFrame:
+    """CDC rows whose source columns are known (NULL for deletes and for rows loaded before the column existed)."""
+    return df.filter(F.col(CDC_SOURCE_COLUMNS).isNotNull())
+
+
 def has_columns(columns: Sequence[str]) -> DataCheck:
+    """Every contract column is in the table and, for CDC loads, in every source row Debezium sent."""
     expected = list(columns)
 
     def evaluate(df: DataFrame) -> Evaluation:
         missing = [column for column in expected if column not in df.columns]
-        return not missing, {"missing_columns": missing}
+        if missing or CDC_SOURCE_COLUMNS not in df.columns:
+            return not missing, {"missing_columns": missing}
+        # The table always has the contract columns (events are parsed with the contract schema): a column
+        # dropped from ops shows up as rows whose source did not send it.
+        counts = _cdc_rows(df).agg(
+            *[F.sum(F.when(~F.array_contains(CDC_SOURCE_COLUMNS, c), 1).otherwise(0)).alias(c) for c in expected]
+        ).first()
+        rows = {column: int(counts[column] or 0) for column in expected if counts[column]}
+        return not rows, {"missing_columns": sorted(rows), "source": "cdc", "rows_missing_columns": rows}
 
     return DataCheck("has_contract_columns", "Every column in the dataset contract is present.", evaluate)
 
@@ -87,7 +104,20 @@ def no_unexpected_columns(columns: Sequence[str]) -> DataCheck:
 
     def evaluate(df: DataFrame) -> Evaluation:
         unexpected = [column for column in df.columns if column not in expected and not column.startswith("_")]
-        return not unexpected, {"unexpected_columns": unexpected}
+        if CDC_SOURCE_COLUMNS not in df.columns:
+            return not unexpected, {"unexpected_columns": unexpected}
+        # CDC: the source columns are in each row's _cdc_columns, not in the table schema.
+        per_column = (
+            _cdc_rows(df)
+            .select(F.explode(CDC_SOURCE_COLUMNS).alias("column"))
+            .filter(~F.col("column").isin(list(expected)))
+            .groupBy("column")
+            .count()
+            .collect()
+        )
+        rows = {row["column"]: int(row["count"]) for row in per_column}
+        unexpected = sorted(set(unexpected) | set(rows))
+        return not unexpected, {"unexpected_columns": unexpected, "source": "cdc", "rows_with_unexpected_columns": rows}
 
     return DataCheck(
         "no_unexpected_columns",

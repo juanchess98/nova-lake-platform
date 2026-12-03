@@ -96,3 +96,16 @@ scenarios:
         - bronze/order_items:cdc_connector_running
         - bronze/payments:cdc_connector_running
         - bronze/shipments:cdc_connector_running
+
+  - id: cdc_new_column_products
+    title: The operational table gains a column
+    description: >
+      Someone adds a discount_code column to ops.products and fills it on 50 products while the pipeline
+      runs. Debezium captures it, but the contract does not know the column.
+    faults:
+      - {kind: add_source_column, entity: products, params: {column: discount_code, value: SPRING25, rows: 50}}
+    expected:
+      run_outcome: succeeded_with_warnings
+      root_cause: unexpected_columns
+      dataset: products
+      checks: [bronze/products:no_unexpected_columns]
