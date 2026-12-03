@@ -36,14 +36,17 @@ LOGGER = logging.getLogger("novalake.mcp")
 INSTRUCTIONS = """\
 Read-only tools for operating the NovaLake lakehouse (Spark + Iceberg + Nessie, orchestrated by Dagster).
 
-Pipeline: raw CSV files -> bronze (as loaded) -> silver (validated; rejected rows go to quarantine with
-reasons) -> gold (data products). Each orchestrated run writes to its own Nessie branch run-<first 8 chars
-of the run id> and is merged into main only when every blocking (ERROR) check passed. Evaluation runs
-(job novalake_eval) never publish. metadata/datasets.yaml is the data contract.
+Pipeline: sources -> bronze (as loaded) -> silver (validated; rejected rows go to quarantine with
+reasons) -> gold (data products). Scheduled runs load bronze from the operational Postgres through change
+data capture (Debezium -> Kafka, merged incrementally); CSV runs and fault-injection evaluations load the
+raw CSV files instead (the run's bronze metadata says "source": "cdc" or "csv"). Each orchestrated run
+writes to its own Nessie branch run-<first 8 chars of the run id> and is merged into main only when every
+blocking (ERROR) check passed. Evaluation runs (job novalake_eval) never publish. metadata/datasets.yaml
+is the data contract.
 
 To diagnose a run: get_run_status first (step errors, failed and warning checks, row counts), then follow
-the evidence with describe_dataset, inspect_source_file, get_rejections, run_quality_check, get_lineage,
-and query (DuckDB, one SELECT, on main or the run's branch).
+the evidence with describe_dataset, inspect_source_file (CSV runs), get_ingestion_status (CDC runs),
+get_rejections, run_quality_check, get_lineage, and query (DuckDB, one SELECT, on main or the run's branch).
 """
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -127,6 +130,13 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         columns, row count, and sample rows. Pass the run id to inspect the files that run read."""
         return platform.inspect_source_file(entity, run_id)
 
+    def get_ingestion_status(ref: str = "main") -> Dict[str, Any]:
+        """Health of the CDC feed (Postgres -> Debezium -> Kafka -> Bronze) on a Nessie branch: the Debezium
+        connector's state and error, the Postgres replication slot and the WAL it retains, and per table the
+        Kafka end offset, the offset Bronze consumed, the lag between them, and Silver's watermark.
+        Use it when Bronze looks stale, a cdc_connector_running check warns, or a CDC load failed."""
+        return platform.get_ingestion_status(ref)
+
     for tool in (
         list_datasets,
         describe_dataset,
@@ -139,6 +149,7 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         run_quality_check,
         get_rejections,
         inspect_source_file,
+        get_ingestion_status,
     ):
         server.add_tool(_safe(tool), name=tool.__name__, annotations=READ_ONLY, meta={"novalake/tier": PERMISSION_TIER})
     return server

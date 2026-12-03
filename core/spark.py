@@ -1,6 +1,7 @@
 """Shared Spark helpers for NovaLake Platform jobs."""
 
 import logging
+from typing import Optional
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -74,6 +75,24 @@ def create_spark_session(app_name: str) -> SparkSession:
         builder = builder.config(key, value)
 
     return builder.getOrCreate()
+
+
+def table_exists(spark: SparkSession, identifier: str) -> bool:
+    return spark.catalog.tableExists(identifier)
+
+
+def table_property(spark: SparkSession, identifier: str, key: str) -> Optional[str]:
+    """An Iceberg table property, or None when the table or the property does not exist."""
+    if not table_exists(spark, identifier):
+        return None
+    rows = spark.sql(f"SHOW TBLPROPERTIES {identifier}").collect()
+    values = {row["key"]: row["value"] for row in rows}
+    return values.get(key)
+
+
+def set_table_property(spark: SparkSession, identifier: str, key: str, value: str) -> None:
+    escaped = value.replace("\\", "\\\\").replace("'", "\\'")
+    spark.sql(f"ALTER TABLE {identifier} SET TBLPROPERTIES ('{key}' = '{escaped}')")
 
 
 def write_iceberg_table(df: DataFrame, layer: str, table_name: str) -> None:

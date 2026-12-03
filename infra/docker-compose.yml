@@ -38,6 +38,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required in .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in .env}
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required in .env}
+    # Module 8 (ADR-019): logical decoding for Debezium (pgoutput). Changing it needs a restart, not a reset.
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10"]
     ports:
       - "5432:5432"
     volumes:
@@ -167,6 +169,8 @@ services:
       PYTHONPATH: /opt/novalake:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
       # Module 6 (ADR-015): jobs started by Dagster send OpenLineage events here. Empty disables lineage.
       NOVALAKE_LINEAGE_URL: ${NOVALAKE_LINEAGE_URL-http://marquez:5000}
+      # Module 8 (ADR-019): orchestrated runs load Bronze from the CDC feed (fault-injection runs use CSV).
+      NOVALAKE_SOURCE: cdc
     entrypoint:
       - /bin/bash
       - -c
@@ -258,6 +262,7 @@ services:
       NOVALAKE_DAGSTER_URL: http://dagster-webserver:3000/graphql
       NOVALAKE_MARQUEZ_URL: http://marquez:5000
       NOVALAKE_MCP_ALLOWED_HOSTS: localhost,127.0.0.1,mcp
+      NOVALAKE_SOURCE: cdc
     entrypoint: ["python", "-m", "platform_mcp.server", "--transport", "streamable-http", "--port", "8765"]
     ports:
       - "127.0.0.1:8765:8765"
@@ -265,6 +270,78 @@ services:
       # Read-only: the tools read the contract, the registry, and raw files; they never write.
       - ../:/opt/novalake:ro
     working_dir: /opt/novalake
+
+  # Module 8 (ADR-019): change data capture. Kafka in KRaft mode (no ZooKeeper), Debezium on Kafka Connect
+  # reading the ops schema's WAL, one compacted topic per table (novalake.ops.<entity>).
+  kafka:
+    image: apache/kafka:4.3.2
+    container_name: novalake-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+      CLUSTER_ID: Tm92YUxha2VLUmFmdC0wMQ
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  kafka-connect:
+    image: quay.io/debezium/connect:3.7.1.Final
+    container_name: novalake-kafka-connect
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: novalake-connect
+      CONFIG_STORAGE_TOPIC: _connect_configs
+      OFFSET_STORAGE_TOPIC: _connect_offsets
+      STATUS_STORAGE_TOPIC: _connect_status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      HEAP_OPTS: -Xms256m -Xmx768m
+    # Host loopback only, for inspection (curl localhost:8083/connectors/novalake-ops/status).
+    ports:
+      - "127.0.0.1:8083:8083"
+
+  # One-shot: loads data/raw into Postgres ops if it is empty, then registers the Debezium connector
+  # (idempotent). Debezium snapshots the tables into Kafka, and later runs read only the changes.
+  cdc-setup:
+    image: novalake/dagster:1.13.31
+    container_name: novalake-cdc-setup
+    env_file:
+      - ../.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka-connect:
+        condition: service_started
+    environment:
+      PYTHONPATH: /opt/novalake
+    entrypoint: ["python", "-m", "ingestion.cdc.setup"]
+    volumes:
+      - ../:/opt/novalake:ro
+    working_dir: /opt/novalake
+    restart: "no"
 
   notebook-lab:
     build:
@@ -298,3 +375,4 @@ volumes:
   postgres_data:
   minio_data:
   dagster_home:
+  kafka_data:

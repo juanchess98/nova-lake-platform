@@ -170,3 +170,21 @@ Every tool available to agents in this module must be read-only, declare its per
 ### NFR-16 Failure Causes Are Observable
 
 When a job fails, the cause (its exception) must reach the orchestrator's run log, not only the process output, so humans and agents can read it.
+
+## Module 8 Additions
+
+### FR-19 Change Data Capture
+
+The platform must load inserts, updates, and deletes from the operational database into Bronze from its change log, reading only the changes since the last published load. Reading the same changes twice must not change the result.
+
+### FR-20 Incremental Processing
+
+Silver must process only the records whose source rows, or whose parent rows through the contract's foreign keys, changed since the last published run, and give the same result as a full rebuild.
+
+### NFR-17 Offsets Follow Publication
+
+The position up to which changes were consumed must be published together with the data it produced. A failed or unpublished run must not advance it.
+
+### NFR-18 Ingestion Health Is Observable
+
+The state of the change feed (capture running or not, events not yet loaded, change log retained at the source) must be visible to humans in the orchestrator and to agents through a read-only tool.

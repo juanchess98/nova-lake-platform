@@ -1,6 +1,6 @@
 [project]
 name = "novalake-platform"
-version = "0.7.0"
+version = "0.8.0"
 description = "Local-first, agent-operable lakehouse platform (Spark, Iceberg, Nessie, MinIO, Dagster, DuckDB, OpenLineage, MCP)."
 requires-python = ">=3.11"
 

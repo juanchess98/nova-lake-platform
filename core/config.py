@@ -45,6 +45,41 @@ def raw_file_path(file_path: str) -> Path:
         return PROJECT_ROOT / file_path
     return resolve_raw_dir(override) / Path(file_path).name
 
+
+# Module 8 (ADR-019): Bronze reads either the raw CSV files ("csv") or the CDC change feed from the operational
+# Postgres through Debezium and Kafka ("cdc"). Orchestrated runs use cdc (the Compose services set it); the
+# default stays csv so CLI runs and tests need no Kafka. A run with a raw directory override always reads CSV:
+# fault-injection scenarios break files.
+SOURCE_ENV_VAR = "NOVALAKE_SOURCE"
+SOURCE_CSV = "csv"
+SOURCE_CDC = "cdc"
+SOURCES = (SOURCE_CSV, SOURCE_CDC)
+
+
+def source_mode() -> str:
+    """The Bronze source for this process: ``csv`` or ``cdc`` (read at call time, like the raw directory)."""
+    if raw_dir_override():
+        return SOURCE_CSV
+    mode = os.getenv(SOURCE_ENV_VAR, SOURCE_CSV).strip().lower() or SOURCE_CSV
+    if mode not in SOURCES:
+        raise ValueError(f"{SOURCE_ENV_VAR} must be one of {', '.join(SOURCES)}, not {mode!r}")
+    return mode
+
+
+KAFKA_BOOTSTRAP_SERVERS = os.getenv("NOVALAKE_KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
+KAFKA_CONNECT_URL = os.getenv("NOVALAKE_KAFKA_CONNECT_URL", "http://kafka-connect:8083").rstrip("/")
+POSTGRES_HOST = os.getenv("NOVALAKE_POSTGRES_HOST", "postgres")
+POSTGRES_PORT = int(os.getenv("NOVALAKE_POSTGRES_PORT", "5432"))
+
+
+def postgres_dsn() -> str:
+    """libpq connection string for the operational Postgres (credentials from .env)."""
+    return (
+        f"host={POSTGRES_HOST} port={POSTGRES_PORT} dbname={os.getenv('POSTGRES_DB', 'novalake_ops')} "
+        f"user={os.getenv('POSTGRES_USER', 'novalake')} password={os.getenv('POSTGRES_PASSWORD', '')}"
+    )
+
+
 ICEBERG_CATALOG = "novalake"
 MEDALLION_LAYERS = ("bronze", "silver", "gold")
 QUARANTINE_NAMESPACE = "quarantine"

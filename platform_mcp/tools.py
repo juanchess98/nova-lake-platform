@@ -12,6 +12,7 @@ import csv
 import itertools
 from typing import Any, Callable, Dict, List, Optional
 
+from core import cdc
 from core.catalog import RUN_BRANCH_PREFIX, NessieBranches, run_branch_name
 from core.config import DEFAULT_BRANCH, PROJECT_ROOT, QUARANTINE_NAMESPACE, resolve_raw_dir
 from core.contracts import DATA_PRODUCT, Contract, Dataset, load_contract
@@ -74,12 +75,14 @@ class PlatformTools:
         nessie: Optional[NessieBranches] = None,
         query_runner: Optional[QueryRunner] = None,
         contract: Optional[Contract] = None,
+        cdc_probe: Optional[cdc.CdcProbe] = None,
     ) -> None:
         self.dagster = dagster or DagsterClient()
         self.marquez = marquez or MarquezClient()
         self.nessie = nessie or NessieBranches()
         self._query = query_runner or run_query
         self.contract = contract or load_contract()
+        self.cdc = cdc_probe or cdc.CdcProbe()
 
     # --- What should exist -------------------------------------------------------------------
 
@@ -366,4 +369,55 @@ class PlatformTools:
                 "sample_rows": [dict(zip(header, row)) for row in sample],
             }
         )
+        return report
+
+    # --- Ingestion (Module 8) ----------------------------------------------------------------
+
+    def get_ingestion_status(self, ref: str = DEFAULT_BRANCH) -> Dict[str, Any]:
+        """Health of the CDC feed from the operational Postgres into Bronze, for a Nessie branch (default main).
+
+        - connector: the Debezium connector's state and the first line of a failed task's error
+          (RUNNING is healthy; PAUSED, FAILED, MISSING, or UNREACHABLE mean Postgres changes are not captured);
+        - replication_slot: whether Postgres's slot is active and how much WAL it retains for the connector
+          (bytes captured in Postgres but not yet in Kafka: grows while the connector is down);
+        - entities: per table, the Kafka topic's end offset, the offset Bronze consumed on ``ref``, and the
+          lag between them (events in Kafka not yet in Bronze: the next pipeline run loads them), plus the
+          watermark of incremental Silver.
+
+        Each part reports its own error instead of failing the whole call."""
+        report: Dict[str, Any] = {"ref": ref}
+        try:
+            report["connector"] = self.cdc.connector().summary()
+        except cdc.CdcError as error:
+            report["connector"] = {"state": "UNREACHABLE", "error": str(error)}
+        try:
+            report["replication_slot"] = self.cdc.slot() or {"slot": cdc.SLOT_NAME, "exists": False}
+        except Exception as error:  # noqa: BLE001 - a database error becomes part of the report
+            report["replication_slot"] = {"error": f"{type(error).__name__}: {error}"}
+        topics = {entity: cdc.topic(entity) for entity in self.contract.entities}
+        try:
+            offsets = self.cdc.offsets(topics.values())
+        except cdc.CdcError as error:
+            offsets, report["kafka_error"] = {}, str(error)
+        entities = []
+        for entity, topic_name in topics.items():
+            row: Dict[str, Any] = {"entity": entity, "topic": topic_name, "topic_exists": topic_name in offsets}
+            try:
+                bronze = self.cdc.properties("bronze", entity, ref)
+                silver = self.cdc.properties("silver", entity, ref)
+            except cdc.CdcError as error:
+                row["error"] = str(error)
+                entities.append(row)
+                continue
+            consumed = cdc.decode_offsets(bronze.get(cdc.OFFSETS_PROPERTY), topic_name)
+            row["bronze_source"] = "cdc" if consumed is not None else ("csv" if bronze else "missing")
+            if topic_name in offsets:
+                partitions = offsets[topic_name]
+                row["end_offsets"] = {str(p): o["end"] for p, o in partitions.items()}
+                row["consumed_offsets"] = {str(p): o for p, o in (consumed or {}).items()}
+                row["lag_events"] = cdc.lag(consumed, partitions)
+            row["silver_watermark"] = silver.get(cdc.WATERMARK_PROPERTY)
+            entities.append(row)
+        report["entities"] = entities
+        report["total_lag_events"] = sum(row.get("lag_events", 0) for row in entities)
         return report

@@ -679,3 +679,55 @@ Modules 3.5 to 6 gave NovaLake what an operator needs: run history and checks (D
   - One more service. Each scenario costs a pipeline run (minutes). Claude Code evaluations use the user's plan.
   - Six scenarios are a small benchmark: they cover the failure types the contract checks today, not multi-cause incidents.
   - The tools depend on the Dagster GraphQL schema and the Marquez API, which can change on upgrades.
+
+## ADR-019: Change Data Capture from the Operational Postgres (Debezium, Kafka, Incremental MERGE)
+
+- Status: Accepted
+- Date: 2026-12-02
+
+### Context
+
+Until Module 7, every run reloaded six CSV snapshots and rebuilt every table. The operational source of an e-commerce platform is a database that changes all day: reloading snapshots hides deletes, rereads unchanged rows, and cannot say how far behind the lakehouse is. The `ops` schema in Postgres already mirrored the contract but held no data. Module 8 makes Postgres the source of record, loads its changes incrementally, and exposes ingestion health to humans and agents.
+
+### Decision
+
+- **Source of record.** Postgres `ops` holds the six entities. The `cdc-setup` service creates the schema (`sql/postgres_init/001_init_ops_schema.sql`) and seeds it from `data/raw` when it is empty, in foreign-key order. Postgres runs with `wal_level=logical`.
+- **Capture.** Debezium 3.7.1 (Kafka Connect, Apache 2.0) reads the WAL through `pgoutput` and a filtered publication (`novalake_cdc`, only the contract tables), with the replication slot `novalake_cdc`. `cdc-setup` registers the connector idempotently through the Connect REST API.
+  - One topic per table, `novalake.ops.<entity>`, one partition, **compacted**: the latest event per key is always kept, so Bronze can be rebuilt from Kafka.
+  - JSON without schemas. Decimals as strings (exact `NUMERIC(12,2)`), timestamps as microseconds, deletes followed by a tombstone.
+- **Transport.** Apache Kafka 4.3.2 in KRaft mode, one broker, no ZooKeeper.
+- **Bronze: incremental MERGE** (`ingestion/cdc/bronze.py`). Each Bronze job reads its topic with Spark's Kafka batch source, from the offsets it consumed last to the current end:
+  - values become the same text the CSV files hold, so Silver parses CDC and CSV rows the same way;
+  - the latest event per key wins, then `MERGE INTO` updates or inserts by the contract key, only when the event's Kafka offset is newer than the row's (idempotent: rereading events changes nothing);
+  - deletes stay as rows marked `_cdc_deleted` (Bronze keeps history; Silver drops them);
+  - new columns `_cdc_op`, `_cdc_offset`, `_cdc_source_ts`, `_cdc_deleted`; `_source_file` holds `kafka://<topic>/<partition>@<offset>`.
+- **Offsets live on the run's Nessie branch**, as the Bronze table property `novalake.cdc.offsets`. Write-audit-publish stays intact: a failed or evaluation run never moves `main`'s offsets, so the next run reads the same events again. No consumer group or external offset store. If no offsets are stored, or they are past the topic's end (topic recreated), the job rebuilds the table from the compacted topic.
+- **Silver: incremental by scope** (`publish_silver_incremental`). The Silver table property `novalake.cdc.processed_through` is the newest Bronze `_ingestion_timestamp` (of the entity and its contract parents) Silver has processed. A run recomputes only the keys whose rows, or whose parents' rows, changed since then, following the contract's foreign keys. Rows that rules evaluate together share a scope (order items by `order_id`, because the subtotal rule sums an order's lines). The scope is deleted and appended again in Silver and quarantine. With no watermark, or CSV-shaped Bronze, Silver rebuilds in full.
+- **Source mode.** `NOVALAKE_SOURCE=cdc|csv` (default `csv`); Compose sets `cdc` for Dagster and the MCP server. The run tag `novalake/source` overrides it per run. A `novalake/raw_dir` override always means CSV, so the Module 7 evaluations keep their file faults. Direct CLI runs (`run_job bronze`) still load CSV.
+- **Observability.**
+  - A new WARN check, `cdc_connector_running`, on every Bronze table asks Kafka Connect whether the connector and its task run. It passes for CSV loads.
+  - Bronze materializations report the mode (rebuild or merge), offsets from and to, events by operation, the lag left after the read, and the connector state. Silver reports its mode, scope size, and watermark.
+  - New MCP tool `get_ingestion_status(ref)`: connector state and error, replication slot and retained WAL, and per table the end offset, the consumed offset on the ref, the lag, and the Silver watermark.
+- **Evaluation.** New feed fault `pause_connector` and root cause `cdc_connector_down`. Scenario `cdc_connector_paused` runs with `novalake/source=cdc` while the harness pauses the connector, and resumes it when the run ends.
+
+### Alternatives Considered
+
+- Spark Structured Streaming with checkpoints: a checkpoint directory is a second offset store outside Nessie, so a failed run would still consume events; batch reads with offsets on the branch keep WAP exact.
+- Kafka consumer-group offsets: the same problem, and evaluation runs would move them.
+- Query-based CDC (`updated_at` columns): misses deletes, needs schema changes in the source, and adds load to Postgres.
+- Hard deletes in Bronze: loses the history Bronze exists to keep; Silver already filters deleted rows.
+- Incremental Gold: Gold aggregates are small and rebuild in seconds; incremental Gold adds risk for no gain at this scale.
+- Redpanda instead of Kafka: smaller, but Kafka is the reference the roadmap names and Debezium targets.
+
+### Consequences
+
+- Positive:
+  - The lakehouse follows the operational database, including updates and deletes, with lag measured in events and visible in Dagster and the MCP server.
+  - Runs read only new events; Silver recomputes only the affected keys.
+  - Branch-scoped offsets keep write-audit-publish: nothing an unpublished run read is lost.
+  - Agents can diagnose a stopped feed, not only broken files.
+- Negative:
+  - Three more containers (Kafka, Kafka Connect, cdc-setup) and about 1.5 GB more memory.
+  - The replication slot retains WAL while the connector is down; a long outage grows Postgres's disk use.
+  - Bronze is parsed with the contract schema, so a column added to `ops` is not detected as an unexpected column (the CSV path still detects it). A schema-change check for CDC is future work.
+  - Single broker and single partition per topic: enough for a local platform, not for production throughput.

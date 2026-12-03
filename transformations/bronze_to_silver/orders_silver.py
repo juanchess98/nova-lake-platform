@@ -16,7 +16,7 @@ from transformations.bronze_to_silver.common import (
     contract_rules,
     dedupe_latest,
     finalize_valid,
-    publish_silver,
+    publish_silver_incremental,
     reference,
     split_by_rules,
     with_reference_flag,
@@ -73,11 +73,16 @@ def main() -> None:
     logger = get_logger("novalake.jobs.transform.orders_silver")
 
     with spark_job("novalake_orders_bronze_to_silver", logger) as job:
-        result = transform_orders(
-            job.spark.table(table_identifier("bronze", "orders")),
+        parents = (
             job.spark.table(table_identifier("silver", "customers")),
         )
-        publish_silver(job, "orders", result)
+        publish_silver_incremental(
+            job,
+            "orders",
+            job.spark.table(table_identifier("bronze", "orders")),
+            lambda bronze: transform_orders(bronze, *parents),
+            scope_column="order_id",
+        )
 
 
 if __name__ == "__main__":

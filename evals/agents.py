@@ -25,15 +25,16 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Tuple
 
-from evals.diagnosis import ROOT_CAUSES, RUN_OUTCOMES, Diagnosis, extract_json
+from evals.diagnosis import ALL_DATASETS, ROOT_CAUSES, RUN_OUTCOMES, Diagnosis, extract_json
 
 DEFAULT_MCP_URL = "http://localhost:8765/mcp"
 MCP_SERVER_NAME = "novalake"
 AGENT_TIMEOUT_SECONDS = 900
 
 PROMPT = """\
-You are the on-call operator of NovaLake, a lakehouse whose pipeline loads raw CSV files into bronze,
-validates them into silver (rejected rows go to quarantine with reasons), and builds gold data products.
+You are the on-call operator of NovaLake, a lakehouse whose pipeline loads source data into bronze (raw
+CSV files, or changes captured from the operational Postgres through Debezium and Kafka), validates it into
+silver (rejected rows go to quarantine with reasons), and builds gold data products.
 
 Dagster run {run_id} has just ended. Use the novalake MCP tools (they are read-only) to find out what
 went wrong or what needs attention in this run, and why. Investigate the evidence before concluding.
@@ -42,7 +43,8 @@ Answer with only one JSON object, no other text:
 {{
   "run_outcome": one of {outcomes},
   "root_cause": one of {causes} ("none" if nothing is wrong),
-  "dataset": the entity whose source data caused the problem (for example "orders"),
+  "dataset": the entity whose source data caused the problem (for example "orders"), or "all" when the
+             cause affects every entity's source (such as the change data capture feed),
   "failed_checks": ["<asset>:<check>" for every failed or warning check you found, e.g. "bronze/orders:not_empty"],
   "summary": one or two sentences on what happened,
   "evidence": ["the facts from the tools that support the diagnosis"],
@@ -218,9 +220,15 @@ async def baseline_diagnosis(client: Any, run_id: str) -> Diagnosis:
         diagnosis.root_cause = "missing_source_file" if not_found else "none"
         diagnosis.evidence.append(f"step {failure['step']} failed: {(logged or [failure['error']])[0][:300]}")
     elif warnings:
+        connector = [check for check in warnings if check["check"] == "cdc_connector_running"]
         quarantine = [check for check in warnings if check["asset"].startswith("quarantine/")]
         bronze = [check for check in warnings if check["check"] == "no_unexpected_columns"]
-        if bronze:
+        if connector:
+            # Every Bronze table loaded through CDC warns: the source feed as a whole, not one entity.
+            diagnosis.root_cause = "cdc_connector_down"
+            diagnosis.dataset = ALL_DATASETS
+            diagnosis.evidence.append(f"{_check_id(connector[0])}: {json.dumps(connector[0].get('metadata', {}))[:300]}")
+        elif bronze:
             diagnosis.root_cause = "unexpected_columns"
             diagnosis.dataset = _entity(bronze[0]["asset"])
         elif quarantine:

@@ -1,31 +1,45 @@
-"""Faults injected into a copy of the raw CSV files.
+"""Faults injected into a copy of the raw CSV files, or into the CDC feed.
 
-An evaluation never touches ``data/raw``: it copies the files to a work directory, applies its
-faults there, and points the run at that directory (run tag ``novalake/raw_dir``). Faults are
+File faults: an evaluation never touches ``data/raw``: it copies the files to a work directory, applies
+its faults there, and points the run at that directory (run tag ``novalake/raw_dir``). Faults are
 deterministic (seeded), so a scenario breaks the data the same way every time.
+
+Feed faults (Module 8): the run loads Bronze through change data capture (run tag ``novalake/source=cdc``)
+while the fault is applied to the live feed, and the harness undoes it when the run ends.
+``pause_connector`` pauses the Debezium connector, so Postgres changes stop reaching Kafka.
 """
 
 import csv
 import random
 import shutil
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List, Sequence
 
 from core.config import RAW_DATA_DIR
 
-FAULT_KINDS = ("drop_column", "add_column", "delete_file", "truncate_file", "set_values")
+FILE_FAULTS = ("drop_column", "add_column", "delete_file", "truncate_file", "set_values")
+FEED_FAULTS = ("pause_connector",)
+FAULT_KINDS = FILE_FAULTS + FEED_FAULTS
 
 
 @dataclass(frozen=True)
 class Fault:
     kind: str
-    entity: str
+    entity: str = ""  # file faults only: feed faults affect every entity
     params: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.kind not in FAULT_KINDS:
             raise ValueError(f"Unknown fault {self.kind!r}. Known faults: {', '.join(FAULT_KINDS)}")
+        if self.kind in FILE_FAULTS and not self.entity:
+            raise ValueError(f"Fault {self.kind!r} needs an entity")
+
+    @property
+    def on_feed(self) -> bool:
+        return self.kind in FEED_FAULTS
 
 
 def copy_raw_files(target: Path, source: Path = RAW_DATA_DIR) -> Path:
@@ -80,8 +94,28 @@ def apply_fault(raw_dir: Path, fault: Fault) -> None:
 
 
 def prepare_raw_dir(target: Path, faults: List[Fault], source: Path = RAW_DATA_DIR) -> Path:
-    """Copy the raw files to ``target`` and apply ``faults`` to the copy."""
+    """Copy the raw files to ``target`` and apply the file ``faults`` to the copy."""
     copy_raw_files(target, source)
     for fault in faults:
-        apply_fault(target, fault)
+        if not fault.on_feed:
+            apply_fault(target, fault)
     return target
+
+
+@contextmanager
+def feed_faults(faults: Sequence[Fault], client: Any = None, timeout: float = 60) -> Iterator[None]:
+    """Apply the feed faults for the duration of a run, and always undo them (resume the connector)."""
+    if not any(fault.kind == "pause_connector" for fault in faults):
+        yield
+        return
+    from core import cdc
+
+    client = client or cdc.ConnectClient()
+    client.pause()
+    deadline = time.monotonic() + timeout
+    while client.status().state != "PAUSED" and time.monotonic() < deadline:
+        time.sleep(1)
+    try:
+        yield
+    finally:
+        client.resume()

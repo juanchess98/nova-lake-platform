@@ -30,6 +30,7 @@ case "$agent" in
   claude)
     NOVALAKE_DAGSTER_URL=http://localhost:3000/graphql \
     NOVALAKE_NESSIE_API_URI=http://localhost:19120/api/v2 \
+    NOVALAKE_KAFKA_CONNECT_URL=http://localhost:8083 \
     NOVALAKE_MCP_COMMAND="docker exec -i novalake-mcp python -m platform_mcp.server" \
       python "${args[@]}"
     ;;

@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 D2_IMAGE="${D2_IMAGE:-terrastruct/d2:v0.10.1}"
-MODULES=(m1 m2 m3 m3_5 m4 m5 m6 m7)
+MODULES=(m1 m2 m3 m3_5 m4 m5 m6 m7 m8)
 FRAMES=docs/diagrams/_frames
 
 docker_args=(run --rm)

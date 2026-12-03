@@ -32,9 +32,17 @@ from dagster import (
     multi_asset,
 )
 
-from core import lineage
+from core import cdc, lineage
 from core.catalog import NessieBranches, run_branch_name
-from core.config import CATALOG_REF_ENV_VAR, DEFAULT_BRANCH, PROJECT_ROOT, RAW_DIR_ENV_VAR, resolve_raw_dir
+from core.config import (
+    CATALOG_REF_ENV_VAR,
+    DEFAULT_BRANCH,
+    PROJECT_ROOT,
+    RAW_DIR_ENV_VAR,
+    SOURCE_ENV_VAR,
+    SOURCES,
+    resolve_raw_dir,
+)
 from core.contracts import load_contract
 from core.pipeline import ENTITIES, JOBS, JobSpec, TableSpec, tables
 from core.quality import ERROR
@@ -44,6 +52,9 @@ PUBLISH_KEY = AssetKey(["catalog", DEFAULT_BRANCH])
 PUBLISH_GROUP = "publish"
 # Run tag naming a project directory with modified raw files (fault-injection evaluations, Module 7).
 RAW_DIR_TAG = "novalake/raw_dir"
+# Run tag choosing the Bronze source for one run (Module 8): "cdc" or "csv". Without it, the service's
+# NOVALAKE_SOURCE applies (cdc in Compose); a raw_dir tag always means csv.
+SOURCE_TAG = "novalake/source"
 
 
 def table_key(table: TableSpec) -> AssetKey:
@@ -72,11 +83,19 @@ def raw_source_specs() -> List[AssetSpec]:
     return [
         AssetSpec(
             AssetKey(["raw", entity]),
-            description=f"Synthetic source file {dataset.file_path} (scripts/data_generator).",
+            description=(
+                f"Source of {entity}: Postgres ops.{entity}, captured by Debezium into Kafka topic {cdc.topic(entity)} "
+                f"(scheduled runs), or the synthetic file {dataset.file_path} (CSV runs and fault-injection evaluations)."
+            ),
             group_name="raw",
-            kinds={"csv"},
+            kinds={"postgres", "kafka", "csv"},
             owners=[dataset.owner],
-            metadata={"path": dataset.file_path, "contract_version": dataset.version},
+            metadata={
+                "postgres_table": f"ops.{entity}",
+                "kafka_topic": cdc.topic(entity),
+                "path": dataset.file_path,
+                "contract_version": dataset.version,
+            },
         )
         for entity, dataset in ((entity, load_contract().entities[entity]) for entity in ENTITIES)
     ]
@@ -150,18 +169,23 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
             context=context,
             command=spark_submit_command(job.script),
             cwd=str(PROJECT_ROOT),
-            env=run_env(context.run_id, context.job_name, context.run.tags.get(RAW_DIR_TAG, "")),
+            env=run_env(
+                context.run_id,
+                context.job_name,
+                context.run.tags.get(RAW_DIR_TAG, ""),
+                context.run.tags.get(SOURCE_TAG, ""),
+            ),
         ).get_results()
 
     return _job_asset
 
 
-def run_env(run_id: str, job_name: str = "", raw_dir: str = "") -> Dict[str, str]:
+def run_env(run_id: str, job_name: str = "", raw_dir: str = "", source: str = "") -> Dict[str, str]:
     """Environment for a run's Spark job: read and write the run's branch, never ``main``, and report
     lineage under the Dagster run.
 
     ``raw_dir`` comes from the run tag ``novalake/raw_dir``: fault-injection runs (Module 7) read a
-    modified copy of the raw files from that project directory.
+    modified copy of the raw files from that project directory. ``source`` comes from ``novalake/source``.
     """
     env = {CATALOG_REF_ENV_VAR: run_branch_name(run_id), lineage.PARENT_RUN_ENV_VAR: run_id}
     if job_name:
@@ -169,6 +193,10 @@ def run_env(run_id: str, job_name: str = "", raw_dir: str = "") -> Dict[str, str
     if raw_dir:
         resolve_raw_dir(raw_dir)  # rejects paths outside the project before any job starts
         env[RAW_DIR_ENV_VAR] = raw_dir
+    if source:
+        if source not in SOURCES:
+            raise ValueError(f"Run tag {SOURCE_TAG} must be one of {', '.join(SOURCES)}, not {source!r}")
+        env[SOURCE_ENV_VAR] = source
     return env
 
 

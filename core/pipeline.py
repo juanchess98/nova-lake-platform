@@ -57,11 +57,16 @@ def _bronze(entity: str) -> TableSpec:
     return _table(
         "bronze",
         dataset,
-        f"Raw {entity} as loaded from {dataset.file_path} (all columns as strings), plus ingestion metadata.",
+        (
+            f"Raw {entity} (all columns as strings) with ingestion metadata: the current state of Postgres "
+            f"ops.{entity} merged from its Debezium change feed (CDC, the scheduled pipeline), or {dataset.file_path} "
+            "(CSV, fault-injection runs)."
+        ),
         (
             quality.not_empty(),
             quality.has_columns(dataset.column_names),
             quality.no_unexpected_columns(dataset.column_names),
+            quality.cdc_connector_running(),
         ),
     )
 

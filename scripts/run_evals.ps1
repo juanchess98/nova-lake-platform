@@ -36,6 +36,7 @@ else {
     # security software can rewrite local HTTP responses that look like MCP traffic (ADR-018).
     $env:NOVALAKE_DAGSTER_URL = "http://localhost:3000/graphql"
     $env:NOVALAKE_NESSIE_API_URI = "http://localhost:19120/api/v2"
+    $env:NOVALAKE_KAFKA_CONNECT_URL = "http://localhost:8083"  # feed faults pause and resume the connector
     $env:NOVALAKE_MCP_COMMAND = "docker exec -i novalake-mcp python -m platform_mcp.server"
     & python @evalArgs
 }

@@ -3,10 +3,12 @@
 First it checks that the MCP server answers from where the agent runs (no run is launched otherwise).
 Then, for each scenario in ``evals/scenarios.yaml``:
 
-1. copy ``data/raw`` to ``evals/.work/<token>/raw`` and inject the scenario's faults there
+1. copy ``data/raw`` to ``evals/.work/<token>/raw`` and inject the scenario's file faults there
    (the token is random, so file paths do not reveal the scenario to the agent);
 2. run the Dagster job ``novalake_eval`` with the run tag ``novalake/raw_dir``: the pipeline steps and
-   checks on a Nessie branch, never published to ``main``;
+   checks on a Nessie branch, never published to ``main``. Scenarios with feed faults (Module 8) run
+   with ``novalake/source=cdc`` instead, while the fault is applied to the live feed (connector paused,
+   resumed when the run ends);
 3. give the agent the run id and the MCP server, and score its diagnosis against the scenario;
 4. delete the run's branch and work directory (``--keep`` keeps them for inspection).
 
@@ -35,7 +37,7 @@ from core.catalog import NessieBranches, NessieError, run_branch_name
 from core.config import NESSIE_API_URI, PROJECT_ROOT
 from evals.agents import DEFAULT_MCP_URL, MCPEndpoint, MCPUnavailable, check_mcp_server, make_agent
 from evals.diagnosis import Scenario, load_scenarios, score
-from evals.faults import prepare_raw_dir
+from evals.faults import feed_faults, prepare_raw_dir
 from platform_mcp.clients import DAGSTER_GRAPHQL_URL, DagsterClient
 
 WORK_DIR = PROJECT_ROOT / "evals" / ".work"
@@ -43,19 +45,30 @@ REPORT_DIR = PROJECT_ROOT / "evals" / "reports"
 EVAL_JOB = "novalake_eval"
 EVAL_TAG = "novalake/eval"
 RAW_DIR_TAG = "novalake/raw_dir"
+SOURCE_TAG = "novalake/source"
 RUN_TIMEOUT_SECONDS = 1800
+
+
+def run_tags(scenario: Scenario, token: str) -> Dict[str, str]:
+    """Tags of a scenario's run: injected CSV files (raw_dir forces the CSV source), or the CDC feed."""
+    if scenario.source == "cdc":
+        return {SOURCE_TAG: "cdc", EVAL_TAG: token}
+    raw_dir = (WORK_DIR / token / "raw").relative_to(PROJECT_ROOT).as_posix()
+    return {RAW_DIR_TAG: raw_dir, SOURCE_TAG: "csv", EVAL_TAG: token}
 
 
 def evaluate(scenario: Scenario, agent: Any, dagster: DagsterClient, nessie: NessieBranches, keep: bool) -> Dict[str, Any]:
     token = secrets.token_hex(4)
     work = WORK_DIR / token
-    raw_dir = (work / "raw").relative_to(PROJECT_ROOT).as_posix()
-    prepare_raw_dir(PROJECT_ROOT / raw_dir, list(scenario.faults))
+    tags = run_tags(scenario, token)
+    if RAW_DIR_TAG in tags:
+        prepare_raw_dir(PROJECT_ROOT / tags[RAW_DIR_TAG], list(scenario.faults))
 
-    print(f"[{scenario.id}] running {EVAL_JOB} on injected data ({raw_dir})", flush=True)
+    print(f"[{scenario.id}] running {EVAL_JOB} on injected data ({tags.get(RAW_DIR_TAG, 'CDC feed')})", flush=True)
     started = time.monotonic()
-    run_id = dagster.launch_run(EVAL_JOB, tags={RAW_DIR_TAG: raw_dir, EVAL_TAG: token})
-    run_status = dagster.wait_for_run(run_id, timeout=RUN_TIMEOUT_SECONDS)
+    with feed_faults(scenario.faults):
+        run_id = dagster.launch_run(EVAL_JOB, tags=tags)
+        run_status = dagster.wait_for_run(run_id, timeout=RUN_TIMEOUT_SECONDS)
     run_seconds = time.monotonic() - started
     print(f"[{scenario.id}] run {run_id[:8]} ended {run_status} in {run_seconds:.0f}s; asking {agent.name}", flush=True)
 
