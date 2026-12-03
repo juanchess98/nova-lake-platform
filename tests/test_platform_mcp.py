@@ -10,6 +10,7 @@ import pytest
 
 pytest.importorskip("pyspark")  # core.pipeline -> core.quality imports pyspark
 
+from core import cdc  # noqa: E402
 from core.catalog import Branch, run_branch_name  # noqa: E402
 from core.config import PROJECT_ROOT, raw_file_path, resolve_raw_dir  # noqa: E402
 from platform_mcp.clients import DagsterClient, MarquezClient  # noqa: E402
@@ -99,12 +100,13 @@ def fake_query(sql, ref="main", limit=100):
     return QueryResult(["count"], [[3]], False)
 
 
-def make_tools(responses=None, nessie=None, query=fake_query):
+def make_tools(responses=None, nessie=None, query=fake_query, cdc_probe=None):
     return PlatformTools(
         dagster=DagsterClient("http://dagster/graphql", opener=graphql_opener(list(responses or []))),
         marquez=MarquezClient("http://marquez", opener=lambda request: FakeResponse(b"{}")),
         nessie=nessie or FakeNessie(),
         query_runner=query,
+        cdc_probe=cdc_probe,
     )
 
 
@@ -237,7 +239,7 @@ def test_server_exposes_only_read_only_tools():
     tools = asyncio.run(list_tools())
     assert {tool.name for tool in tools} == {
         "list_datasets", "describe_dataset", "list_runs", "get_run_status", "get_asset_checks", "list_branches",
-        "get_lineage", "query", "run_quality_check", "get_rejections", "inspect_source_file",
+        "get_lineage", "query", "run_quality_check", "get_rejections", "inspect_source_file", "get_ingestion_status",
     }
     for tool in tools:
         assert tool.annotations.read_only_hint is True and tool.annotations.destructive_hint is False
@@ -281,7 +283,7 @@ def test_eval_preflight_lists_the_tools_over_http():
     deadline = time.monotonic() + 20
     while True:
         try:
-            assert check_mcp_server(endpoint, timeout=2) == ("novalake", 11)
+            assert check_mcp_server(endpoint, timeout=2) == ("novalake", 12)
             break
         except Exception:
             if time.monotonic() > deadline:
@@ -296,7 +298,7 @@ def test_eval_preflight_lists_the_tools_over_stdio():
 
     # The same command shape the host uses inside docker exec: the server module over stdio.
     endpoint = MCPEndpoint(command=(sys.executable, "-m", "platform_mcp.server"))
-    assert check_mcp_server(endpoint, timeout=60) == ("novalake", 11)
+    assert check_mcp_server(endpoint, timeout=60) == ("novalake", 12)
 
 
 def test_claude_code_config_matches_the_eval_command():
@@ -305,3 +307,49 @@ def test_claude_code_config_matches_the_eval_command():
     config = json.loads((PROJECT_ROOT / ".mcp.json").read_text())["mcpServers"]["novalake"]
     assert config["type"] == "stdio"
     assert [config["command"], *config["args"]] == DOCKER_MCP_COMMAND.split()
+
+
+class FakeCdcProbe:
+    """Orders consumed up to 15000 of 15040 on main; payments still loaded from CSV; Kafka Connect paused."""
+
+    def connector(self):
+        return cdc.ConnectorStatus(cdc.CONNECTOR_NAME, "PAUSED", [{"id": 0, "state": "PAUSED"}])
+
+    def offsets(self, topics):
+        return {name: {0: {"earliest": 0, "end": 15040}} for name in topics if name.endswith((".orders", ".payments"))}
+
+    def slot(self):
+        return {"slot": cdc.SLOT_NAME, "active": False, "retained_wal_bytes": 81920}
+
+    def properties(self, namespace, table, ref):
+        if table == "orders" and namespace == "bronze":
+            return {cdc.OFFSETS_PROPERTY: cdc.encode_offsets(cdc.topic("orders"), {0: 15000})}
+        if table == "orders" and namespace == "silver":
+            return {cdc.WATERMARK_PROPERTY: "2026-12-03 03:51:00.000000"}
+        return {"format-version": "2"} if table == "payments" else {}
+
+
+def test_ingestion_status_reports_connector_lag_and_watermarks():
+    status = make_tools(cdc_probe=FakeCdcProbe()).get_ingestion_status("main")
+    entities = {row["entity"]: row for row in status["entities"]}
+
+    assert status["connector"]["state"] == "PAUSED" and not status["connector"]["running"]
+    assert status["replication_slot"]["retained_wal_bytes"] == 81920
+    assert entities["orders"]["bronze_source"] == "cdc" and entities["orders"]["lag_events"] == 40
+    assert entities["orders"]["silver_watermark"] == "2026-12-03 03:51:00.000000"
+    assert entities["payments"]["bronze_source"] == "csv" and entities["payments"]["lag_events"] == 15040
+    assert not entities["customers"]["topic_exists"] and entities["customers"]["bronze_source"] == "missing"
+    assert status["total_lag_events"] == 40 + 15040
+
+
+def test_ingestion_status_survives_unreachable_services():
+    class Down(FakeCdcProbe):
+        def connector(self):
+            raise cdc.CdcError("Kafka Connect at http://kafka-connect:8083 is unreachable")
+
+        def offsets(self, topics):
+            raise cdc.CdcError("Kafka at kafka:9092 is unreachable")
+
+    status = make_tools(cdc_probe=Down()).get_ingestion_status()
+    assert status["connector"]["state"] == "UNREACHABLE" and "kafka_error" in status
+    assert status["total_lag_events"] == 0

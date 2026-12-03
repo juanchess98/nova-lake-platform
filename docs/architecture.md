@@ -14,8 +14,9 @@ Start with `docs/evolution.md`: the current architecture and data flow, and how 
 - Module 5 formal architecture: `docs/architecture/module_05_wap_and_duckdb.md`
 - Module 6 formal architecture: `docs/architecture/module_06_contracts_and_lineage.md`
 - Module 7 formal architecture: `docs/architecture/module_07_mcp_agent_operator.md`
+- Module 8 formal architecture: `docs/architecture/module_08_cdc_ingestion.md`
 
-Module 7 (Platform MCP Server and Read-Only Agent Operator) is the current baseline of the project.
+Module 8 (CDC Ingestion) is the current baseline of the project.
 
 Architecture diagrams (D2, ADR-017):
 - Current platform: `docs/diagrams/platform.svg` (source `docs/diagrams/src/platform.d2`)

@@ -141,7 +141,7 @@ Status: completed (see `docs/architecture/module_06_contracts_and_lineage.md`, A
 
 Agents can observe and explain the platform through bounded tools. Their usefulness is measured, not assumed.
 
-Status: current baseline (see `docs/architecture/module_07_mcp_agent_operator.md` and ADR-018)
+Status: completed (see `docs/architecture/module_07_mcp_agent_operator.md` and ADR-018)
 
 ### Module 8 - CDC Ingestion
 
@@ -154,6 +154,8 @@ Status: current baseline (see `docs/architecture/module_07_mcp_agent_operator.md
 #### Outcome
 
 NovaLake moves from batch snapshots to operational-source continuity, with ingestion health visible to humans and agents.
+
+Status: current baseline (see `docs/architecture/module_08_cdc_ingestion.md` and ADR-019)
 
 ### Module 9 - Agent Builder and Operator (Write Access)
 

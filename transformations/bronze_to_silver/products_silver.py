@@ -16,7 +16,7 @@ from transformations.bronze_to_silver.common import (
     dedupe_latest,
     finalize_valid,
     parse_boolean,
-    publish_silver,
+    publish_silver_incremental,
     split_by_rules,
 )
 
@@ -58,8 +58,13 @@ def main() -> None:
     logger = get_logger("novalake.jobs.transform.products_silver")
 
     with spark_job("novalake_products_bronze_to_silver", logger) as job:
-        result = transform_products(job.spark.table(table_identifier("bronze", "products")))
-        publish_silver(job, "products", result)
+        publish_silver_incremental(
+            job,
+            "products",
+            job.spark.table(table_identifier("bronze", "products")),
+            transform_products,
+            scope_column="product_id",
+        )
 
 
 if __name__ == "__main__":

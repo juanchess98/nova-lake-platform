@@ -4,7 +4,7 @@ This document tells the story of the platform: what it looks like today, how it 
 
 It is a living document. Every module updates it (see "Keeping This Document Current").
 
-## Current Platform (Module 7)
+## Current Platform (Module 8)
 
 ### Components
 
@@ -22,35 +22,38 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 | Table format | Apache Iceberg | ACID tables, snapshots, schema evolution | 1 |
 | Catalog | Project Nessie (Iceberg REST) | Table metadata with Git-like branches | 3 (REST in 5) |
 | Storage | MinIO | S3-compatible object storage for table files | 2 |
-| Operational store | PostgreSQL | `ops` schema, Nessie, Dagster, and Marquez state | 3.5 |
+| Operational store | PostgreSQL | `ops` schema (the source of record since 8), Nessie, Dagster, and Marquez state | 3.5 |
+| Ingestion | Debezium + Kafka (KRaft) | Change data capture from `ops`: one compacted topic per table, merged incrementally into Bronze | 8 |
 | Observability | OpenLineage + Marquez | Open lineage events and graph | 6 |
-| Agent access | NovaLake MCP server | Eleven read-only tools over the contract, runs, checks, lineage, branches, quarantine, and DuckDB | 7 |
-| Agent access | Agent evaluations (`evals/`) | Fault injection on a copy of the raw files and scored diagnoses | 7 |
+| Agent access | NovaLake MCP server | Twelve read-only tools over the contract, runs, checks, lineage, branches, quarantine, DuckDB, and the CDC feed | 7 (CDC in 8) |
+| Agent access | Agent evaluations (`evals/`) | Fault injection on a copy of the raw files or on the live CDC feed, and scored diagnoses | 7 |
 | Engineering | pytest, ruff, GitHub Actions, `CLAUDE.md` | Self-verification for humans and coding agents | 3.5 |
 
 ### Data Flow of One Run
 
 ```mermaid
 flowchart LR
-    raw["raw CSV"] -->|"Bronze: load, check columns"| bronze["novalake.bronze.*"]
-    bronze -->|"Silver: standardize,<br/>contract rules, references"| silver["novalake.silver.*"]
+    ops["Postgres ops"] -->|"Debezium: WAL changes"| kafka["Kafka topics<br/>novalake.ops.*"]
+    kafka -->|"Bronze: MERGE new events,<br/>offsets on the branch"| bronze["novalake.bronze.*"]
+    raw["raw CSV<br/>(evaluations, CLI)"] -.->|"Bronze: full load"| bronze
+    bronze -->|"Silver: changed keys only,<br/>contract rules, references"| silver["novalake.silver.*"]
     bronze -->|"rejected rows + reasons"| quarantine["novalake.quarantine.*"]
     silver -->|"Gold: build data products"| gold["novalake.gold.*"]
     gold -->|"all blocking checks passed"| main["Nessie main<br/>(what readers see)"]
 ```
 
 1. Dagster starts a run and creates the Nessie branch `run-<run id>`.
-2. Bronze jobs load the raw CSV files and check their columns against the contract.
-3. Silver jobs standardize types, apply the rules generated from the contract plus cross-column and reference rules, and send rejected rows to quarantine with their reasons.
+2. Bronze jobs read the Kafka events that arrived since the offsets stored on the branch and `MERGE` them into Bronze by key (deletes are kept as marked rows), then store the new offsets on the branch. Evaluation and CLI runs load the raw CSV files instead. Every Bronze table checks its columns against the contract, and CDC tables check that the connector runs.
+3. Silver jobs recompute only the keys whose rows or parent rows changed since their watermark, standardize types, apply the rules generated from the contract plus cross-column and reference rules, and send rejected rows to quarantine with their reasons.
 4. Gold jobs build six data products from Silver.
 5. Every table is checked after it is written (row counts, keys, schema against the contract, KPI ranges). A failed blocking check stops everything downstream, and a failed job logs its error to the run.
 6. If every check passed, `catalog/main` merges the branch into `main` in one atomic commit. Otherwise `main` is unchanged and the branch stays for diagnosis.
 7. Each job reports what it read and wrote to Marquez, with schemas, snapshots, and check results.
-8. An operator, human or agent, diagnoses the run through the MCP tools: run status and errors, failed checks, quarantine, source files, lineage, and the branch's data.
+8. An operator, human or agent, diagnoses the run through the MCP tools: run status and errors, failed checks, quarantine, source files, ingestion lag and connector state, lineage, and the branch's data.
 
 ## Evolution at a Glance
 
-![The platform growing from Module 1 to Module 7. Green components arrived in the module shown.](diagrams/evolution.gif)
+![The platform growing from Module 1 to Module 8. Green components arrived in the module shown.](diagrams/evolution.gif)
 
 | Module | Question it answered | Added | Value | What it made possible |
 | --- | --- | --- | --- | --- |
@@ -62,6 +65,7 @@ flowchart LR
 | 5. WAP & DuckDB | Can a bad run be kept away from readers? | Nessie Iceberg REST, write-audit-publish, DuckDB | `main` only receives validated data; a second engine reads it | Safe experimentation in branches; light read path for agents |
 | 6. Contracts & Lineage | Is the specification enforced, and can we trace data? | Contract format 2, schema checks, contract versioning, OpenLineage, Marquez | One enforced specification; lineage as open data | Machine-readable context for agents (Module 7) |
 | 7. MCP Server & Agent Operator | Can an agent diagnose a failed run, and how well? | MCP server with read-only tools, fault-injection evaluations, job errors in the run log | Agents operate through bounded tools; their accuracy is measured | Branch-scoped write access with human approval (Module 9) |
+| 8. CDC Ingestion | Can the lakehouse follow the operational database, and say how far behind it is? | Postgres as the source, Debezium, Kafka (KRaft), incremental Bronze `MERGE` and incremental Silver, ingestion health checks and MCP tool | Updates and deletes arrive as changes; runs process only what changed; lag is visible | Streaming analytics on the same feed (Module 10); agents that diagnose ingestion |
 
 ## The Story, Module by Module
 
@@ -143,24 +147,35 @@ flowchart LR
 - **Value:** a human or an agent asks "what failed, why, and where did the data come from" in one place. Agent accuracy is a number per failure type, not an impression. A failed job now says why in the run log, also for humans in the UI.
 - **Made possible:** giving agents write access in Module 9 only in their own branch, starting from measured diagnoses.
 
+### Module 8: CDC Ingestion
+
+![Module 8: CDC Ingestion: the platform after this module, with its additions in green](diagrams/evolution/m8.svg)
+
+- **Problem:** every run reloaded six CSV snapshots and rebuilt every table. Deletes were invisible, unchanged rows were reread, and nobody could say how far the lakehouse was behind the operational source.
+- **Added:** Postgres `ops` as the source of record (seeded from the generator), Debezium reading its write-ahead log into one compacted Kafka topic per table, Bronze jobs that `MERGE` only new events, Silver jobs that recompute only the keys that changed, a `cdc_connector_running` check, a `get_ingestion_status` MCP tool, a change simulator, and a connector-down evaluation scenario (ADR-019).
+- **Why these tools:** Debezium reads the WAL, so it captures deletes and adds no load or columns to the source. Kafka keeps the latest event per key forever (compaction), so Bronze can always be rebuilt. Offsets stored on the run's Nessie branch keep write-audit-publish exact: an unpublished run consumes nothing.
+- **Value:** the lakehouse follows the operational database, including updates and deletes. Runs read only new events, and Silver recomputes only the affected orders and customers. Lag and connector health are visible in Dagster and to agents.
+- **Made possible:** near-real-time products on the same feed (Module 10), and agents that diagnose a stalled feed, not only broken files.
+
 ## Capability Growth
 
-| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 | 7 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes | yes |
-| Object storage | | yes | yes | yes | yes | yes | yes | yes |
-| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST | REST |
-| Rejected rows kept with reasons | | | | yes | yes | yes | yes | yes |
-| Automated tests and CI | | | | yes | yes | yes | yes + contract versions | yes + agent evaluations |
-| Orchestrated asset graph and run history | | | | | yes | yes | yes | yes + job errors |
-| Blocking quality checks | | | | | yes | yes | yes + schema | yes + schema |
-| Validated publication (WAP) | | | | | | yes | yes | yes |
-| Second query engine | | | | | | DuckDB | DuckDB | DuckDB |
-| Enforced, versioned contract | | | | | | | yes | yes |
-| Ownership and freshness | | | | | | | yes | yes |
-| Open lineage | | | | | | | yes | yes |
-| Agent tools (read tier) | | | | | | | | yes |
-| Measured agent diagnoses | | | | | | | | yes |
+| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 | 7 | 8 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Object storage | | yes | yes | yes | yes | yes | yes | yes | yes |
+| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST | REST | REST |
+| Rejected rows kept with reasons | | | | yes | yes | yes | yes | yes | yes |
+| Automated tests and CI | | | | yes | yes | yes | yes + contract versions | yes + agent evaluations | yes + feed faults |
+| Orchestrated asset graph and run history | | | | | yes | yes | yes | yes + job errors | yes + ingestion metadata |
+| Blocking quality checks | | | | | yes | yes | yes + schema | yes + schema | yes + schema |
+| Validated publication (WAP) | | | | | | yes | yes | yes | yes + offsets |
+| Second query engine | | | | | | DuckDB | DuckDB | DuckDB | DuckDB |
+| Enforced, versioned contract | | | | | | | yes | yes | yes |
+| Ownership and freshness | | | | | | | yes | yes | yes |
+| Open lineage | | | | | | | yes | yes | yes |
+| Agent tools (read tier) | | | | | | | | yes | yes + ingestion |
+| Measured agent diagnoses | | | | | | | | yes | yes |
+| Change data capture, incremental Bronze and Silver | | | | | | | | | yes |
 
 ## Principles Behind Every Addition
 
@@ -173,7 +188,6 @@ flowchart LR
 
 | Module | Builds on | Adds |
 | --- | --- | --- |
-| 8. CDC ingestion | Postgres `ops` schema (3.5), Iceberg `MERGE INTO`, Dagster observability (4) | Debezium and Kafka for incremental Bronze and Silver |
 | 9. Agent builder and operator | Nessie branches and WAP (5), CI and contract versioning (3.5, 6), MCP server and evaluations (7) | A branch-write tool tier: agents propose fixes and data products in their own branches, scored by the Module 7 harness; humans approve merges |
 | 10. Streaming analytics (optional) | CDC feed (8) | Near-real-time Gold products |
 

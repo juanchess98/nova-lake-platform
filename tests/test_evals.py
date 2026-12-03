@@ -9,8 +9,8 @@ import pytest
 from core.config import RAW_DATA_DIR
 from core.contracts import load_contract
 from evals.agents import ClaudeCodeAgent, baseline_diagnosis, build_prompt
-from evals.diagnosis import ROOT_CAUSES, Diagnosis, Expected, extract_json, load_scenarios, score
-from evals.faults import Fault, prepare_raw_dir
+from evals.diagnosis import ALL_DATASETS, ROOT_CAUSES, Diagnosis, Expected, extract_json, load_scenarios, score
+from evals.faults import Fault, feed_faults, prepare_raw_dir
 
 
 def read(path):
@@ -52,6 +52,48 @@ def test_set_values_is_deterministic(tmp_path):
 def test_unknown_fault_kind_is_rejected():
     with pytest.raises(ValueError):
         Fault("melt", "orders")
+    with pytest.raises(ValueError):
+        Fault("drop_column")  # file faults name the entity
+
+
+class FakeConnect:
+    def __init__(self):
+        self.calls = []
+
+    def pause(self):
+        self.calls.append("pause")
+
+    def resume(self):
+        self.calls.append("resume")
+
+    def status(self):
+        from core import cdc
+
+        return cdc.ConnectorStatus(cdc.CONNECTOR_NAME, "PAUSED" if self.calls[-1] == "pause" else "RUNNING")
+
+
+def test_feed_faults_pause_the_connector_and_always_resume_it(tmp_path):
+    from evals.run import run_tags
+
+    client = FakeConnect()
+    with pytest.raises(RuntimeError):
+        with feed_faults([Fault("pause_connector")], client=client):
+            assert client.calls == ["pause"]
+            raise RuntimeError("the run failed")
+    assert client.calls == ["pause", "resume"]
+
+    untouched = FakeConnect()
+    with feed_faults([Fault("drop_column", "orders", {"column": "payment_method"})], client=untouched):
+        pass
+    assert untouched.calls == []
+
+    # Feed scenarios load Bronze through CDC with the files untouched; file scenarios force CSV.
+    by_id = {scenario.id: scenario for scenario in load_scenarios()}
+    assert run_tags(by_id["cdc_connector_paused"], "abcd") == {"novalake/source": "cdc", "novalake/eval": "abcd"}
+    csv_tags = run_tags(by_id["missing_column_orders"], "abcd")
+    assert csv_tags["novalake/raw_dir"] == "evals/.work/abcd/raw" and csv_tags["novalake/source"] == "csv"
+    raw = prepare_raw_dir(tmp_path / "raw", [Fault("pause_connector")])
+    assert read(raw / "orders.csv") == read(RAW_DATA_DIR / "orders.csv")
 
 
 # --- Scenarios ------------------------------------------------------------------------------------
@@ -67,8 +109,10 @@ def test_scenarios_reference_the_contract_and_registry():
     assert len({s.id for s in scenarios}) == len(scenarios) >= 6
     assert {s.expected.root_cause for s in scenarios} >= set(ROOT_CAUSES) - {"none"}
     for scenario in scenarios:
-        assert scenario.expected.dataset in contract.entities
+        assert scenario.expected.dataset in contract.entities or (scenario.source == "cdc" and scenario.expected.dataset == ALL_DATASETS)
         for fault in scenario.faults:
+            if fault.on_feed:
+                continue
             assert fault.entity in contract.entities
             if "column" in fault.params and fault.kind != "add_column":
                 assert fault.params["column"] in contract.entities[fault.entity].column_names
@@ -174,6 +218,13 @@ def test_baseline_reads_warnings_and_quarantine():
     }
     diagnosis = diagnose(status, rejections)
     assert (diagnosis.root_cause, diagnosis.dataset) == ("broken_references", "order_items")
+
+
+def test_baseline_reads_a_stopped_change_feed():
+    warnings = [check(f"bronze/{entity}", "cdc_connector_running", "WARN") for entity in ("orders", "payments")]
+    diagnosis = diagnose({"status": "SUCCESS", "warning_checks": warnings})
+    assert (diagnosis.root_cause, diagnosis.dataset, diagnosis.run_outcome) == ("cdc_connector_down", "all", "succeeded_with_warnings")
+    assert diagnosis.failed_checks == ["bronze/orders:cdc_connector_running", "bronze/payments:cdc_connector_running"]
 
 
 

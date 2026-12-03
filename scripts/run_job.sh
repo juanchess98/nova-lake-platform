@@ -33,7 +33,7 @@ GOLD_JOBS=(
 )
 
 usage() {
-  echo "Usage: ./scripts/run_job.sh {build|up|down|reset|test|pipeline|branches|bronze|silver|gold|all}"
+  echo "Usage: ./scripts/run_job.sh {build|up|down|reset|test|pipeline|simulate|branches|bronze|silver|gold|all}"
 }
 
 if [[ $# -ne 1 ]]; then
@@ -70,8 +70,8 @@ case "$1" in
     run_compose down --remove-orphans
     ;;
   reset)
-    # Destructive: removes Postgres (ops schema + Nessie catalog) and MinIO (table data) volumes.
-    echo "Removing NovaLake containers and data volumes (Postgres, Nessie catalog, MinIO)..."
+    # Destructive: removes Postgres (ops schema + Nessie catalog), MinIO (table data), and Kafka (CDC topics) volumes.
+    echo "Removing NovaLake containers and data volumes (Postgres, Nessie catalog, MinIO, Kafka)..."
     run_compose --profile lab down --volumes --remove-orphans
     ;;
   test)
@@ -82,6 +82,10 @@ case "$1" in
     # Orchestrated run: the full asset graph with checks, recorded in Dagster (http://localhost:3000).
     # It writes to a Nessie branch and publishes to main only if every blocking check passed.
     run_compose exec dagster-webserver dagster job execute -m orchestration.definitions -j novalake_pipeline
+    ;;
+  simulate)
+    # Module 8: apply simulated activity to the operational Postgres; the next pipeline run merges it.
+    run_compose exec -T dagster-webserver python -m ingestion.cdc.simulate
     ;;
   branches)
     # Nessie branches. Runs that failed a blocking check (or were not published) keep theirs.
@@ -97,7 +101,7 @@ case "$1" in
     run_jobs GOLD_JOBS
     ;;
   all)
-    # Direct CLI run without orchestration (debugging). Prefer `pipeline`.
+    # Direct CLI run without orchestration (debugging): loads the raw CSV files. Prefer `pipeline`.
     run_jobs BRONZE_JOBS
     run_jobs SILVER_JOBS
     run_jobs GOLD_JOBS

@@ -1,10 +1,10 @@
 # NovaLake: Guide for Coding Agents
 
-NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST + MinIO + Postgres, orchestrated by Dagster, with DuckDB as a read-only second engine, OpenLineage events collected by Marquez, and a read-only MCP server for agents, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes.
+NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST + MinIO + Postgres, orchestrated by Dagster, with change data capture from Postgres through Debezium and Kafka, DuckDB as a read-only second engine, OpenLineage events collected by Marquez, and a read-only MCP server for agents, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes.
 
 ## Layout
 
-- `core/config.py`: single source of truth for catalog, storage, and Spark settings. Jobs, `spark-sql` wrappers, DuckDB, and the notebook lab all derive from it. `NOVALAKE_CATALOG_REF` selects the Nessie branch.
+- `core/config.py`: single source of truth for catalog, storage, Kafka, and Spark settings. Jobs, `spark-sql` wrappers, DuckDB, and the notebook lab all derive from it. `NOVALAKE_CATALOG_REF` selects the Nessie branch; `NOVALAKE_SOURCE` (`csv` or `cdc`) selects where Bronze loads from.
 - `core/catalog.py`: Nessie branch client (create, diff, merge, delete) for write-audit-publish.
 - `core/duck.py`: DuckDB read path; attaches the same catalog read-only as `novalake`.
 - `core/spark.py`: Spark session, table identifiers (`novalake.<namespace>.<table>`), Iceberg writes.
@@ -12,12 +12,14 @@ NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST +
 - `core/pipeline.py`: the pipeline registry. Which script writes which tables and what it reads; table checks come from the contract plus Gold KPI checks. Dagster assets are generated from it.
 - `core/quality.py`: table-level checks (`DataCheck`) evaluated on published tables.
 - `core/jobs.py`: job runtime. `spark_job(...)` owns the Spark session and sends OpenLineage events; `job.publish(layer, table, df)` writes, runs the table's checks, and reports to Dagster (Pipes) or the logs.
+- `core/cdc.py`: CDC without Spark (ADR-019): Debezium connector config, Kafka Connect client, topic offsets, offset and watermark table properties, replication slot. Used by jobs, the MCP server, `cdc-setup`, and evaluations.
 - `core/lineage.py`: OpenLineage event builders and the non-blocking emitter (Marquez).
 - `orchestration/`: Dagster code location (assets, checks, the `catalog/main` publish asset, the `novalake_pipeline` and `novalake_eval` jobs, schedule) and instance config.
 - `platform_mcp/`: the NovaLake MCP server (ADR-018). `tools.py` holds the read-only tools as plain Python; `server.py` registers them; `readonly_sql.py` guards the `query` tool; `clients.py` talks to Dagster GraphQL and Marquez.
 - `evals/`: fault-injection evaluations. `scenarios.yaml` (faults and expected diagnoses), `faults.py`, `diagnosis.py` (scoring), `agents.py` (baseline, Claude Code, any command), `run.py` (harness).
-- `ingestion/batch/`: raw CSV -> `novalake.bronze.*` (one script per entity).
-- `transformations/bronze_to_silver/`: Bronze -> `novalake.silver.*`, with rejects in `novalake.quarantine.*`.
+- `ingestion/batch/`: Bronze jobs (one script per entity). They load raw CSV, or delegate to `ingestion/cdc/bronze.py` when the source is `cdc`.
+- `ingestion/cdc/`: `bronze.py` (Kafka events -> `MERGE INTO` Bronze, offsets on the branch), `setup.py` (the `cdc-setup` service: seed `ops`, register the connector), `simulate.py` (operational changes for demos).
+- `transformations/bronze_to_silver/`: Bronze -> `novalake.silver.*`, with rejects in `novalake.quarantine.*`. Incremental on CDC Bronze (`publish_silver_incremental`: changed keys since the watermark), full rebuild on CSV Bronze.
 - `transformations/silver_to_gold/`: Silver -> `novalake.gold.*` data products.
 - `metadata/datasets.yaml`: the data contract (format 2): six entities and six Gold data products. The pipeline reads it.
 - `sql/postgres_init/`: operational `ops` schema (must match the contract) and the `nessie` catalog database.
@@ -31,9 +33,11 @@ Windows hosts use the PowerShell wrappers; use the `.sh` equivalents elsewhere.
 - Host tests: `python -m pytest`. Spark tests skip on Python 3.13+ because Spark 3.5 workers do not support it; contract, registry, and Dagster definition tests still run.
 - Full tests in the Dagster container (Spark + Dagster): `.\scripts\run_job.ps1 test`
 - Start the stack: `.\scripts\run_job.ps1 up`; stop: `down`. Dagster UI: http://localhost:3000
-- Pipeline (orchestrated, recorded in Dagster): `.\scripts\run_job.ps1 pipeline`. It writes to a `run-<run id>` Nessie branch and merges into `main` only if every blocking check passed.
+- Pipeline (orchestrated, recorded in Dagster): `.\scripts\run_job.ps1 pipeline`. It writes to a `run-<run id>` Nessie branch and merges into `main` only if every blocking check passed. Bronze loads from the CDC feed (run tag `novalake/source=csv` loads the raw files instead).
+- Simulate operational changes in Postgres `ops` (captured by Debezium, loaded by the next pipeline run): `.\scripts\run_job.ps1 simulate`
+- CDC status: MCP tool `get_ingestion_status`, or `curl http://localhost:8083/connectors/novalake-ops/status`
 - Nessie branches (failed runs keep theirs): `.\scripts\run_job.ps1 branches`; inside a container, `python -m core.catalog diff|delete <branch>`
-- Direct CLI runs without Dagster (debugging): `bronze`, `silver`, `gold`, or `all`. They write to `NOVALAKE_CATALOG_REF` (default `main`).
+- Direct CLI runs without Dagster (debugging): `bronze`, `silver`, `gold`, or `all`. They load the raw CSV files and write to `NOVALAKE_CATALOG_REF` (default `main`).
 - Spark SQL: `.\scripts\sql_shell.ps1 -Query "SELECT ..."`
 - DuckDB (read-only, any branch, no Spark): `.\scripts\duck_query.ps1 -Query "SELECT ..." [-Ref <branch>]`
 - Health: `.\scripts\lab_health.ps1` (needs the `lab` profile)
@@ -55,6 +59,8 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 - Table checks are `DataCheck`s in `core/pipeline.py`. Use `ERROR` when downstream products must not use the table (it blocks them in Dagster and fails CLI runs) and `WARN` when the table is usable but needs attention.
 - Column-level rules (patterns, allowed values, ranges, not null) belong in the contract, not in job code: `quality_rules()` returns `contract_rules("<entity>")` plus only cross-column rules. Reference rules stay in the job, one `unknown_<entity>` rule per contract foreign key.
 - Silver jobs start with `capture_raw_record(bronze_df, "<entity>")`: it keeps the original record in `_raw_record` and drops source columns the contract does not declare (Bronze already warns about them), so Silver always matches its contract schema.
+- Silver jobs publish with `publish_silver_incremental(job, "<entity>", bronze_df, transform, scope_column=...)`. The scope column groups rows that rules evaluate together (`order_id` for order items); the transform must work on any subset of scopes.
+- CDC offsets and the Silver watermark are table properties on the run's branch (`novalake.cdc.offsets`, `novalake.cdc.processed_through`). Never store them elsewhere (consumer groups, checkpoints): they must publish with the data.
 - Silver quality checks are `QualityRule(name, condition)` entries returned by `quality_rules()` / `reference_rules()` functions (never module-level Column objects: they need an active Spark session). Use `split_by_rules` so failures go to quarantine with a reason; never add a bare `.filter()` that silently drops invalid rows.
 - Rule names are snake_case descriptions of the failure (`unknown_customer`, `total_amount_mismatch`). Agents and humans read them in `_rejection_reasons`. Check names describe the expectation (`not_empty`, `unique_order_id`, `success_rate_in_range`).
 - Do not change Silver or Gold output schemas, table names, or the `novalake.bronze|silver|gold` namespaces without an ADR.
@@ -69,7 +75,8 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 ## Boundaries
 
 - Never commit `.env` or real credentials. Defaults in `.env.example` and `core/config.py` are local-only.
-- `run_job reset` deletes all local data volumes (Postgres, Nessie catalog, MinIO). Ask before running it.
+- `run_job reset` deletes all local data volumes (Postgres, Nessie catalog, MinIO, Kafka). Ask before running it.
+- Evaluations that pause the Debezium connector resume it when the run ends; if one is interrupted, `cdc-setup` (or `curl -X PUT localhost:8083/connectors/novalake-ops/resume`) resumes it.
 - Do not merge branches into `main` by hand or delete `main`. Delete a `run-*` branch only after its failure has been diagnosed or the user asked for it.
 - Do not edit `data/raw/*.csv` by hand; regenerate with `scripts/data_generator/generate_commerce_data.py`. Evaluations break a copy under `evals/.work/` (`NOVALAKE_RAW_DIR`), never the originals.
 - Notebooks in `notebooks/` are for exploration only. Pipeline logic lives in Python modules.

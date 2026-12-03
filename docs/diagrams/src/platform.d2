@@ -1,4 +1,4 @@
-# NovaLake platform: current components and how they connect (Module 7 baseline).
+# NovaLake platform: current components and how they connect (Module 8 baseline).
 # evolution_<module>.d2 files import this board and show the platform after each module.
 ...@theme
 
@@ -7,7 +7,7 @@ grid-gap: 60
 
 title: |md
   # NovaLake platform
-  Local-first lakehouse · Module 7 baseline: enforced contracts, write-audit-publish, open lineage, and a read-only agent operator
+  Local-first lakehouse · Module 8 baseline: change data capture, enforced contracts, write-audit-publish, open lineage, and a read-only agent operator
 | {near: top-center}
 
 legend: {
@@ -70,10 +70,11 @@ data: "DATA PLANE · raw files to published data products" {
 
   sources: Sources {
     class: layer
-    grid-rows: 2
+    grid-rows: 3
     grid-gap: 50
     generator: "Data generator\nsynthetic commerce data" {class: svc}
     csv: "Raw CSV files\ndata/raw · 6 entities" {class: spec}
+    cdc: "Debezium + Kafka (KRaft)\nWAL changes · compacted\ntopics novalake.ops.*" {class: svc; height: 96}
     generator -> csv: {class: data}
   }
 
@@ -104,6 +105,7 @@ data: "DATA PLANE · raw files to published data products" {
   }
 
   sources.csv -> compute.spark: "read" {class: data}
+  sources.cdc -> compute.spark: "MERGE new events\n(offsets on the branch)" {class: data}
   compute.spark -> lakehouse.catalog: "write on the\nrun's branch" {class: data}
   lakehouse.storage -> serve.duckdb: "published\ntables" {class: data}
 }
@@ -115,7 +117,7 @@ services: "PLATFORM SERVICES · state, observability, and agent access" {
   spacer1: "" {width: 380; height: 10; style: {opacity: 0}}
   marquez: "Marquez :3001\nOpenLineage store and UI" {class: svc}
   postgres: "PostgreSQL\nops · nessie · dagster · marquez" {class: store}
-  mcp: "NovaLake MCP server :8765\n11 read-only tools\nDagster · Marquez · Nessie · DuckDB" {class: svc; height: 96}
+  mcp: "NovaLake MCP server :8765\n12 read-only tools\nDagster · Marquez · Nessie\nDuckDB · Kafka · Debezium" {class: svc; height: 110}
   marquez -> postgres: {class: meta}
 }
 
@@ -126,3 +128,4 @@ control.spec.contract -> data.compute.spark: "rules and\nschema checks" {class: 
 control.orchestration.publish -> data.lakehouse.catalog: "merge into main" {class: flow}
 data.compute.spark -> services.marquez: "OpenLineage events" {class: meta}
 data.serve.agents -> services.mcp: "MCP tools\n(read tier)" {class: meta}
+services.postgres -> data.sources.cdc: "ops changes\n(logical replication)" {class: data}

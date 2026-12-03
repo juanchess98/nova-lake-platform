@@ -97,6 +97,32 @@ def no_unexpected_columns(columns: Sequence[str]) -> DataCheck:
     )
 
 
+def cdc_connector_running() -> DataCheck:
+    """WARN when the Debezium connector feeding a CDC-loaded table is not running (Module 8, ADR-019).
+
+    The table stays usable: it holds every change Kafka captured, but changes made in Postgres since the
+    connector stopped are missing. Tables loaded from CSV files (no ``_cdc_op`` column) pass.
+    """
+
+    def evaluate(df: DataFrame) -> Evaluation:
+        if "_cdc_op" not in df.columns:
+            return True, {"source": "csv"}
+        from core.cdc import CdcError, ConnectClient
+
+        try:
+            status = ConnectClient().status()
+        except CdcError as error:
+            return False, {"state": "UNREACHABLE", "error": str(error)}
+        return status.running, status.summary()
+
+    return DataCheck(
+        "cdc_connector_running",
+        "The Debezium connector that captures this table's changes is running (CDC loads only).",
+        evaluate,
+        WARN,
+    )
+
+
 def matches_schema(schema: Dict[str, str]) -> DataCheck:
     """Every contract column exists with the contract type. Technical columns (``_*``) may be added."""
     expected = dict(schema)

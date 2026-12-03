@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("build", "up", "down", "reset", "test", "pipeline", "branches", "bronze", "silver", "gold", "all")]
+    [ValidateSet("build", "up", "down", "reset", "test", "pipeline", "simulate", "branches", "bronze", "silver", "gold", "all")]
     [string]$Step
 )
 
@@ -67,8 +67,8 @@ switch ($Step) {
         Invoke-Compose -ComposeArgs @("down", "--remove-orphans")
     }
     "reset" {
-        # Destructive: removes Postgres (ops schema + Nessie catalog) and MinIO (table data) volumes.
-        Write-Host "Removing NovaLake containers and data volumes (Postgres, Nessie catalog, MinIO)..."
+        # Destructive: removes Postgres (ops schema + Nessie catalog), MinIO (table data), and Kafka (CDC topics) volumes.
+        Write-Host "Removing NovaLake containers and data volumes (Postgres, Nessie catalog, MinIO, Kafka)..."
         Invoke-Compose -ComposeArgs @("--profile", "lab", "down", "--volumes", "--remove-orphans")
     }
     "test" {
@@ -80,6 +80,11 @@ switch ($Step) {
         # It writes to a Nessie branch and publishes to main only if every blocking check passed.
         Invoke-Compose -ComposeArgs @("exec", "dagster-webserver", "dagster", "job", "execute", "-m", "orchestration.definitions", "-j", "novalake_pipeline")
     }
+    "simulate" {
+        # Module 8: apply simulated activity to the operational Postgres (new, completed, delivered, and
+        # cancelled orders; customers moving). Debezium captures it; the next "pipeline" run merges it.
+        Invoke-Compose -ComposeArgs @("exec", "-T", "dagster-webserver", "python", "-m", "ingestion.cdc.simulate")
+    }
     "branches" {
         # Nessie branches. Runs that failed a blocking check (or were not published) keep theirs.
         Invoke-Compose -ComposeArgs @("exec", "-T", "spark-master", "python", "-m", "core.catalog", "list")
@@ -88,7 +93,7 @@ switch ($Step) {
     "silver" { Invoke-JobList -JobPaths $silverJobs }
     "gold" { Invoke-JobList -JobPaths $goldJobs }
     "all" {
-        # Direct CLI run without orchestration (debugging). Prefer "pipeline".
+        # Direct CLI run without orchestration (debugging): loads the raw CSV files. Prefer "pipeline".
         Invoke-JobList -JobPaths $bronzeJobs
         Invoke-JobList -JobPaths $silverJobs
         Invoke-JobList -JobPaths $goldJobs

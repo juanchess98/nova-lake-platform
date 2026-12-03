@@ -6,7 +6,7 @@ dagster = pytest.importorskip("dagster", reason="Dagster is installed from requi
 
 from dagster import AssetKey, Definitions  # noqa: E402
 
-from core.config import CATALOG_REF_ENV_VAR, RAW_DIR_ENV_VAR  # noqa: E402
+from core.config import CATALOG_REF_ENV_VAR, RAW_DIR_ENV_VAR, SOURCE_ENV_VAR  # noqa: E402
 from core.contracts import load_contract  # noqa: E402
 from core.lineage import PARENT_JOB_ENV_VAR, PARENT_RUN_ENV_VAR  # noqa: E402
 from core.pipeline import ENTITIES, JOBS, tables  # noqa: E402
@@ -70,6 +70,15 @@ def test_run_jobs_write_to_the_run_branch_not_main():
     # Lineage events of the job point to the Dagster run as their parent.
     assert env[PARENT_RUN_ENV_VAR] == run_id and env[PARENT_JOB_ENV_VAR] == "novalake_pipeline"
     assert RAW_DIR_ENV_VAR not in env
+
+
+def test_source_tag_selects_cdc_or_csv_per_run():
+    # Module 8: the run tag novalake/source overrides the deployment default (NOVALAKE_SOURCE).
+    assert run_env("1a2b3c4d-0000", "novalake_pipeline", source="csv")[SOURCE_ENV_VAR] == "csv"
+    assert run_env("1a2b3c4d-0000", "novalake_pipeline", source="cdc")[SOURCE_ENV_VAR] == "cdc"
+    assert SOURCE_ENV_VAR not in run_env("1a2b3c4d-0000", "novalake_pipeline")  # the service default applies
+    with pytest.raises(ValueError):
+        run_env("1a2b3c4d-0000", "novalake_pipeline", source="parquet")
 
 
 def test_eval_runs_read_injected_raw_files_and_never_publish():

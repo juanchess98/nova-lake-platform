@@ -1,0 +1,17 @@
+# NovaLake after Module 8. Starts from the current platform (platform.d2), fades what did not exist yet,
+# restores the labels of that time, and highlights in green what this module added.
+# Rendered to docs/diagrams/evolution/m8.svg by scripts/render_diagrams.
+...@platform
+
+title: |md
+  # Module 8 · CDC ingestion
+  Added: Postgres as the source of record, Debezium, Kafka (KRaft), incremental Bronze MERGE and Silver, ingestion health tool · Value: the lakehouse follows the operational database, and its lag is visible
+|
+data.sources.cdc: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+services.postgres: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+services.mcp: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.(sources.cdc -> compute.spark)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+(services.postgres -> data.sources.cdc)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+
+legend.grid-columns: 6
+legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}

@@ -101,17 +101,30 @@ class JobRun:
         self.published: List[lineage.PublishedTable] = []
 
     def publish(self, layer: str, table: str, df: DataFrame, describe: Optional[Describe] = None) -> DataFrame:
-        """Write ``df`` to ``novalake.<layer>.<table>``, then check and report the published table."""
-        identifier = table_identifier(layer, table)
+        """Write ``df`` to ``novalake.<layer>.<table>`` (replacing it), then check and report the published table."""
         ensure_namespace(self.spark, layer)
         write_iceberg_table(df, layer, table)
+        return self.report(layer, table, describe)
 
+    def report(
+        self,
+        layer: str,
+        table: str,
+        describe: Optional[Describe] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> DataFrame:
+        """Check and report a table the job has already written (Module 8: CDC MERGE and incremental Silver).
+
+        ``metadata`` adds facts about the write itself, such as consumed offsets or the incremental scope.
+        """
+        identifier = table_identifier(layer, table)
         written = self.spark.table(identifier)
-        metadata: Dict[str, Any] = {
+        metadata = {
             "table": identifier,
             "catalog_ref": catalog_ref(),
             "row_count": written.count(),
             "snapshot_id": self._snapshot_id(identifier),
+            **(metadata or {}),
         }
         if describe:
             metadata.update(describe(written))

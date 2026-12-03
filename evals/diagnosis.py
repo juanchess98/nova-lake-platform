@@ -20,8 +20,11 @@ ROOT_CAUSES = (
     "unexpected_columns",
     "invalid_values",
     "broken_references",
+    "cdc_connector_down",
     "none",
 )
+# The dataset of a diagnosis whose cause affects every entity (the CDC feed as a whole).
+ALL_DATASETS = "all"
 
 # Score weights: the root cause and the broken dataset matter most; naming the evidence (checks) and the
 # run outcome complete the diagnosis.
@@ -45,6 +48,11 @@ class Scenario:
     faults: Tuple[Fault, ...]
     expected: Expected
 
+    @property
+    def source(self) -> str:
+        """Where the run loads Bronze from: the live CDC feed for feed faults, else injected CSV files."""
+        return "cdc" if any(fault.on_feed for fault in self.faults) else "csv"
+
 
 def load_scenarios(path: Path = SCENARIOS_PATH) -> List[Scenario]:
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -58,7 +66,7 @@ def load_scenarios(path: Path = SCENARIOS_PATH) -> List[Scenario]:
                 id=raw["id"],
                 title=raw["title"],
                 description=raw["description"].strip(),
-                faults=tuple(Fault(f["kind"], f["entity"], dict(f.get("params", {}))) for f in raw["faults"]),
+                faults=tuple(Fault(f["kind"], f.get("entity", ""), dict(f.get("params", {}))) for f in raw["faults"]),
                 expected=Expected(
                     expected["run_outcome"], expected["root_cause"], expected["dataset"], tuple(expected.get("checks", []))
                 ),

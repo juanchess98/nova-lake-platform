@@ -2,13 +2,32 @@
 
 NovaLake is a modular, local-first lakehouse platform that demonstrates how a modern data platform evolves module by module, toward an **agent-operable data platform** that AI agents can build and operate safely under human control (see ADR-010 and `docs/roadmap.md`).
 
-**Current baseline:** Module 7 - Platform MCP Server and Read-Only Agent Operator. Next: Module 8 - CDC Ingestion.
+**Current baseline:** Module 8 - CDC Ingestion. Next: Module 9 - Agent Builder and Operator (write access).
+
+## Module 8 Deliverables
+
+Module 8 makes the operational Postgres the source of record and loads its changes incrementally:
+
+- **Change data capture:** Debezium (Kafka Connect) reads the write-ahead log of the `ops` schema into Kafka (KRaft mode), one compacted topic per table (`novalake.ops.<entity>`). `cdc-setup` seeds `ops` from `data/raw` on the first start and registers the connector.
+- **Incremental Bronze:** each Bronze job reads only the events since its last offsets and `MERGE`s them by key; deletes stay as marked rows (`_cdc_deleted`). Offsets are stored on the run's Nessie branch, so they reach `main` only when the run publishes.
+- **Incremental Silver:** Silver recomputes only the keys whose rows, or parent rows, changed since its watermark (a customer who moves revalidates their orders), in Silver and quarantine.
+- **Ingestion health:** a `cdc_connector_running` check on every Bronze table, offsets, lag, and events per operation in Dagster, and a twelfth MCP tool, `get_ingestion_status`, with connector state, replication slot, lag per table, and Silver watermarks.
+- **A feed fault for agents:** the evaluation `cdc_connector_paused` pauses the connector during a run; the agent must diagnose `cdc_connector_down`.
+
+Try it:
+
+```powershell
+.\scripts\run_job.ps1 simulate
+.\scripts\run_job.ps1 pipeline
+```
+
+Upgrading from Module 7: `run_job up` rebuilds the images (Spark's Kafka source), restarts Postgres with logical replication, starts Kafka, Kafka Connect, and `cdc-setup`, and seeds `ops`. No `reset` is needed. The first pipeline run rebuilds Bronze and Silver from the Kafka snapshot; Gold is unchanged.
 
 ## Module 7 Deliverables
 
 Module 7 gives agents typed, read-only access to the platform and measures how well they diagnose failures:
 
-- **NovaLake MCP server** (`http://localhost:8765/mcp`): eleven read-only tools over the contract and registry, Dagster runs and checks, Marquez lineage, Nessie branches, quarantine, raw source files, and DuckDB. Every tool is in the `read` permission tier. `.mcp.json` registers it for Claude Code in this repository over stdio (`docker exec` into the `mcp` container).
+- **NovaLake MCP server** (`http://localhost:8765/mcp`): eleven read-only tools (twelve since Module 8) over the contract and registry, Dagster runs and checks, Marquez lineage, Nessie branches, quarantine, raw source files, and DuckDB. Every tool is in the `read` permission tier. `.mcp.json` registers it for Claude Code in this repository over stdio (`docker exec` into the `mcp` container).
 - **Read-only SQL for agents:** the `query` tool runs one SELECT on any branch with DuckDB, with no access to local files or the network, a row cap, and a timeout.
 - **Fault-injection evaluations:** six scenarios (missing column, unexpected column, missing file, empty file, invalid values, broken references) break a copy of the raw files, run the pipeline on a branch without publishing (`novalake_eval`), and score the agent's diagnosis. Agents: a rule-based baseline and Claude Code (headless, limited to the MCP tools).
 - **Job errors in the run log:** a failed job now logs its exception to Dagster, so the cause is visible in the UI and to agents, not only in the process output.
@@ -129,6 +148,7 @@ Module 2 behavior that remains unchanged:
 - Module 5 formal architecture: `docs/architecture/module_05_wap_and_duckdb.md`
 - Module 6 formal architecture: `docs/architecture/module_06_contracts_and_lineage.md`
 - Module 7 formal architecture: `docs/architecture/module_07_mcp_agent_operator.md`
+- Module 8 formal architecture: `docs/architecture/module_08_cdc_ingestion.md`
 - Data contract model and versioning rules: `core/contracts.py`
 - Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
@@ -213,6 +233,7 @@ Service endpoints after startup:
 - Dagster UI: `http://localhost:3000`
 - Marquez lineage UI: `http://localhost:3001` (API: `http://localhost:5000/api/v1`)
 - NovaLake MCP server (read-only tools for agents): `http://localhost:8765/mcp`
+- Kafka Connect REST API (Debezium connector status): `http://localhost:8083/connectors/novalake-ops/status`
 - Spark master UI: `http://localhost:8080`
 - Spark worker UI: `http://localhost:8081`
 - Nessie Iceberg REST catalog: `http://localhost:19120/iceberg` (Nessie API: `http://localhost:19120/api/v2`)
@@ -473,8 +494,8 @@ If you want the shortest safe sequence:
 - Module 4: Asset-Based Orchestration (Dagster assets, asset checks, run history)
 - Module 5: Open Catalog, Write-Audit-Publish, and DuckDB as a second engine
 - Module 6: Data Contracts and Lineage (contract-driven checks, contract versioning, OpenLineage + Marquez)
-- Module 7: Platform MCP Server and Read-Only Agent Operator (read-only MCP tools, fault-injection evaluations) (current baseline)
-- Module 8: CDC Ingestion
+- Module 7: Platform MCP Server and Read-Only Agent Operator (read-only MCP tools, fault-injection evaluations)
+- Module 8: CDC Ingestion (Debezium, Kafka, incremental Bronze and Silver) (current baseline)
 - Module 9: Agent Builder and Operator (write access with human approval)
 - Module 10: Streaming Analytics (optional)
 

@@ -9,7 +9,7 @@ from core.pipeline import ENTITIES, JOBS, table_spec, tables
 from core.quality import ERROR
 
 READ_PATTERN = re.compile(r'table_identifier\("(\w+)", "(\w+)"\)')
-SILVER_WRITE_PATTERN = re.compile(r'publish_silver\(job, "(\w+)"')
+SILVER_WRITE_PATTERN = re.compile(r'publish_silver(?:_incremental)?\(\s*job,\s*"(\w+)"')
 GOLD_WRITE_PATTERN = re.compile(r'job\.publish\("(\w+)", "(\w+)"')
 BRONZE_WRITE_PATTERN = re.compile(r'ingest_raw_dataset_to_bronze\("(\w+)"\)')
 

@@ -7,7 +7,7 @@ see exactly what was rejected and why.
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
@@ -188,6 +188,130 @@ def publish_silver(job: JobRun, entity: str, result: SilverResult) -> None:
     if rejected_count:
         for reason, count in rejection_summary(quarantine_df)["rejections_by_reason"].items():
             job.logger.warning("Silver %s rejection reason %s: %d rows", entity, reason, count)
+
+
+# --- Incremental Silver from CDC Bronze (Module 8, ADR-019) ---------------------------------------
+
+CDC_OP = "_cdc_op"
+CDC_DELETED = "_cdc_deleted"
+CDC_COLUMNS = ("_cdc_op", "_cdc_offset", "_cdc_source_ts", "_cdc_deleted")
+INGESTED_AT = "_ingestion_timestamp"
+
+
+def live_rows(bronze_df: DataFrame) -> DataFrame:
+    """Bronze rows that still exist in the source, without CDC columns (Silver's input schema)."""
+    return bronze_df.filter(~F.col(CDC_DELETED)).drop(*CDC_COLUMNS)
+
+
+def ancestors(entity: str) -> List[str]:
+    """Entities whose Silver tables this entity's rules read, transitively (contract foreign keys)."""
+    found: List[str] = []
+    for foreign_key in contracts.load_contract().entities[entity].foreign_keys:
+        for parent in [foreign_key.entity, *ancestors(foreign_key.entity)]:
+            if parent not in found:
+                found.append(parent)
+    return found
+
+
+def changed_keys(bronze: Callable[[str], DataFrame], entity: str, since: Column) -> DataFrame:
+    """Primary keys of ``entity`` whose Silver result may change: their Bronze row changed after ``since``,
+    or a row they reference did (a deleted customer turns its orders into ``unknown_customer``, and so on).
+    """
+    dataset = contracts.load_contract().entities[entity]
+    rows = bronze(entity)
+    key = list(dataset.key)
+    keys = rows.filter(F.col(INGESTED_AT) > since).select(*key)
+    for foreign_key in dataset.foreign_keys:
+        parent = changed_keys(bronze, foreign_key.entity, since).withColumnRenamed(foreign_key.ref_column, foreign_key.column)
+        keys = keys.unionByName(rows.join(parent, on=foreign_key.column, how="left_semi").select(*key))
+    return keys.distinct()
+
+
+def incremental_scope(bronze: Callable[[str], DataFrame], entity: str, scope_column: str, since: Column) -> DataFrame:
+    """Values of ``scope_column`` to recompute: the scope of every changed key, deleted rows included.
+
+    The scope column groups rows that rules evaluate together (``order_id`` for order items, whose
+    subtotal rule sums an order's lines), so a recomputed group is always complete.
+    """
+    key = list(contracts.load_contract().entities[entity].key)
+    changed = changed_keys(bronze, entity, since)
+    return bronze(entity).join(changed, on=key, how="left_semi").select(scope_column).distinct()
+
+
+def _replace_scope(spark: Any, identifier: str, scope_column: str, scope_view: str, rows: DataFrame) -> None:
+    """Delete the table's rows in the scope and append their recomputed rows (both on the run's branch)."""
+    spark.sql(f"DELETE FROM {identifier} WHERE {scope_column} IN (SELECT {scope_column} FROM {scope_view})")
+    rows.writeTo(identifier).append()
+
+
+def publish_silver_incremental(
+    job: JobRun,
+    entity: str,
+    bronze_df: DataFrame,
+    transform: Callable[[DataFrame], SilverResult],
+    scope_column: str,
+) -> None:
+    """Publish Silver and quarantine from Bronze, recomputing only what changed when Bronze comes from CDC.
+
+    - Bronze from CSV (no ``_cdc_op``): full rebuild, as before Module 8.
+    - Bronze from CDC, first run or no watermark on Silver: full rebuild from the live rows.
+    - Otherwise: the scope of the keys changed since Silver's watermark (``incremental_scope``) is deleted
+      from Silver and quarantine and recomputed with the same ``transform`` and the full parent tables.
+
+    The watermark is the latest Bronze ``_ingestion_timestamp`` (this entity and its ancestors) read at the
+    start, stored as a Silver table property on the run's branch: it reaches ``main`` only with the data.
+    """
+    from core import cdc
+    from core.spark import set_table_property, table_exists, table_identifier, table_property
+
+    if CDC_OP not in bronze_df.columns:
+        publish_silver(job, entity, transform(bronze_df))
+        return
+
+    spark = job.spark
+
+    def bronze(name: str) -> DataFrame:
+        return bronze_df if name == entity else spark.table(table_identifier("bronze", name))
+
+    # Formatted by Spark in its session time zone and parsed back the same way, never through Python datetimes.
+    stamps = [
+        bronze(name).agg(F.date_format(F.max(INGESTED_AT), "yyyy-MM-dd HH:mm:ss.SSSSSS")).collect()[0][0]
+        for name in [entity, *ancestors(entity)]
+    ]
+    latest = max((stamp for stamp in stamps if stamp), default=None)
+    silver_id = table_identifier("silver", entity)
+    quarantine_id = table_identifier(QUARANTINE_NAMESPACE, entity)
+    previous = table_property(spark, silver_id, cdc.WATERMARK_PROPERTY)
+
+    if previous is None or not table_exists(spark, quarantine_id):
+        publish_silver(job, entity, transform(live_rows(bronze_df)))
+        mode, scope_size = "rebuild", None
+    else:
+        since = F.lit(previous).cast("timestamp")
+        scope = incremental_scope(bronze, entity, scope_column, since).cache()
+        scope.createOrReplaceTempView("silver_scope")
+        scope_size = scope.count()
+        subset = live_rows(bronze_df).join(scope, on=scope_column, how="left_semi")
+        result = transform(subset)
+        _replace_scope(spark, silver_id, scope_column, "silver_scope", result.valid)
+        _replace_scope(spark, quarantine_id, scope_column, "silver_scope", to_quarantine(result.rejected))
+        scope.unpersist()
+        mode = "incremental"
+
+    if latest is not None:
+        set_table_property(spark, silver_id, cdc.WATERMARK_PROPERTY, latest)
+    if mode == "incremental":
+        facts = {"mode": mode, "scope_column": scope_column, "scope_size": scope_size, "watermark_from": previous}
+        valid_df = job.report("silver", entity, metadata=facts)
+        quarantine_df = job.report(QUARANTINE_NAMESPACE, entity, rejection_summary, metadata=facts)
+        job.logger.info(
+            "Silver %s: incremental over %d %s values; %d valid rows, %d rejected rows",
+            entity,
+            scope_size,
+            scope_column,
+            valid_df.count(),
+            quarantine_df.count(),
+        )
 
 
 def _drop_reference_columns(df: DataFrame) -> DataFrame:

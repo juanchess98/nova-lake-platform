@@ -2,12 +2,13 @@
 #
 # Each scenario breaks a copy of the raw files (evals/faults.py), runs the pipeline on a Nessie branch
 # without publishing (Dagster job novalake_eval), and asks an agent to diagnose the run. The agent sees
-# only the run id and the read-only MCP tools, never this file.
+# only the run id and the read-only MCP tools, never this file. Feed faults (Module 8, no entity) break
+# the live CDC feed instead, for the duration of a run that loads Bronze through CDC.
 #
 # expected:
 #   run_outcome: failed | succeeded_with_warnings | succeeded
 #   root_cause: one of evals/diagnosis.py ROOT_CAUSES
-#   dataset: the entity whose source file was broken
+#   dataset: the entity whose source was broken, or "all" for the whole feed
 #   checks: failed or warning checks that must appear in the diagnosis (<asset>:<check>)
 
 scenarios:
@@ -76,3 +77,22 @@ scenarios:
       root_cause: broken_references
       dataset: order_items
       checks: [quarantine/order_items:no_rejected_rows]
+
+  - id: cdc_connector_paused
+    title: The change feed stops
+    description: >
+      The Debezium connector is paused while the pipeline runs, so changes in the operational Postgres stop
+      reaching Kafka and Bronze silently goes stale.
+    faults:
+      - {kind: pause_connector}
+    expected:
+      run_outcome: succeeded_with_warnings
+      root_cause: cdc_connector_down
+      dataset: all
+      checks:
+        - bronze/customers:cdc_connector_running
+        - bronze/products:cdc_connector_running
+        - bronze/orders:cdc_connector_running
+        - bronze/order_items:cdc_connector_running
+        - bronze/payments:cdc_connector_running
+        - bronze/shipments:cdc_connector_running

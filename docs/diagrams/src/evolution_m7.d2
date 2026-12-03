@@ -9,8 +9,12 @@ title: |md
 |
 control.engineering.evals: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
 data.serve.agents: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
-services.mcp: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+services.mcp: "NovaLake MCP server :8765\n11 read-only tools\nDagster · Marquez · Nessie · DuckDB" {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
 (data.serve.agents -> services.mcp)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+
+data.sources.cdc.style.opacity: 0.1
+data.(sources.cdc -> compute.spark)[0].style.opacity: 0.1
+(services.postgres -> data.sources.cdc)[0].style.opacity: 0.1
 
 legend.grid-columns: 6
 legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}

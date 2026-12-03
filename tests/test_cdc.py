@@ -1,0 +1,307 @@
+"""Module 8: change data capture (ADR-019). No Kafka, Postgres, or Iceberg needed.
+
+Spark tests build Kafka-shaped records (key, value as JSON bytes) and Bronze-shaped DataFrames with a
+local SparkSession; the MERGE itself and the services are verified by the end-to-end demo.
+"""
+
+import json
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+import pytest
+
+from core import cdc
+from core.config import RAW_DIR_ENV_VAR, SOURCE_ENV_VAR, source_mode
+from core.contracts import load_contract
+
+# --- Source mode -----------------------------------------------------------------------------------
+
+
+def test_source_mode_defaults_to_csv_and_raw_dir_overrides_cdc(monkeypatch):
+    monkeypatch.delenv(SOURCE_ENV_VAR, raising=False)
+    monkeypatch.delenv(RAW_DIR_ENV_VAR, raising=False)
+    assert source_mode() == "csv"
+    monkeypatch.setenv(SOURCE_ENV_VAR, "cdc")
+    assert source_mode() == "cdc"
+    monkeypatch.setenv(RAW_DIR_ENV_VAR, "evals/.work/x/raw")  # fault injection breaks files: always CSV
+    assert source_mode() == "csv"
+    monkeypatch.delenv(RAW_DIR_ENV_VAR)
+    monkeypatch.setenv(SOURCE_ENV_VAR, "parquet")
+    with pytest.raises(ValueError):
+        source_mode()
+
+
+# --- Connector, offsets, lag ------------------------------------------------------------------------
+
+
+def test_connector_captures_the_contract_tables_with_exact_decimals():
+    entities = list(load_contract().entities)
+    config = cdc.connector_config(entities, {"host": "pg", "port": "5432", "user": "u", "password": "p", "dbname": "db"})
+    assert config["table.include.list"] == ",".join(f"ops.{entity}" for entity in entities)
+    assert config["decimal.handling.mode"] == "string"
+    assert config["topic.creation.default.cleanup.policy"] == "compact"
+    assert config["value.converter.schemas.enable"] == "false"
+    assert cdc.topic("orders") == "novalake.ops.orders"
+
+
+def test_offsets_round_trip_and_ignore_other_topics():
+    text = cdc.encode_offsets("novalake.ops.orders", {0: 15025})
+    assert cdc.decode_offsets(text, "novalake.ops.orders") == {0: 15025}
+    assert cdc.decode_offsets(text, "novalake.ops.payments") is None
+    assert cdc.decode_offsets(None, "novalake.ops.orders") is None
+    assert cdc.decode_offsets("not json", "novalake.ops.orders") is None
+
+
+def test_lag_counts_unconsumed_events():
+    partitions = {0: {"earliest": 0, "end": 120}}
+    assert cdc.lag({0: 100}, partitions) == 20
+    assert cdc.lag(None, partitions) == 120  # nothing consumed yet
+    assert cdc.lag({0: 120}, partitions) == 0
+
+
+def test_connector_is_running_only_with_running_tasks():
+    assert cdc.ConnectorStatus("c", "RUNNING", [{"id": 0, "state": "RUNNING"}]).running
+    assert not cdc.ConnectorStatus("c", "RUNNING", []).running
+    failed = cdc.ConnectorStatus("c", "RUNNING", [{"id": 0, "state": "FAILED", "trace": "PSQLException: boom\n\tat x"}])
+    assert not failed.running
+    assert failed.summary()["tasks"][0]["error"] == "PSQLException: boom"
+    assert not cdc.ConnectorStatus("c", "PAUSED", [{"id": 0, "state": "PAUSED"}]).running
+
+
+def test_connect_client_reports_a_missing_connector_and_an_unreachable_service():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(404)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.handle_request, daemon=True).start()
+    status = cdc.ConnectClient(f"http://127.0.0.1:{server.server_port}").status()
+    server.server_close()
+    assert status.state == "MISSING" and not status.running
+
+    with pytest.raises(cdc.CdcError):
+        cdc.ConnectClient(f"http://127.0.0.1:{server.server_port}", timeout=2).status()
+
+
+# --- Debezium events -> Bronze rows (Spark) --------------------------------------------------------
+
+SNAPSHOT_TS = 1732405971000000  # 2024-11-23 23:52:51 as Debezium MicroTimestamp
+
+
+def kafka_records(spark, events):
+    """Kafka source rows: (key, value, topic, partition, offset); value None is a tombstone."""
+    from pyspark.sql import types as T
+
+    schema = T.StructType(
+        [
+            T.StructField("key", T.BinaryType()),
+            T.StructField("value", T.BinaryType()),
+            T.StructField("topic", T.StringType()),
+            T.StructField("partition", T.IntegerType()),
+            T.StructField("offset", T.LongType()),
+        ]
+    )
+    rows = [
+        (
+            json.dumps(key).encode(),
+            json.dumps(value).encode() if value is not None else None,
+            "novalake.ops.shipments",
+            0,
+            offset,
+        )
+        for offset, (key, value) in enumerate(events)
+    ]
+    return spark.createDataFrame(rows, schema)
+
+
+def shipment(shipment_id, status="shipped", delivery=None):
+    return {
+        "shipment_id": shipment_id,
+        "order_id": "ORD00002161",
+        "shipment_timestamp": SNAPSHOT_TS,
+        "delivery_timestamp": delivery,
+        "shipment_status": status,
+        "carrier": "Correos",
+        "shipping_country": "MX",
+    }
+
+
+def event(op, after=None, before=None):
+    return {"before": before, "after": after, "op": op, "ts_ms": 1796269832853, "source": {"ts_ms": 1796269831312, "lsn": 1}}
+
+
+def test_change_events_match_the_raw_csv_text_form(spark):
+    bronze = pytest.importorskip("ingestion.cdc.bronze")
+    records = kafka_records(
+        spark,
+        [
+            ({"shipment_id": "SHP00000001"}, event("r", shipment("SHP00000001", "delivered", SNAPSHOT_TS + 604800 * 10**6))),
+            ({"shipment_id": "SHP00000002"}, event("c", shipment("SHP00000002"))),
+            ({"shipment_id": "SHP00000002"}, event("d", before={"shipment_id": "SHP00000002"})),
+            ({"shipment_id": "SHP00000002"}, None),  # tombstone after the delete
+        ],
+    )
+    rows = bronze.change_events(records, "shipments").orderBy("_cdc_offset").collect()
+
+    assert len(rows) == 3  # the tombstone is dropped
+    first = rows[0].asDict()
+    # The same text as data/raw/shipments.csv, so Silver parses CDC and CSV rows identically.
+    assert first["shipment_timestamp"] == "2024-11-23 23:52:51"
+    assert first["delivery_timestamp"] == "2024-11-30 23:52:51"
+    assert (first["_cdc_op"], first["_cdc_deleted"], first["_source_file"]) == ("r", False, "kafka://novalake.ops.shipments/0@0")
+    assert rows[1]["delivery_timestamp"] is None
+    deleted = rows[2].asDict()
+    assert deleted["shipment_id"] == "SHP00000002" and deleted["_cdc_deleted"] and deleted["carrier"] is None
+    assert set(bronze.METADATA_COLUMNS) <= set(first)
+
+
+def test_decimals_dates_and_booleans_keep_their_source_text(spark):
+    bronze = pytest.importorskip("ingestion.cdc.bronze")
+    from pyspark.sql import functions as F
+
+    values = spark.createDataFrame([(19000, True, "1394.33")], "days int, flag boolean, amount string")
+    row = values.select(
+        bronze.as_source_text(F.col("days"), "date").alias("date"),
+        bronze.as_source_text(F.col("flag"), "boolean").alias("flag"),
+        bronze.as_source_text(F.col("amount"), "decimal(12,2)").alias("amount"),
+    ).first()
+    assert (row["date"], row["flag"], row["amount"]) == ("2022-01-08", "true", "1394.33")
+
+
+def test_latest_event_per_key_wins(spark):
+    bronze = pytest.importorskip("ingestion.cdc.bronze")
+    records = kafka_records(
+        spark,
+        [
+            ({"shipment_id": "SHP1"}, event("c", shipment("SHP1", "shipped"))),
+            ({"shipment_id": "SHP1"}, event("u", shipment("SHP1", "delayed"))),
+            ({"shipment_id": "SHP1"}, event("u", shipment("SHP1", "delivered", SNAPSHOT_TS))),
+        ],
+    )
+    latest = bronze.latest_per_key(bronze.change_events(records, "shipments"), ["shipment_id"]).collect()
+    assert [(row["shipment_status"], row["_cdc_offset"]) for row in latest] == [("delivered", 2)]
+
+
+def test_read_plan_resumes_or_rebuilds():
+    bronze = pytest.importorskip("ingestion.cdc.bronze")
+    partitions = {0: {"earliest": 0, "end": 500}}
+    assert bronze.plan_read(None, partitions) == ({0: 0}, True)  # first CDC load
+    assert bronze.plan_read({0: 480}, partitions) == ({0: 480}, False)  # resume
+    assert bronze.plan_read({0: 900}, partitions) == ({0: 0}, True)  # topic recreated: rebuild
+    assert bronze.plan_read({0: 10}, {0: {"earliest": 50, "end": 500}}) == ({0: 50}, False)  # compacted head
+
+
+def test_merge_is_idempotent_and_keeps_deletes_as_marked_rows():
+    bronze = pytest.importorskip("ingestion.cdc.bronze")
+    statement = bronze.merge_statement("novalake.bronze.orders", "batch", ["order_id"], ["order_id", "_cdc_offset"])
+    assert "ON t.order_id = s.order_id" in statement
+    # Only a newer Kafka offset changes a row, so reading the same events again changes nothing.
+    assert statement.count("s._cdc_offset > t._cdc_offset") == 2
+    assert "THEN DELETE" not in statement and "t._cdc_deleted = s._cdc_deleted" in statement
+    assert "WHEN NOT MATCHED AND s._cdc_op <> 'd' THEN INSERT" in statement
+
+
+# --- Incremental Silver scope (Spark) ---------------------------------------------------------------
+
+T0 = datetime(2026, 12, 1, 10, 0, 0)
+T1 = T0 + timedelta(hours=1)
+
+
+def frames(spark, tables):
+    """name -> DataFrame from {name: [dict rows]} with _ingestion_timestamp values."""
+    built = {name: spark.createDataFrame(rows) for name, rows in tables.items()}
+    return lambda name: built[name]
+
+
+def test_ancestors_follow_the_contract_foreign_keys():
+    common = pytest.importorskip("transformations.bronze_to_silver.common")
+    assert common.ancestors("customers") == []
+    assert common.ancestors("orders") == ["customers"]
+    assert set(common.ancestors("order_items")) == {"orders", "customers", "products"}
+    assert common.ancestors("shipments") == ["orders", "customers"]
+
+
+def test_scope_includes_rows_whose_parents_changed(spark):
+    common = pytest.importorskip("transformations.bronze_to_silver.common")
+    from pyspark.sql import functions as F
+
+    bronze = frames(
+        spark,
+        {
+            "customers": [
+                {"customer_id": "C1", "_ingestion_timestamp": T1},  # changed after the watermark
+                {"customer_id": "C2", "_ingestion_timestamp": T0},
+            ],
+            "orders": [
+                {"order_id": "O1", "customer_id": "C1", "_ingestion_timestamp": T0},  # its customer changed
+                {"order_id": "O2", "customer_id": "C2", "_ingestion_timestamp": T1},  # changed itself
+                {"order_id": "O3", "customer_id": "C2", "_ingestion_timestamp": T0},  # unchanged
+            ],
+            "products": [{"product_id": "P1", "_ingestion_timestamp": T0}],
+            "order_items": [
+                {"order_item_id": "I1", "order_id": "O1", "product_id": "P1", "_ingestion_timestamp": T0},
+                {"order_item_id": "I2", "order_id": "O3", "product_id": "P1", "_ingestion_timestamp": T0},
+                {"order_item_id": "I3", "order_id": "O3", "product_id": "P1", "_ingestion_timestamp": T1},
+            ],
+        },
+    )
+    since = F.lit(T0)
+    orders = {row["order_id"] for row in common.incremental_scope(bronze, "orders", "order_id", since).collect()}
+    assert orders == {"O1", "O2"}
+    # Items are recomputed per order (the subtotal rule sums an order's lines): O3 is complete, I2 included.
+    items = {row["order_id"] for row in common.incremental_scope(bronze, "order_items", "order_id", since).collect()}
+    assert items == {"O1", "O3"}
+
+
+def test_live_rows_drop_deleted_rows_and_cdc_columns(spark):
+    common = pytest.importorskip("transformations.bronze_to_silver.common")
+    df = spark.createDataFrame(
+        [("O1", "c", 1, T0, False), ("O2", "d", 2, T0, True)],
+        "order_id string, _cdc_op string, _cdc_offset long, _cdc_source_ts timestamp, _cdc_deleted boolean",
+    )
+    live = common.live_rows(df)
+    assert [row["order_id"] for row in live.collect()] == ["O1"]
+    assert live.columns == ["order_id"]
+
+
+# --- Connector check -------------------------------------------------------------------------------
+
+
+def test_connector_check_passes_csv_loads_and_warns_on_a_stopped_connector(spark, monkeypatch):
+    from core import quality
+
+    check = quality.cdc_connector_running()
+    assert check.severity == quality.WARN
+    assert check.run(spark.createDataFrame([("x",)], ["order_id"])).passed  # CSV Bronze
+
+    monkeypatch.setattr(cdc.ConnectClient, "status", lambda self: cdc.ConnectorStatus("novalake-ops", "PAUSED", [{"id": 0, "state": "PAUSED"}]))
+    result = check.run(spark.createDataFrame([("x", "c")], ["order_id", "_cdc_op"]))
+    assert not result.passed and result.metadata["state"] == "PAUSED"
+
+
+# --- Simulator ---------------------------------------------------------------------------------------
+
+
+def test_simulated_orders_satisfy_the_silver_amount_rules():
+    import random
+
+    from ingestion.cdc.simulate import build_order
+
+    rng = random.Random(7)
+    products = [("PROD000001", "212.26"), ("PROD000002", "119.94"), ("PROD000003", "32.44")]
+    for number in range(50):
+        order = build_order(rng, number + 1, 1, ("CUST000001", "CO"), products, datetime(2026, 12, 1))
+        for item in order["items"]:
+            assert item["line_total"] == (item["unit_price"] * item["quantity"] - item["discount_amount"]).quantize(Decimal("0.01"))
+        assert order["subtotal_amount"] == sum(item["line_total"] for item in order["items"])
+        assert order["total_amount"] == order["subtotal_amount"] + order["tax_amount"] + order["shipping_amount"]
+        assert order["order_id"].startswith("ORD") and len(order["order_id"]) == 11
