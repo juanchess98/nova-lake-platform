@@ -176,7 +176,8 @@ class PlatformTools:
     def get_run_status(self, run_id: str) -> Dict[str, Any]:
         """One run: status, step results, step errors, failed and warning checks, and row counts."""
         run = self.dagster.run(run_id)
-        failed_checks = [check for check in run["checks"] if not check["passed"]]
+        checks = run["checks"]  # with the checks a workspace registry adds (``declared: False``)
+        failed_checks = [check for check in checks if not check["passed"]]
         branch = run_branch_name(run["run_id"])
         return {
             "run_id": run["run_id"],
@@ -192,7 +193,7 @@ class PlatformTools:
             "error_logs": run["error_logs"],
             "failed_checks": [c for c in failed_checks if c["severity"] == "ERROR"],
             "warning_checks": [c for c in failed_checks if c["severity"] != "ERROR"],
-            "passed_check_count": len(run["checks"]) - len(failed_checks),
+            "passed_check_count": len(checks) - len(failed_checks),
             "materializations": [
                 {"asset": item["asset"], "metadata": _scalar_metadata(item["metadata"])}
                 for item in run["materializations"]

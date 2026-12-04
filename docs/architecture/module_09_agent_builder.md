@@ -48,6 +48,7 @@ The run tag `novalake/workspace=<id>` changes how each job of the run is launche
 - `spark-submit` runs the workspace's copy of the job script, with the workspace first on `PYTHONPATH` and as the working directory. The job reads raw files from the workspace too (they are the base commit's files).
 - Only `novalake_eval` accepts the tag. It has no publish step, and `catalog/main` refuses any run that carries the tag (`ensure_publishable`).
 - The Dagster process, the asset graph, and the checks come from the project. An agent cannot change what Dagster expects from a run, only the code that produces it.
+- Checks the workspace's registry adds are still evaluated. Dagster declares checks from the project registry and rejects any other check a job reports, so the run passes the declared ones to the job (`NOVALAKE_DECLARED_CHECKS`). `job.publish` reports those to Dagster as usual and logs each of the others as a structured Dagster event (`novalake.workspace_check {json}`). A log event is used because Dagster drops the materializations of a failed step. A failed ERROR one fails the step, which blocks downstream assets like a declared check. `get_run_status` and `validate` list them with the other checks (`declared: false`). An agent can add a check and validate against it instead of deleting it to pass.
 
 ### Branch-write tools
 

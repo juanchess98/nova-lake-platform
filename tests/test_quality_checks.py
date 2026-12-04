@@ -1,11 +1,16 @@
 """Table checks, job reporting, and Gold checks on real Gold builder output."""
 
+import json
 import logging
 from datetime import datetime
 from decimal import Decimal
+from types import SimpleNamespace
 
-from core import quality
-from core.jobs import JobRun, _PipesReporter, failure_message
+import pytest
+
+from core import jobs, quality
+from core.config import DECLARED_CHECKS_ENV_VAR, WORKSPACE_CHECK_LOG_PREFIX
+from core.jobs import DataCheckError, JobRun, _PipesReporter, failure_message
 from core.pipeline import table_spec
 from transformations.bronze_to_silver.common import rejection_summary
 from transformations.silver_to_gold.daily_revenue import build_daily_revenue
@@ -134,6 +139,7 @@ def test_rejection_summary_counts_each_reason(spark):
 class FakePipes:
     def __init__(self):
         self.messages = []
+        self.log = SimpleNamespace(info=lambda message: self.messages.append(("log", message)))
 
     def report_asset_materialization(self, **kwargs):
         self.messages.append(("materialization", kwargs))
@@ -194,3 +200,102 @@ def test_only_failed_error_checks_fail_a_cli_run():
     run._log_check("novalake.gold.daily_revenue", quality.CheckResult("not_empty", False, quality.ERROR))
 
     assert run.failed_checks == ["novalake.gold.daily_revenue:not_empty"]
+
+
+class FakeTable:
+    schema = SimpleNamespace(fields=[])
+
+    def count(self):
+        return 3
+
+
+class FakeSpark:
+    def table(self, identifier):
+        return FakeTable()
+
+    def sql(self, query):
+        return SimpleNamespace(collect=lambda: [])
+
+    def stop(self):
+        pass
+
+
+class FakeCheck:
+    def __init__(self, name, passed, severity=quality.ERROR):
+        self.result = quality.CheckResult(name, passed, severity, {"failing_rows": 0 if passed else 2})
+
+    def run(self, df):
+        return self.result
+
+
+def gold_spec_with_new_checks(monkeypatch):
+    # The registry of an agent workspace: one check Dagster declares and two it does not know.
+    spec = SimpleNamespace(
+        checks=[FakeCheck("not_empty", True), FakeCheck("has_orders", False), FakeCheck("sane_hours", False, quality.WARN)]
+    )
+    monkeypatch.setattr(jobs, "table_spec", lambda layer, table: spec)
+    monkeypatch.setenv(DECLARED_CHECKS_ENV_VAR, json.dumps({"gold/daily_revenue": ["not_empty"]}))
+
+
+def test_checks_dagster_has_not_declared_are_logged_and_block(monkeypatch):
+    # Module 9: Pipes rejects undeclared checks, so a workspace run logs them itself and fails on ERROR ones.
+    gold_spec_with_new_checks(monkeypatch)
+    pipes = FakePipes()
+    run = JobRun(spark=FakeSpark(), logger=logging.getLogger("test"), reporter=_PipesReporter(pipes))
+
+    run.report("gold", "daily_revenue")
+
+    kinds = [kind for kind, _ in pipes.messages]
+    assert kinds == ["materialization", "check", "log", "log"]
+    assert pipes.messages[1][1]["check_name"] == "not_empty"
+    logged = [json.loads(message.removeprefix(WORKSPACE_CHECK_LOG_PREFIX)) for kind, message in pipes.messages if kind == "log"]
+    assert logged == [
+        {"asset": "gold/daily_revenue", "check": "has_orders", "passed": False, "severity": "ERROR", "metadata": {"failing_rows": 2}},
+        {"asset": "gold/daily_revenue", "check": "sane_hours", "passed": False, "severity": "WARN", "metadata": {"failing_rows": 2}},
+    ]
+    assert run.failed_undeclared_checks == ["novalake.gold.daily_revenue:has_orders"]
+    assert [check.name for check in run.published[0].checks] == ["not_empty", "has_orders", "sane_hours"]
+
+
+def test_every_check_goes_to_dagster_without_a_declared_list(monkeypatch):
+    gold_spec_with_new_checks(monkeypatch)
+    monkeypatch.delenv(DECLARED_CHECKS_ENV_VAR)
+    pipes = FakePipes()
+    run = JobRun(spark=FakeSpark(), logger=logging.getLogger("test"), reporter=_PipesReporter(pipes))
+
+    run.report("gold", "daily_revenue")
+
+    assert [message["check_name"] for kind, message in pipes.messages if kind == "check"] == ["not_empty", "has_orders", "sane_hours"]
+    assert "log" not in [kind for kind, _ in pipes.messages]
+    assert run.failed_undeclared_checks == []
+
+
+def test_a_failed_undeclared_error_check_fails_the_orchestrated_job(monkeypatch):
+    gold_spec_with_new_checks(monkeypatch)
+    errors = []
+
+    class Reporter(_PipesReporter):
+        def error(self, message):
+            errors.append(message)
+
+    monkeypatch.setattr(jobs, "_reporter", lambda: _single(Reporter(FakePipes())))
+    monkeypatch.setattr(jobs, "create_spark_session", lambda app_name: FakeSpark())
+    monkeypatch.setattr(jobs.lineage, "LineageEmitter", lambda: SimpleNamespace(emit=lambda event: None))
+
+    with pytest.raises(DataCheckError, match="has_orders"):
+        with jobs.spark_job("gold_daily_revenue", logging.getLogger("test")) as run:
+            run.report("gold", "daily_revenue")
+    assert errors and "has_orders" in errors[0]
+
+
+class _single:
+    """A context manager yielding one value (stands in for the Pipes connection)."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def __enter__(self):
+        return self.value
+
+    def __exit__(self, *args):
+        return False

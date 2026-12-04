@@ -11,7 +11,7 @@ pytest.importorskip("pyspark")  # core.pipeline -> core.quality imports pyspark
 
 from core import cdc  # noqa: E402
 from core.catalog import Branch, run_branch_name  # noqa: E402
-from core.config import PROJECT_ROOT, raw_file_path, resolve_raw_dir  # noqa: E402
+from core.config import PROJECT_ROOT, WORKSPACE_CHECK_LOG_PREFIX, raw_file_path, resolve_raw_dir  # noqa: E402
 from platform_mcp.clients import DagsterClient, MarquezClient  # noqa: E402
 from platform_mcp.readonly_sql import QueryRefused, QueryResult, harden, run_query, validate  # noqa: E402
 from platform_mcp.tools import PlatformTools, duckdb_type  # noqa: E402
@@ -120,6 +120,31 @@ def test_get_run_status_separates_blocking_failures_from_warnings():
     assert [c["check"] for c in status["failed_checks"]] == ["has_contract_columns"]
     assert status["failed_checks"][0]["metadata"] == {"missing_columns": ["payment_method"]}
     assert status["warning_checks"] == [] and status["passed_check_count"] == 1
+
+
+def test_get_run_status_includes_checks_a_workspace_registry_adds():
+    # Module 9: checks Dagster has not declared arrive as log events (they survive a failed step) and count
+    # like the others.
+    data = json.loads(json.dumps(RUN_DATA))
+    for check, passed, severity in (("has_orders", False, "ERROR"), ("non_negative_hours", False, "WARN"),
+                                    ("positive_revenue", True, "ERROR")):
+        result = {"asset": "gold/kpis", "check": check, "passed": passed, "severity": severity,
+                  "metadata": {"failing_rows": 0 if passed else 2}}
+        message = WORKSPACE_CHECK_LOG_PREFIX + json.dumps(result)
+        data["logsForRun"]["events"].append({"__typename": "LogMessageEvent", "stepKey": "gold_kpis", "level": "INFO", "message": message})
+    data["logsForRun"]["events"].append(
+        {"__typename": "LogMessageEvent", "stepKey": "gold_kpis", "level": "INFO", "message": WORKSPACE_CHECK_LOG_PREFIX + "{broken"}
+    )
+    status = make_tools([data]).get_run_status(RUN_ID)
+
+    assert [c["check"] for c in status["failed_checks"]] == ["has_contract_columns", "has_orders"]
+    assert status["failed_checks"][1] == {
+        "asset": "gold/kpis", "check": "has_orders", "passed": False, "severity": "ERROR",
+        "metadata": {"failing_rows": 2}, "declared": False,
+    }  # fmt: skip
+    assert [c["check"] for c in status["warning_checks"]] == ["non_negative_hours"]
+    assert status["passed_check_count"] == 2
+    assert status["error_logs"] == []
 
 
 def test_run_prefix_is_resolved_from_recent_runs():

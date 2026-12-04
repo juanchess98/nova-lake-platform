@@ -12,6 +12,8 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional
 
+from core.config import WORKSPACE_CHECK_LOG_PREFIX
+
 DAGSTER_GRAPHQL_URL = os.getenv("NOVALAKE_DAGSTER_URL", "http://dagster-webserver:3000/graphql")
 MARQUEZ_URL = os.getenv("NOVALAKE_MARQUEZ_URL", "http://marquez:5000").rstrip("/")
 LINEAGE_NAMESPACE = "novalake"
@@ -241,7 +243,14 @@ class DagsterClient:
         materializations = []
         for event in events:
             kind = event["__typename"]
-            if kind == "LogMessageEvent" and event.get("level") in ("ERROR", "CRITICAL"):
+            if kind == "LogMessageEvent" and (event.get("message") or "").startswith(WORKSPACE_CHECK_LOG_PREFIX):
+                # A check an agent workspace's registry adds, which Dagster has not declared (core.jobs).
+                try:
+                    check = json.loads(event["message"][len(WORKSPACE_CHECK_LOG_PREFIX):])
+                except ValueError:
+                    continue
+                checks.append({**check, "declared": False})
+            elif kind == "LogMessageEvent" and event.get("level") in ("ERROR", "CRITICAL"):
                 # Jobs log their exception through Pipes (core.jobs): the cause behind "process failed".
                 error_logs.append({"step": event.get("stepKey"), "message": event["message"][:ERROR_MESSAGE_LIMIT]})
             elif kind == "ExecutionStepFailureEvent":

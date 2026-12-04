@@ -11,6 +11,7 @@ blocking checks passed; it merges the branch into ``main`` and deletes it. A fai
 ``main`` untouched and keeps its branch for inspection.
 """
 
+import json
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -37,6 +38,7 @@ from core import cdc, lineage
 from core.catalog import NessieBranches, run_branch_name
 from core.config import (
     CATALOG_REF_ENV_VAR,
+    DECLARED_CHECKS_ENV_VAR,
     DEFAULT_BRANCH,
     PROJECT_ROOT,
     RAW_DIR_ENV_VAR,
@@ -210,7 +212,8 @@ def run_env(
     ``raw_dir`` comes from the run tag ``novalake/raw_dir``: fault-injection runs (Module 7) read a
     modified copy of the raw files from that project directory. ``source`` comes from ``novalake/source``.
     ``workspace`` comes from ``novalake/workspace`` (Module 9): the job imports that agent workspace's code
-    first. Only the evaluation job accepts it, so agent code never runs in a publishing job.
+    first. Only the evaluation job accepts it, so agent code never runs in a publishing job. The job also gets
+    the checks Dagster declares, so it can evaluate new checks from the workspace's registry on its own.
     """
     env = {CATALOG_REF_ENV_VAR: run_branch_name(run_id), lineage.PARENT_RUN_ENV_VAR: run_id}
     if job_name:
@@ -227,7 +230,14 @@ def run_env(
             raise ValueError(f"Run tag {WORKSPACE_TAG} is only allowed on {', '.join(WORKSPACE_JOBS)}, not {job_name!r}")
         python_path = [code_root_for(workspace).as_posix(), *os.getenv("PYTHONPATH", "").split(os.pathsep)]
         env["PYTHONPATH"] = os.pathsep.join(path for path in python_path if path)
+        # The workspace's registry may add checks Dagster has not declared: the job evaluates those itself.
+        env[DECLARED_CHECKS_ENV_VAR] = json.dumps(declared_check_names())
     return env
+
+
+def declared_check_names() -> Dict[str, List[str]]:
+    """The asset checks Dagster declares, per asset key (``gold/kpis``), from the project registry."""
+    return {table_key(table).to_user_string(): [check.name for check in table.checks] for job in JOBS for table in job.writes}
 
 
 def job_assets() -> List[AssetsDefinition]:

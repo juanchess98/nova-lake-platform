@@ -6,10 +6,11 @@ credentials. ``NOVALAKE_CATALOG_REF`` selects the Nessie branch; orchestrated ru
 the run's branch (write-audit-publish), and direct CLI runs default to ``main``.
 """
 
+import json
 import os
 import re
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 from urllib.parse import urlparse
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +57,20 @@ def workspace_root(workspace_id: str) -> Path:
     if not WORKSPACE_ID_PATTERN.match(workspace_id or ""):
         raise ValueError(f"Invalid workspace id {workspace_id!r}: lowercase letters, digits, and dashes only")
     return agent_workspaces_dir() / workspace_id
+
+
+# Dagster declares asset checks from the project's registry, and Pipes rejects a check it has not declared.
+# A workspace run can carry new checks in its own registry, so the orchestrator passes the declared ones as
+# JSON ({"gold/kpis": ["not_empty", ...]}); the job evaluates the others too and logs each result as a
+# Dagster event (a log line, because Dagster drops a failed step's materializations): this prefix plus JSON.
+DECLARED_CHECKS_ENV_VAR = "NOVALAKE_DECLARED_CHECKS"
+WORKSPACE_CHECK_LOG_PREFIX = "novalake.workspace_check "
+
+
+def declared_checks() -> Optional[Dict[str, List[str]]]:
+    """Checks Dagster declared per asset key, or None when every registry check is declared (project code)."""
+    configured = os.getenv(DECLARED_CHECKS_ENV_VAR, "").strip()
+    return json.loads(configured) if configured else None
 
 
 def raw_file_path(file_path: str) -> Path:
