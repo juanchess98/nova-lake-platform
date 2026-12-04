@@ -181,7 +181,8 @@ class DagsterClient:
         return [_run_summary(run) for run in data["results"]]
 
     def launch_run(self, job: str, tags: Optional[Dict[str, str]] = None) -> str:
-        """Launch a job run (used by the evaluation harness, never by the MCP tools). Returns the run id."""
+        """Launch a job run. Returns the run id. Used by the evaluation harness and by the branch-write tier
+        (``validate`` launches ``novalake_eval``); the read-only MCP tools never launch runs."""
         repositories = self._query(REPOSITORIES_QUERY, {})["repositoriesOrError"]
         if repositories["__typename"] != "RepositoryConnection":
             raise ServiceError("Dagster could not list its code locations")

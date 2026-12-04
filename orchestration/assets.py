@@ -13,7 +13,8 @@ blocking checks passed; it merges the branch into ``main`` and deletes it. A fai
 
 import os
 from datetime import timedelta
-from typing import Dict, List, Optional
+from pathlib import Path
+from typing import Dict, List, Mapping, Optional
 
 from dagster import (
     AssetCheckSpec,
@@ -42,6 +43,7 @@ from core.config import (
     SOURCE_ENV_VAR,
     SOURCES,
     resolve_raw_dir,
+    workspace_root,
 )
 from core.contracts import load_contract
 from core.pipeline import ENTITIES, JOBS, JobSpec, TableSpec, tables
@@ -55,6 +57,10 @@ RAW_DIR_TAG = "novalake/raw_dir"
 # Run tag choosing the Bronze source for one run (Module 8): "cdc" or "csv". Without it, the service's
 # NOVALAKE_SOURCE applies (cdc in Compose); a raw_dir tag always means csv.
 SOURCE_TAG = "novalake/source"
+# Run tag naming an agent workspace (Module 9, ADR-020): the run executes that workspace's code. Only the
+# evaluation job accepts it, and a run with it never publishes.
+WORKSPACE_TAG = "novalake/workspace"
+WORKSPACE_JOBS = ("novalake_eval",)
 
 
 def table_key(table: TableSpec) -> AssetKey:
@@ -66,7 +72,7 @@ def dependency_key(reference: str) -> AssetKey:
     return AssetKey([layer, name])
 
 
-def spark_submit_command(script: str) -> List[str]:
+def spark_submit_command(script: str, code_root: Path = PROJECT_ROOT) -> List[str]:
     """Submit one job in client mode. Each run gets a share of the cluster so assets can run in parallel."""
     return [
         SPARK_SUBMIT,
@@ -74,7 +80,7 @@ def spark_submit_command(script: str) -> List[str]:
         os.getenv("NOVALAKE_SPARK_MASTER", "spark://spark-master:7077"),
         "--conf",
         f"spark.cores.max={os.getenv('NOVALAKE_SPARK_CORES_PER_RUN', '4')}",
-        (PROJECT_ROOT / script).as_posix(),
+        (code_root / script).as_posix(),
     ]
 
 
@@ -163,29 +169,48 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
 
     @multi_asset(name=job.name, specs=specs, check_specs=check_specs)
     def _job_asset(context: AssetExecutionContext, pipes_subprocess_client: PipesSubprocessClient):
+        env = run_env(
+            context.run_id,
+            context.job_name,
+            context.run.tags.get(RAW_DIR_TAG, ""),
+            context.run.tags.get(SOURCE_TAG, ""),
+            context.run.tags.get(WORKSPACE_TAG, ""),
+        )
+        code_root = code_root_for(context.run.tags.get(WORKSPACE_TAG, ""))
         branch = NessieBranches().ensure(run_branch_name(context.run_id))
         context.log.info(f"Writing {', '.join(t.key for t in job.writes)} to Nessie branch {branch.name}")
+        if code_root != PROJECT_ROOT:
+            context.log.info(f"Running agent workspace code from {code_root}")
         return pipes_subprocess_client.run(
             context=context,
-            command=spark_submit_command(job.script),
-            cwd=str(PROJECT_ROOT),
-            env=run_env(
-                context.run_id,
-                context.job_name,
-                context.run.tags.get(RAW_DIR_TAG, ""),
-                context.run.tags.get(SOURCE_TAG, ""),
-            ),
+            command=spark_submit_command(job.script, code_root),
+            cwd=str(code_root),
+            env=env,
         ).get_results()
 
     return _job_asset
 
 
-def run_env(run_id: str, job_name: str = "", raw_dir: str = "", source: str = "") -> Dict[str, str]:
+def code_root_for(workspace: str) -> Path:
+    """The code a run executes: the project, or an agent workspace (``novalake/workspace`` tag)."""
+    if not workspace:
+        return PROJECT_ROOT
+    root = workspace_root(workspace)
+    if not (root / "core" / "config.py").is_file():
+        raise ValueError(f"Agent workspace {workspace!r} not found at {root}")
+    return root
+
+
+def run_env(
+    run_id: str, job_name: str = "", raw_dir: str = "", source: str = "", workspace: str = ""
+) -> Dict[str, str]:
     """Environment for a run's Spark job: read and write the run's branch, never ``main``, and report
     lineage under the Dagster run.
 
     ``raw_dir`` comes from the run tag ``novalake/raw_dir``: fault-injection runs (Module 7) read a
     modified copy of the raw files from that project directory. ``source`` comes from ``novalake/source``.
+    ``workspace`` comes from ``novalake/workspace`` (Module 9): the job imports that agent workspace's code
+    first. Only the evaluation job accepts it, so agent code never runs in a publishing job.
     """
     env = {CATALOG_REF_ENV_VAR: run_branch_name(run_id), lineage.PARENT_RUN_ENV_VAR: run_id}
     if job_name:
@@ -197,11 +222,23 @@ def run_env(run_id: str, job_name: str = "", raw_dir: str = "", source: str = ""
         if source not in SOURCES:
             raise ValueError(f"Run tag {SOURCE_TAG} must be one of {', '.join(SOURCES)}, not {source!r}")
         env[SOURCE_ENV_VAR] = source
+    if workspace:
+        if job_name not in WORKSPACE_JOBS:
+            raise ValueError(f"Run tag {WORKSPACE_TAG} is only allowed on {', '.join(WORKSPACE_JOBS)}, not {job_name!r}")
+        python_path = [code_root_for(workspace).as_posix(), *os.getenv("PYTHONPATH", "").split(os.pathsep)]
+        env["PYTHONPATH"] = os.pathsep.join(path for path in python_path if path)
     return env
 
 
 def job_assets() -> List[AssetsDefinition]:
     return [build_job_asset(job) for job in JOBS]
+
+
+def ensure_publishable(run_id: str, tags: Mapping[str, str]) -> None:
+    """Refuse to publish a run that executed agent workspace code (Module 9). Defense in depth: such runs
+    are evaluation runs, which have no publish step."""
+    if tags.get(WORKSPACE_TAG):
+        raise ValueError(f"Run {run_id} executed agent workspace code: it can never be published to main")
 
 
 @asset(
@@ -215,6 +252,7 @@ def job_assets() -> List[AssetsDefinition]:
     ),
 )
 def publish_main(context: AssetExecutionContext) -> MaterializeResult:
+    ensure_publishable(context.run_id, context.run.tags)
     nessie = NessieBranches()
     branch = run_branch_name(context.run_id)
     published = nessie.changed_tables(branch)

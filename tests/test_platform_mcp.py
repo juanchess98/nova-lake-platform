@@ -3,7 +3,6 @@
 import asyncio
 import io
 import json
-import shutil
 import urllib.request
 
 import pytest
@@ -167,15 +166,14 @@ def test_unknown_tables_and_entities_are_refused():
         tools.get_rejections("nope")
 
 
-def test_inspect_source_file_reads_the_run_raw_dir():
-    raw = PROJECT_ROOT / "evals" / ".work" / "pytest-inspect" / "raw"
-    raw.mkdir(parents=True, exist_ok=True)
+def test_inspect_source_file_reads_the_run_raw_dir(tmp_path, monkeypatch):
+    # A temporary project root: the suite also runs on read-only checkouts (agent workspaces, Module 9).
+    monkeypatch.setattr("core.config.PROJECT_ROOT", tmp_path)
+    raw = tmp_path / "evals" / ".work" / "pytest-inspect" / "raw"
+    raw.mkdir(parents=True)
     (raw / "orders.csv").write_text("order_id,extra\nORD00000001,x\n", encoding="utf-8")
     run = {**RUN_DATA, "runOrError": {**RUN_DATA["runOrError"], "tags": [{"key": "novalake/raw_dir", "value": "evals/.work/pytest-inspect/raw"}]}}
-    try:
-        report = make_tools([run]).inspect_source_file("orders", RUN_ID)
-    finally:
-        shutil.rmtree(raw.parent, ignore_errors=True)
+    report = make_tools([run]).inspect_source_file("orders", RUN_ID)
     assert report["exists"] and report["row_count"] == 1
     assert report["unexpected_columns"] == ["extra"]
     assert "payment_method" in report["missing_columns"]
