@@ -1,0 +1,22 @@
+# Pinned meaning of a Gold data product (ADR-021). Each case runs the product's builder on fixed Silver inputs
+# and compares every output row (tests/test_product_definitions.py). Changing or removing a case changes what
+# the product means: it needs a major version bump in metadata/datasets.yaml (scripts/check_contract.py).
+# Adding a case pins more of the current meaning and needs no bump. Values are written as text and cast to the
+# contract types; columns left out of an input row are NULL.
+product: shipment_delivery_summary
+cases:
+  delivery_time_from_delivered_shipments:
+    description: >-
+      Shipments per shipment date, country, and carrier. in_transit_count counts status shipped. The mean
+      delivery time in hours (2 decimals) uses only shipments with a delivery timestamp. delivery_rate is
+      delivered over all shipments, rounded to 4 decimals.
+    inputs:
+      shipments:
+        - {shipment_id: SHP00000001, order_id: ORD00000001, shipment_timestamp: "2023-06-01 08:00:00", delivery_timestamp: "2023-06-03 08:00:00", shipment_status: delivered, carrier: UPS, shipping_country: US}
+        - {shipment_id: SHP00000002, order_id: ORD00000002, shipment_timestamp: "2023-06-01 09:00:00", delivery_timestamp: "2023-06-02 09:00:00", shipment_status: delivered, carrier: UPS, shipping_country: US}
+        - {shipment_id: SHP00000003, order_id: ORD00000003, shipment_timestamp: "2023-06-01 10:00:00", shipment_status: shipped, carrier: UPS, shipping_country: US}
+        - {shipment_id: SHP00000004, order_id: ORD00000004, shipment_timestamp: "2023-06-01 11:00:00", shipment_status: delayed, carrier: UPS, shipping_country: US}
+        - {shipment_id: SHP00000005, order_id: ORD00000005, shipment_timestamp: "2023-06-01 12:00:00", delivery_timestamp: "2023-06-01 18:00:00", shipment_status: delivered, carrier: DHL, shipping_country: US}
+    expected:
+      - {shipment_date: "2023-06-01", shipping_country: US, carrier: UPS, shipment_count: 4, delivered_count: 2, in_transit_count: 1, delayed_count: 1, avg_delivery_hours: 36.0, delivery_rate: 0.5}
+      - {shipment_date: "2023-06-01", shipping_country: US, carrier: DHL, shipment_count: 1, delivered_count: 1, in_transit_count: 0, delayed_count: 0, avg_delivery_hours: 6.0, delivery_rate: 1.0}

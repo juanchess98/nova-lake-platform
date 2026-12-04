@@ -1,6 +1,6 @@
 # NovaLake: Guide for Coding Agents
 
-NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST + MinIO + Postgres, orchestrated by Dagster, with change data capture from Postgres through Debezium and Kafka, DuckDB as a read-only second engine, OpenLineage events collected by Marquez, a read-only MCP server for agents, and a branch-write tier where agents fix code and build data products in their own git worktrees, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes.
+NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST + MinIO + Postgres, orchestrated by Dagster, with change data capture from Postgres through Debezium and Kafka, DuckDB as a read-only second engine, OpenLineage events collected by Marquez, a read-only MCP server for agents, and a branch-write tier where agents fix code and build data products in their own git worktrees, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes. `docs/framework.md` (ADR-021) says who decides each kind of change (levels L0 observe to L4 architecture), what must change with it, and what enforces it: check it before a change that touches the contract, a published interface, or the platform's technology.
 
 ## Layout
 
@@ -23,6 +23,7 @@ NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST +
 - `transformations/bronze_to_silver/`: Bronze -> `novalake.silver.*`, with rejects in `novalake.quarantine.*`. Incremental on CDC Bronze (`publish_silver_incremental`: changed keys since the watermark), full rebuild on CSV Bronze.
 - `transformations/silver_to_gold/`: Silver -> `novalake.gold.*` data products.
 - `metadata/datasets.yaml`: the data contract (format 2): six entities and six Gold data products. The pipeline reads it.
+- `metadata/definitions/`: the pinned meaning of each Gold data product (ADR-021): named cases with fixed Silver inputs and every expected row. `tests/test_product_definitions.py` runs the builders on them.
 - `sql/postgres_init/`: operational `ops` schema (must match the contract) and the `nessie` catalog database.
 - `infra/`: Docker Compose and images. `scripts/`: PowerShell and Bash wrappers.
 
@@ -68,7 +69,8 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 - Rule names are snake_case descriptions of the failure (`unknown_customer`, `total_amount_mismatch`). Agents and humans read them in `_rejection_reasons`. Check names describe the expectation (`not_empty`, `unique_order_id`, `success_rate_in_range`).
 - Do not change Silver or Gold output schemas, table names, or the `novalake.bronze|silver|gold` namespaces without an ADR.
 - A change to an entity's columns updates `metadata/datasets.yaml`, `sql/postgres_init/001_init_ops_schema.sql`, the raw generator, and the Silver job together. `tests/test_contracts.py` fails if they drift.
-- A schema change to a dataset bumps its contract `version`: major for removed columns or changed types, nullability, keys, or grain; minor for added columns. Gold output types must match the `data_products` schema (`matches_contract_schema` blocks the run otherwise).
+- A schema change to a dataset bumps its contract `version`: major for removed columns or changed types, nullability, keys, or grain; minor for added columns. Constraint changes too (ADR-021): major when they tighten (new pattern or allowed values, fewer values, higher minimum, lower maximum, new foreign key), minor when they relax. Gold output types must match the `data_products` schema (`matches_contract_schema` blocks the run otherwise).
+- A Gold product's meaning is pinned in `metadata/definitions/<product>.yaml`. Never edit a case to make a builder change pass: a changed or removed case is a change of meaning, decided by the data owner, with a major version bump of the product (`check_contract.py` enforces it). Adding a case needs no bump. A new product needs a definition with at least one case.
 - New technology or contract changes need an ADR in `docs/decisions.md` and an update to the module architecture doc.
 - Each module updates `docs/evolution.md`: the current architecture and data flow, and why its new tools joined and what value they added.
 - MCP tools live in `platform_mcp/tools.py` as plain methods with docstrings agents read; `server.py` only registers them. Every tool in this server is in the `read` tier (`readOnlyHint`). Write tools live in `platform_agent/` (`novalake_write`, tier `branch-write`), bound to one workspace; pushing, merging, and publishing are never tools.

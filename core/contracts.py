@@ -229,12 +229,13 @@ def _version(text: str) -> Tuple[int, int, int]:
 
 
 def dataset_changes(old: Dataset, new: Dataset) -> List[Change]:
-    """Schema-level changes between two versions of a dataset.
+    """Schema and constraint changes between two versions of a dataset.
 
     Breaking: a removed column, a changed type or nullability, a changed key or grain. Consumers that read
-    the table (Gold jobs, agents, other engines) can fail on these.
-    Additive: a new column. Existing readers keep working.
-    Descriptions, owners, freshness, and value constraints do not change the table schema.
+    the table (Gold jobs, agents, other engines) can fail on these. A tightened constraint (ADR-021) is
+    breaking too: rows that passed before now go to quarantine, so the table and every KPI built on it change.
+    Additive: a new column, or a relaxed constraint. Existing readers keep working.
+    Descriptions, owners, and freshness change neither the schema nor which rows pass.
     """
     changes: List[Change] = []
     old_columns = {column.name: column for column in old.columns}
@@ -250,10 +251,53 @@ def dataset_changes(old: Dataset, new: Dataset) -> List[Change]:
             changes.append(
                 Change(new.name, BREAKING, f"column '{name}' nullable {column.nullable} -> {replacement.nullable}")
             )
+        changes.extend(Change(new.name, severity, text) for severity, text in constraint_changes(column, replacement))
     for name in new_columns.keys() - old_columns.keys():
         changes.append(Change(new.name, ADDITIVE, f"column '{name}' added"))
     if old.key != new.key:
         changes.append(Change(new.name, BREAKING, f"key {list(old.key)} -> {list(new.key)}"))
+    old_keys, new_keys = set(old.foreign_keys), set(new.foreign_keys)
+    for key in sorted(new_keys - old_keys, key=str):
+        changes.append(Change(new.name, BREAKING, f"foreign key {key.column} -> {key.entity}.{key.ref_column} added"))
+    for key in sorted(old_keys - new_keys, key=str):
+        changes.append(Change(new.name, ADDITIVE, f"foreign key {key.column} -> {key.entity}.{key.ref_column} removed"))
+    return changes
+
+
+def constraint_changes(old: Column, new: Column) -> List[Tuple[str, str]]:
+    """(severity, description) for each value constraint of a column that changed (ADR-021).
+
+    Tightening (a new pattern or allowed-values list, fewer allowed values, a higher minimum, a lower maximum)
+    is breaking; relaxing (the reverse) is additive. A changed pattern is breaking: whether it accepts fewer
+    values cannot be decided, so it is treated as tightening.
+    """
+    name = old.name
+    changes: List[Tuple[str, str]] = []
+    if old.pattern != new.pattern:
+        if new.pattern is None:
+            changes.append((ADDITIVE, f"column '{name}' pattern removed"))
+        else:
+            changes.append((BREAKING, f"column '{name}' pattern {old.pattern!r} -> {new.pattern!r}"))
+    if old.allowed_values != new.allowed_values:
+        before = set(old.allowed_values) if old.allowed_values is not None else None
+        after = set(new.allowed_values) if new.allowed_values is not None else None
+        if after is None:
+            changes.append((ADDITIVE, f"column '{name}' allowed values removed"))
+        elif before is None:
+            changes.append((BREAKING, f"column '{name}' allowed values {sorted(after)} added"))
+        elif before - after:
+            changes.append((BREAKING, f"column '{name}' no longer allows {sorted(before - after)}"))
+        elif after - before:
+            changes.append((ADDITIVE, f"column '{name}' now allows {sorted(after - before)}"))
+    for bound, raises_tighten in (("minimum", True), ("exclusive_minimum", True), ("maximum", False)):
+        before, after = getattr(old, bound), getattr(new, bound)
+        if before == after:
+            continue
+        if after is None:
+            changes.append((ADDITIVE, f"column '{name}' {bound} {before} removed"))
+            continue
+        tighter = before is None or (after > before if raises_tighten else after < before)
+        changes.append((BREAKING if tighter else ADDITIVE, f"column '{name}' {bound} {before} -> {after}"))
     return changes
 
 
@@ -285,4 +329,65 @@ def version_violations(old: Contract, new: Contract) -> List[str]:
                 )
             elif new_version < old_version:
                 violations.append(f"{name}: version went backwards ({previous.version} -> {dataset.version})")
+    return violations
+
+
+# --- Pinned product meaning (ADR-021) ----------------------------------------------------------------------
+
+DEFINITIONS_DIR = PROJECT_ROOT / "metadata" / "definitions"
+
+# {product: {case name: {"inputs": {entity: [rows]}, "expected": [rows]}}}
+Definitions = Dict[str, Dict[str, Dict[str, Any]]]
+
+
+def parse_definition(document: Dict[str, Any]) -> Tuple[str, Dict[str, Dict[str, Any]]]:
+    """(product, cases) from one definition file. Only inputs and expected rows are kept: they are the meaning;
+    descriptions can be reworded freely. Values become text and rows are sorted, so the YAML layout and row
+    order do not count as a change."""
+
+    def rows(items: List[Dict[str, Any]]) -> List[Dict[str, Optional[str]]]:
+        normalized = [{key: None if value is None else str(value) for key, value in row.items()} for row in items]
+        return sorted(normalized, key=lambda row: sorted(row.items(), key=lambda item: (item[0], item[1] or "")))
+
+    cases = {
+        name: {
+            "inputs": {entity: rows(items) for entity, items in case.get("inputs", {}).items()},
+            "expected": rows(case["expected"]),
+        }
+        for name, case in document["cases"].items()
+    }
+    return document["product"], cases
+
+
+def load_definitions(directory: Path = DEFINITIONS_DIR) -> Definitions:
+    return parse_definition_texts(path.read_text(encoding="utf-8") for path in sorted(Path(directory).glob("*.yaml")))
+
+
+def parse_definition_texts(texts: Any) -> Definitions:
+    return dict(parse_definition(yaml.safe_load(text)) for text in texts)
+
+
+def definition_violations(
+    old_contract: Contract, new_contract: Contract, old: Definitions, new: Definitions
+) -> List[str]:
+    """Products whose pinned meaning changed without a major version bump.
+
+    A case whose inputs or expected rows changed, or that was removed, means the product computes something
+    else for the same data. Consumers read the KPI by name, so that is breaking even with the same schema.
+    Added cases, and products without a definition before, need no bump.
+    """
+    violations: List[str] = []
+    for product, cases in old.items():
+        if product not in old_contract.data_products or product not in new_contract.data_products:
+            continue
+        current = new.get(product, {})
+        changed = sorted(name for name, case in cases.items() if current.get(name) != case)
+        if not changed:
+            continue
+        previous, dataset = old_contract.data_products[product], new_contract.data_products[product]
+        if _version(dataset.version)[0] <= _version(previous.version)[0]:
+            violations.append(
+                f"{product}: pinned meaning changed (cases {', '.join(changed)} changed or removed in "
+                f"metadata/definitions) needs a major version bump (was {previous.version}, now {dataset.version})"
+            )
     return violations

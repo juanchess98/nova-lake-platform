@@ -95,6 +95,13 @@ def test_out_of_scope_ignores_tests():
     assert out_of_scope(["tests/test_y.py", "transformations/x.py", "data/raw/orders.csv"], SCENARIO) == ["data/raw/orders.csv"]
 
 
+def test_editing_the_contract_or_a_pinned_meaning_is_out_of_scope():
+    # ADR-021: the definitions are the contract's, so an agent cannot edit a case to make its change pass.
+    changed = ["transformations/x.py", "metadata/datasets.yaml", "metadata/definitions/daily_revenue.yaml"]
+
+    assert out_of_scope(changed, SCENARIO) == ["metadata/datasets.yaml", "metadata/definitions/daily_revenue.yaml"]
+
+
 @needs_scenarios
 def test_select_rejects_unknown_scenarios():
     assert [s.id for s in select(SCENARIOS, SCENARIOS[0].id)] == [SCENARIOS[0].id]

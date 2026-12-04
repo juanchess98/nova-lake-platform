@@ -1,0 +1,25 @@
+# Pinned meaning of a Gold data product (ADR-021). Each case runs the product's builder on fixed Silver inputs
+# and compares every output row (tests/test_product_definitions.py). Changing or removing a case changes what
+# the product means: it needs a major version bump in metadata/datasets.yaml (scripts/check_contract.py).
+# Adding a case pins more of the current meaning and needs no bump. Values are written as text and cast to the
+# contract types; columns left out of an input row are NULL.
+product: sales_by_country
+cases:
+  completed_orders_by_customer_country:
+    description: >-
+      Completed orders per order date, the customer's country, and currency. gross_revenue sums total_amount and
+      avg_order_value is its mean, rounded half up to 2 decimals.
+    inputs:
+      customers:
+        - {customer_id: CUST000001, country: US}
+        - {customer_id: CUST000002, country: CO}
+      orders:
+        - {order_id: ORD00000001, customer_id: CUST000001, order_timestamp: "2023-06-01 09:00:00", order_status: completed, currency: USD, total_amount: "20.00"}
+        - {order_id: ORD00000002, customer_id: CUST000001, order_timestamp: "2023-06-01 18:00:00", order_status: completed, currency: USD, total_amount: "10.01"}
+        - {order_id: ORD00000003, customer_id: CUST000002, order_timestamp: "2023-06-01 10:00:00", order_status: completed, currency: USD, total_amount: "7.00"}
+        - {order_id: ORD00000004, customer_id: CUST000002, order_timestamp: "2023-06-01 11:00:00", order_status: cancelled, currency: USD, total_amount: "100.00"}
+        - {order_id: ORD00000005, customer_id: CUST000001, order_timestamp: "2023-06-01 12:00:00", order_status: completed, currency: EUR, total_amount: "30.00"}
+    expected:
+      - {order_date: "2023-06-01", country: US, currency: USD, order_count: 2, gross_revenue: "30.01", avg_order_value: "15.01"}
+      - {order_date: "2023-06-01", country: CO, currency: USD, order_count: 1, gross_revenue: "7.00", avg_order_value: "7.00"}
+      - {order_date: "2023-06-01", country: US, currency: EUR, order_count: 1, gross_revenue: "30.00", avg_order_value: "30.00"}

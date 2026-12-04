@@ -1,0 +1,25 @@
+# Pinned meaning of a Gold data product (ADR-021). Each case runs the product's builder on fixed Silver inputs
+# and compares every output row (tests/test_product_definitions.py). Changing or removing a case changes what
+# the product means: it needs a major version bump in metadata/datasets.yaml (scripts/check_contract.py).
+# Adding a case pins more of the current meaning and needs no bump. Values are written as text and cast to the
+# contract types; columns left out of an input row are NULL.
+product: customer_revenue
+cases:
+  lifetime_value_from_completed_orders:
+    description: >-
+      One row per customer and currency with at least one completed order. Only completed orders count toward
+      the order count, revenue, mean order value (rounded half up to 2 decimals), and the last order time.
+      Customers without completed orders do not appear.
+    inputs:
+      customers:
+        - {customer_id: CUST000001, email: ana@example.com, first_name: Ana, last_name: Diaz, country: US, city: Austin, signup_date: "2023-01-01", customer_segment: Premium, is_active: true}
+        - {customer_id: CUST000002, email: luis@example.com, first_name: Luis, last_name: Gomez, country: CO, city: Cali, signup_date: "2023-01-02", customer_segment: Standard, is_active: true}
+      orders:
+        - {order_id: ORD00000001, customer_id: CUST000001, order_timestamp: "2023-06-01 09:00:00", order_status: completed, currency: USD, total_amount: "20.00"}
+        - {order_id: ORD00000002, customer_id: CUST000001, order_timestamp: "2023-06-03 10:00:00", order_status: completed, currency: USD, total_amount: "10.01"}
+        - {order_id: ORD00000003, customer_id: CUST000001, order_timestamp: "2023-06-05 10:00:00", order_status: cancelled, currency: USD, total_amount: "99.00"}
+        - {order_id: ORD00000004, customer_id: CUST000001, order_timestamp: "2023-06-02 08:00:00", order_status: completed, currency: EUR, total_amount: "30.00"}
+        - {order_id: ORD00000005, customer_id: CUST000002, order_timestamp: "2023-06-02 08:00:00", order_status: pending, currency: USD, total_amount: "15.00"}
+    expected:
+      - {customer_id: CUST000001, email: ana@example.com, first_name: Ana, last_name: Diaz, country: US, customer_segment: Premium, is_active: true, currency: USD, completed_orders: 2, lifetime_revenue: "30.01", avg_order_value: "15.01", last_order_timestamp: "2023-06-03 10:00:00"}
+      - {customer_id: CUST000001, email: ana@example.com, first_name: Ana, last_name: Diaz, country: US, customer_segment: Premium, is_active: true, currency: EUR, completed_orders: 1, lifetime_revenue: "30.00", avg_order_value: "30.00", last_order_timestamp: "2023-06-02 08:00:00"}
