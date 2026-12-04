@@ -51,3 +51,10 @@ data.(sources.cdc -> compute.spark)[0].style.opacity: 0.1
 
 legend.grid-columns: 6
 legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}
+
+# Module 9 (not built yet)
+services.write.style.opacity: 0.1
+services.workspaces.style.opacity: 0.1
+services.(write -> workspaces)[0].style.opacity: 0.1
+(data.serve.agents -> services.write)[0].style.opacity: 0.1
+(services.write -> control.orchestration.dagster)[0].style.opacity: 0.1

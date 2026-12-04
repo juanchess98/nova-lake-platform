@@ -2,24 +2,26 @@
 
 NovaLake is a modular, local-first lakehouse platform that demonstrates how a modern data platform evolves module by module, toward an **agent-operable data platform** that AI agents can build and operate safely under human control (see ADR-010 and `docs/roadmap.md`).
 
-**Current baseline:** Module 8 - CDC Ingestion. In progress: Module 9 - Agent Builder and Operator (write access).
+**Current baseline:** Module 9 - Agent Builder and Operator (write access).
 
-## Module 9 Deliverables (in progress)
+## Module 9 Deliverables
 
-Module 9 lets agents act on a diagnosis under explicit guardrails. Phase 1, agent-proposed fixes, is built:
+Module 9 lets agents change the platform under explicit guardrails: fix what they diagnose, and build data products from the contract.
 
 - **Agent workspaces:** a git worktree of the platform per task, on branch `agent/<id>`, outside the project checkout (`../novalake-agent-workspaces`). Dagster and the Spark workers mount them read-only.
 - **Branch-write MCP server** (`novalake_write`, tier `branch-write`): bound to one workspace, with `run_tests` (pytest in the platform container), `validate` (the whole pipeline on the workspace's code, job `novalake_eval`, never published), and `propose` (commits the change only if its latest validation passed). No tool pushes, merges, or publishes.
 - **Human review:** `python -m platform_agent.cli publish <id> --pr` pushes the branch and opens a pull request from the proposal. Merging stays on GitHub.
 - **Code-fix evaluations:** three injected bugs (a Gold KPI, a Gold filter, a Silver rule). The agent must find the bug from the faulty run, fix, validate, and propose. The harness scores validation, the full suite with the original tests and hidden tests, the scope of the change, and the proposal. An oracle agent checks the harness, and Claude Code runs confined to the workspace (file tools only, no shell).
+- **Data product build evaluations:** three Gold products removed from the workspace (job and registry entry) with their contract entries kept. The agent builds each one from the contract and a product request, registers its checks, tests, validates, and proposes. Hidden tests check the output against the contract schema and the business rules, and a build that edits the contract is out of scope.
 
 Try it:
 
 ```powershell
 .\scripts\run_fix_evals.ps1 -Agent oracle -Scenarios inverted_success_rate
+.\scripts\run_fix_evals.ps1 -Suite build -Agent oracle -Scenarios rebuild_customer_revenue
 ```
 
-Upgrading from Module 8: `run_job up` recreates Dagster and the Spark worker with the workspaces mount. No `reset` is needed. Phase 2, agent-built data products, comes next.
+Upgrading from Module 8: `run_job up` recreates Dagster and the Spark worker with the workspaces mount. No `reset` is needed.
 
 ## Module 8 Deliverables
 
@@ -167,7 +169,7 @@ Module 2 behavior that remains unchanged:
 - Module 6 formal architecture: `docs/architecture/module_06_contracts_and_lineage.md`
 - Module 7 formal architecture: `docs/architecture/module_07_mcp_agent_operator.md`
 - Module 8 formal architecture: `docs/architecture/module_08_cdc_ingestion.md`
-- Module 9 formal architecture (in progress): `docs/architecture/module_09_agent_builder.md`
+- Module 9 formal architecture: `docs/architecture/module_09_agent_builder.md`
 - Data contract model and versioning rules: `core/contracts.py`
 - Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
@@ -514,8 +516,8 @@ If you want the shortest safe sequence:
 - Module 5: Open Catalog, Write-Audit-Publish, and DuckDB as a second engine
 - Module 6: Data Contracts and Lineage (contract-driven checks, contract versioning, OpenLineage + Marquez)
 - Module 7: Platform MCP Server and Read-Only Agent Operator (read-only MCP tools, fault-injection evaluations)
-- Module 8: CDC Ingestion (Debezium, Kafka, incremental Bronze and Silver) (current baseline)
-- Module 9: Agent Builder and Operator (write access with human approval) (in progress)
+- Module 8: CDC Ingestion (Debezium, Kafka, incremental Bronze and Silver)
+- Module 9: Agent Builder and Operator (branch-write tools, code-fix and data product build evaluations) (current baseline)
 - Module 10: Streaming Analytics (optional)
 
 Details and rationale: `docs/roadmap.md` and ADR-010 in `docs/decisions.md`.

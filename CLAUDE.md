@@ -1,6 +1,6 @@
 # NovaLake: Guide for Coding Agents
 
-NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST + MinIO + Postgres, orchestrated by Dagster, with change data capture from Postgres through Debezium and Kafka, DuckDB as a read-only second engine, OpenLineage events collected by Marquez, a read-only MCP server for agents, and a branch-write tier where agents fix code in their own git worktrees, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes.
+NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST + MinIO + Postgres, orchestrated by Dagster, with change data capture from Postgres through Debezium and Kafka, DuckDB as a read-only second engine, OpenLineage events collected by Marquez, a read-only MCP server for agents, and a branch-write tier where agents fix code and build data products in their own git worktrees, all in Docker Compose) that evolves module by module toward an agent-operable data platform. Read `docs/roadmap.md` for direction and `docs/decisions.md` for the ADRs before proposing architecture changes.
 
 ## Layout
 
@@ -17,7 +17,7 @@ NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST +
 - `orchestration/`: Dagster code location (assets, checks, the `catalog/main` publish asset, the `novalake_pipeline` and `novalake_eval` jobs, schedule) and instance config.
 - `platform_mcp/`: the NovaLake MCP server (ADR-018). `tools.py` holds the read-only tools as plain Python; `server.py` registers them; `readonly_sql.py` guards the `query` tool; `clients.py` talks to Dagster GraphQL and Marquez.
 - `platform_agent/`: agent workspaces and the branch-write tier (ADR-020). `workspace.py` (git worktrees on `agent/<id>`, outside the project), `tools.py` (run_tests, validate, propose), `server.py` (the `novalake_write` MCP server, one workspace per process, on the host), `cli.py` (human commands: create, list, diff, publish, remove).
-- `evals/`: agent evaluations. Diagnosis: `scenarios.yaml` (faults and expected diagnoses), `faults.py`, `diagnosis.py` (scoring), `agents.py` (baseline, Claude Code, any command), `run.py` (harness). Code fixes (Module 9): `fix_scenarios.yaml` (injected bugs), `fix_hidden_tests/`, `fixes.py` (scoring), `fix_agents.py` (oracle, Claude Code), `fix_run.py` (harness).
+- `evals/`: agent evaluations. Diagnosis: `scenarios.yaml` (faults and expected diagnoses), `faults.py`, `diagnosis.py` (scoring), `agents.py` (baseline, Claude Code, any command), `run.py` (harness). Code changes (Module 9): `fix_scenarios.yaml` (injected bugs) and `build_scenarios.yaml` (data products to rebuild from the contract), `fix_hidden_tests/` and `build_hidden_tests/`, `fixes.py` (scenarios and scoring), `fix_agents.py` (oracle, Claude Code), `fix_run.py` (harness, `--suite fix|build`).
 - `ingestion/batch/`: Bronze jobs (one script per entity). They load raw CSV, or delegate to `ingestion/cdc/bronze.py` when the source is `cdc`.
 - `ingestion/cdc/`: `bronze.py` (Kafka events -> `MERGE INTO` Bronze, offsets on the branch), `setup.py` (the `cdc-setup` service: seed `ops`, register the connector), `simulate.py` (operational changes for demos).
 - `transformations/bronze_to_silver/`: Bronze -> `novalake.silver.*`, with rejects in `novalake.quarantine.*`. Incremental on CDC Bronze (`publish_silver_incremental`: changed keys since the watermark), full rebuild on CSV Bronze.
@@ -46,7 +46,7 @@ Windows hosts use the PowerShell wrappers; use the `.sh` equivalents elsewhere.
 - Contract change check: `python scripts/check_contract.py --base origin/main`
 - MCP server (read-only tools): http://localhost:8765/mcp for clients inside Docker. On the host, `.mcp.json` registers it for Claude Code over stdio (`docker exec -i novalake-mcp python -m platform_mcp.server`), because host security software can break local MCP-over-HTTP responses.
 - Agent evaluations: `.\scripts\run_evals.ps1 -Agent baseline|claude [-Scenarios id1,id2] [-Model <model>] [-Keep]`. Each scenario runs the pipeline (job `novalake_eval`, never published), so a full run takes several minutes. `-Agent claude` uses the user's Claude plan: run it only when asked.
-- Code-fix evaluations (Module 9): `.\scripts\run_fix_evals.ps1 -Agent oracle|claude [-Scenarios ...] [-Keep]`, on the host. 10 to 20 minutes per scenario. The oracle must pass every scenario; `-Agent claude` only when asked.
+- Code-fix and data product build evaluations (Module 9): `.\scripts\run_fix_evals.ps1 [-Suite fix|build] -Agent oracle|claude [-Scenarios ...] [-Keep]`, on the host. 10 to 20 minutes per scenario. The oracle must pass every scenario; `-Agent claude` only when asked.
 - Agent workspaces (human commands): `python -m platform_agent.cli create|list|diff|publish [--pr]|remove`. Branch-write server for one workspace: `python -P -m platform_agent.server --workspace <id>`.
 - Architecture diagrams: edit `docs/diagrams/src/*.d2`, then `.\scripts\render_diagrams.ps1` (D2 in Docker; the GIF needs Pillow). Commit the sources and the rendered SVGs and GIF together.
 
@@ -74,6 +74,7 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 - MCP tools live in `platform_mcp/tools.py` as plain methods with docstrings agents read; `server.py` only registers them. Every tool in this server is in the `read` tier (`readOnlyHint`). Write tools live in `platform_agent/` (`novalake_write`, tier `branch-write`), bound to one workspace; pushing, merging, and publishing are never tools.
 - Agent code runs only in `novalake_eval` (run tag `novalake/workspace`), which never publishes. `propose` commits only content whose latest validation passed (same fingerprint).
 - A new code-fix scenario goes in `evals/fix_scenarios.yaml` with a fault that matches the code exactly once and expected checks from the registry (`tests/test_fix_evals.py`); add a hidden test when deleting the rule or check would also make the run pass.
+- A new build scenario goes in `evals/build_scenarios.yaml`: a contract data product with a registered Gold job, a request that names `build_<product>(...)` and its script, and a hidden test that checks the builder against the contract schema and the request's rules (`tests/test_fix_evals.py`). Builds implement the contract; they never edit it.
 - A new failure type gets an evaluation scenario in `evals/scenarios.yaml` whose expected checks exist in the registry (`tests/test_evals.py` verifies it), and the baseline agent must still pass every scenario.
 - Every behavior change comes with a test.
 

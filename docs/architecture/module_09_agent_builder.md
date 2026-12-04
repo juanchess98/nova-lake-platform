@@ -2,7 +2,7 @@
 
 Module 9 lets agents act on what they diagnose. An agent works in its own **workspace**: a git worktree of the platform on branch `agent/<id>`, outside the project checkout. It edits code there with its own file tools. A separate **branch-write MCP server** runs the workspace's tests, validates the change with a full pipeline run that is never published, and commits a validated change as a proposal. Pushing, opening a pull request, merging, and publishing data stay human. Rationale: ADR-020 in `docs/decisions.md`.
 
-The module has two phases: (1) agent-proposed fixes for failed runs, which this document covers, and (2) agent-built data products from a contract specification.
+The module has two phases on the same workspaces and tools: (1) agent-proposed fixes for failed runs, and (2) agent-built data products from a contract specification.
 
 ## What Changed
 
@@ -13,7 +13,7 @@ The module has two phases: (1) agent-proposed fixes for failed runs, which this 
 | Pipeline runs of agent code | none | `novalake_eval` with the run tag `novalake/workspace=<id>`, never published |
 | Proposals | none | a commit on `agent/<id>`, only after a passing validation of the same content |
 | Publishing | humans | unchanged: `platform_agent.cli publish --pr` (human), merge on GitHub |
-| Evaluations | diagnosis of eight faults | plus three code-fix scenarios, scored on validation, hidden tests, scope, and proposal |
+| Evaluations | diagnosis of eight faults | plus three code-fix and three data product build scenarios, scored on validation, hidden tests, scope, and proposal |
 
 ## Components
 
@@ -118,9 +118,42 @@ Agents:
 
 Reports go to `evals/reports/<timestamp>-fix-<agent>.json` and `.md`, with the diff, the validating run, and the test summary.
 
+## Data Product Builds
+
+Phase 2 asks the agent for a whole Gold data product instead of a fix. The contract entry in `metadata/datasets.yaml` (`data_products`: description, grain, columns, types, nullability) is the specification. The product owner's request adds the business rules and the builder's signature. The agent writes the job, registers it in `core/pipeline.py` (reads, writes, and checks), adds tests, validates, and proposes, with the same workspace and branch-write tools as a fix.
+
+```
+.\scripts\run_fix_evals.ps1 -Suite build -Agent oracle
+.\scripts\run_fix_evals.ps1 -Suite build -Agent claude -Scenarios rebuild_customer_revenue
+```
+
+`evals/build_scenarios.yaml` names a product and the request. For each scenario the harness:
+
+1. creates a workspace, deletes the product's job (`transformations/silver_to_gold/<product>.py`) and its `_gold_job` entry in `core/pipeline.py` (found with `ast`, so the scenario holds no code), removes the evaluation files, and commits that as the workspace's base. The contract entry stays;
+2. gives the agent the product request (no faulty run: the workspace's own tests already fail, because every contract product must have a Gold job);
+3. scores it like a fix.
+
+The weights and the pass rule are the same as for fixes. What differs:
+
+- scope: the agent may change only the product's job, `core/pipeline.py`, and tests. The contract is the specification: a build that edits `metadata/datasets.yaml` is out of scope;
+- hidden tests: one per product. It calls the builder on small Silver inputs built from the contract's entity schemas, checks the output against the product's contract schema (`matches_contract_schema`), and checks the request's business rules: which orders count, rounding half up, NULL delivery times, rates to 4 decimals;
+- validation: the project's asset graph already has the product, so the workspace run executes the agent's job, and `job.publish` runs the checks the agent registered.
+
+| Scenario | Product | Reads | The hidden test checks |
+| --- | --- | --- | --- |
+| `rebuild_customer_revenue` | `customer_revenue` | Silver orders, customers | completed orders only, per currency, customer attributes, latest completed order, half-up rounding |
+| `rebuild_sales_by_country` | `sales_by_country` | Silver orders, customers | completed orders only, day and customer country, half-up rounding |
+| `rebuild_shipment_delivery_summary` | `shipment_delivery_summary` | Silver shipments | status counts, average delivery hours (NULL when none delivered), delivery rate to 4 decimals |
+
+The `oracle` restores the original job and registry entry from the workspace base's parent (the original code) and goes through the write server; it must pass every build scenario. Reports go to `evals/reports/<timestamp>-build-<agent>.json` and `.md`.
+
 ## Guarantees and Limits
 
 - The agent cannot reach `main`: no tool publishes, its runs cannot publish, and its proposals are local commits until a human publishes them.
 - A proposal is always validated: `propose` checks the fingerprint of the current content against the latest passing run.
 - The project checkout stays untouched: workspaces are separate worktrees, and the agent's file access is confined to its workspace.
-- Limits: every validation is a full pipeline run (about four minutes). Workspace runs read CSV files, so CDC-specific fixes are not validated against the live feed yet.
+- The contract stays human: builds implement a contract entry and may not edit it, so a product's schema, grain, and version change only through a reviewed contract change (and `check_contract.py`).
+- Limits:
+  - Every validation is a full pipeline run (about four minutes).
+  - Workspace runs read CSV files, so CDC-specific fixes are not validated against the live feed yet.
+  - Dagster's asset graph comes from the project. A workspace run executes the jobs the project declares, so a product new to the platform needs its contract and registry entries in the project before a workspace run can execute its job. Until then, only its tests check it. Build evaluations therefore rebuild products the platform already declares.

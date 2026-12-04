@@ -790,3 +790,11 @@ Module 7 measured that agents can diagnose failed runs through read-only tools. 
   - Each validation is a full pipeline run (about four minutes), so a fix takes several minutes of compute.
   - Workspaces are full worktrees: each one is a copy of the repository on disk.
   - The write server must run on the host (git and the workspaces live there), next to the agent.
+
+### Phase 2 Addendum: Agent-Built Data Products
+
+- Date: 2026-12-03
+- Data product builds use the same workspaces, write tools, harness, and scoring as fixes. No new technology and no new tool: building a product is a larger code change.
+- The contract entry of the product (`metadata/datasets.yaml`) is the specification, and a build may not change it. The agent changes only the product's job, `core/pipeline.py`, and tests. Contract changes stay human and go through the contract version check.
+- Build evaluations (`evals/build_scenarios.yaml`, `--suite build`) delete a declared product's job and registry entry from the workspace and keep its contract entry. The agent gets a request with the business rules and the builder's signature. Hidden tests check the builder's output against the contract schema and those rules.
+- Limit: Dagster's asset graph comes from the project (see Decision), so a workspace run executes only the products the project declares. A product new to the platform needs its contract and registry entries in the project before a workspace run can execute its job. Loading the asset graph from a workspace would let agent code decide what Dagster runs and checks, which this ADR rules out.

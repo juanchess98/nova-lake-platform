@@ -171,7 +171,7 @@ Status: completed (see `docs/architecture/module_08_cdc_ingestion.md` and ADR-01
 
 Agents build and operate parts of the platform under explicit guardrails. Humans keep final authority.
 
-Status: in progress. Phase 1 (agent workspaces, the branch-write tier, and code-fix evaluations) is built; phase 2 (agent-built data products) is next (see `docs/architecture/module_09_agent_builder.md` and ADR-020)
+Status: completed. Phase 1 built agent workspaces, the branch-write tier, and code-fix evaluations. Phase 2 built data product build evaluations: agents rebuild Gold products from their contract entries. See `docs/architecture/module_09_agent_builder.md` and ADR-020.
 
 ### Module 10 - Streaming Analytics (Optional)
 

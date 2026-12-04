@@ -1,20 +1,34 @@
-"""Code-fix evaluations (Module 9): scenarios, injection, scoring, and the Claude Code sandbox."""
+"""Code-change evaluations (Module 9): fix and build scenarios, injection, scoring, and the Claude Code sandbox."""
 
+import ast
 import shutil
 import subprocess
 
 import pytest
 
 from core.config import AGENT_WORKSPACES_ENV_VAR, PROJECT_ROOT
+from core.contracts import load_contract
 from core.pipeline import tables
-from evals.fix_agents import FILE_TOOLS, ClaudeFixAgent, build_fix_prompt, permission_path, write_server_config
+from evals.fix_agents import (
+    FILE_TOOLS,
+    ClaudeFixAgent,
+    agent_prompt,
+    build_fix_prompt,
+    permission_path,
+    write_server_config,
+)
 from evals.fixes import (
+    BUILD_SCENARIOS_FILE,
     EVAL_ONLY_PATHS,
     FIX_SCENARIOS_FILE,
+    REGISTRY_FILE,
     CodeFault,
     FixScenario,
+    load_build_scenarios,
     load_fix_scenarios,
+    load_suite,
     out_of_scope,
+    remove_registry_entry,
     score_fix,
     select,
 )
@@ -24,6 +38,9 @@ from platform_agent import workspace as ws
 # tests about the scenarios themselves only run in the project.
 SCENARIOS = load_fix_scenarios() if FIX_SCENARIOS_FILE.is_file() else []
 needs_scenarios = pytest.mark.skipif(not SCENARIOS, reason="no evals/fix_scenarios.yaml (an evaluation workspace)")
+BUILDS = load_build_scenarios() if BUILD_SCENARIOS_FILE.is_file() else []
+needs_builds = pytest.mark.skipif(not BUILDS, reason="no evals/build_scenarios.yaml (an evaluation workspace)")
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="workspaces need git (the host and CI have it)")
 
 
 @needs_scenarios
@@ -94,7 +111,7 @@ def test_prompt_does_not_reveal_the_scenario():
             assert fault.file not in prompt and fault.old not in prompt
 
 
-@pytest.mark.skipif(shutil.which("git") is None, reason="workspaces need git (the host and CI have it)")
+@needs_git
 def test_prepared_workspace_holds_the_fault_and_not_the_answers(tmp_path, monkeypatch):
     from evals.fix_run import prepare_workspace
 
@@ -144,3 +161,93 @@ def test_write_server_code_comes_from_the_project_not_the_workspace():
 def test_permission_paths_use_the_double_slash_form():
     assert permission_path("C:/Users/me/repo") == "//c/Users/me/repo"
     assert permission_path("/home/me/repo") == "//home/me/repo"
+
+
+# Data product builds (phase 2)
+
+REGISTRY = """JOBS = (
+    _gold_job(
+        _gold("kept", quality.not_empty()),
+        ("silver.orders",),
+    ),
+    _gold_job(
+        _gold(
+            "built",
+            quality.rows_satisfy("x", "y", quality.at_least("z", 0)),
+        ),
+        ("silver.orders", "silver.customers"),
+    ),
+)
+"""
+BUILD = FixScenario("b", "t", kind="build", product="built", request="Build it.")
+
+
+def test_remove_registry_entry_drops_exactly_the_products_job():
+    source = remove_registry_entry(REGISTRY, "built")
+
+    assert '"built"' not in source and '"kept"' in source
+    ast.parse(source)
+    with pytest.raises(ValueError, match="exactly one"):
+        remove_registry_entry(source, "built")
+
+
+def test_a_build_may_change_only_its_job_the_registry_and_tests():
+    assert BUILD.files == [REGISTRY_FILE, "transformations/silver_to_gold/built.py"]
+    assert score_fix(True, True, [*BUILD.files, "tests/test_built.py"], True, BUILD).total == 1.0
+    edited_contract = score_fix(True, True, [*BUILD.files, "metadata/datasets.yaml"], True, BUILD)
+    assert not edited_contract.passed and edited_contract.parts["scope"] == 0
+
+
+@needs_builds
+def test_build_scenarios_rebuild_registered_contract_products():
+    registry = (PROJECT_ROOT / REGISTRY_FILE).read_text(encoding="utf-8")
+    products = load_contract().data_products
+    assert len({s.id for s in BUILDS}) == len(BUILDS) >= 3
+    for scenario in BUILDS:
+        assert scenario.kind == "build" and scenario.product in products, scenario.id
+        assert (PROJECT_ROOT / scenario.removed_files[0]).is_file()
+        ast.parse(remove_registry_entry(registry, scenario.product))
+        # the request names the builder and its module, so the hidden tests can call it
+        assert f"build_{scenario.product}(" in scenario.request and scenario.removed_files[0] in scenario.request
+        assert scenario.hidden_tests
+        for hidden in scenario.hidden_tests:
+            assert (PROJECT_ROOT / hidden).is_file() and hidden.startswith("evals/build_hidden_tests/test_")
+
+
+@needs_builds
+def test_build_prompt_carries_the_request_but_not_the_hidden_tests():
+    for scenario in BUILDS:
+        prompt = agent_prompt(scenario, "")
+        assert scenario.product in prompt and scenario.request in prompt
+        assert not any(hidden in prompt for hidden in scenario.hidden_tests)
+
+
+def test_unknown_suites_are_rejected():
+    with pytest.raises(ValueError):
+        load_suite("deploy")
+
+
+@needs_git
+def test_prepared_build_workspace_lacks_the_product_and_the_oracle_restores_it(tmp_path, monkeypatch):
+    from evals.fix_run import prepare_workspace
+
+    root = tmp_path / "repo"
+    (root / "core").mkdir(parents=True)
+    (root / "transformations" / "silver_to_gold").mkdir(parents=True)
+    (root / REGISTRY_FILE).write_text(REGISTRY, encoding="utf-8")
+    (root / "transformations" / "silver_to_gold" / "built.py").write_text("def build_built(df):\n    return df\n", encoding="utf-8")
+    for args in (["init", "-q", "-b", "main"], ["add", "--all"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+    monkeypatch.setattr(ws, "REPO_ROOT", root)
+    monkeypatch.setenv(AGENT_WORKSPACES_ENV_VAR, str(tmp_path / "workspaces"))
+
+    workspace = prepare_workspace(BUILD, "main", "1a2b3c4d")
+
+    assert workspace.id == "build-1a2b3c4d"
+    assert not (workspace.path / BUILD.removed_files[0]).exists()
+    assert '"built"' not in (workspace.path / REGISTRY_FILE).read_text(encoding="utf-8")
+    assert workspace.changed_files() == []
+
+    workspace.git("checkout", f"{workspace.base_commit}~1", "--", *BUILD.files)  # what the oracle does
+    assert workspace.changed_files() == BUILD.files
+    assert (workspace.path / REGISTRY_FILE).read_text(encoding="utf-8") == REGISTRY
