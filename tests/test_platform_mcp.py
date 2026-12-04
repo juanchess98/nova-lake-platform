@@ -291,9 +291,46 @@ def free_port():
         return probe.getsockname()[1]
 
 
+def local_http_is_rewritten() -> bool:
+    """True when something on this host rewrites local HTTP responses (no uvicorn or MCP involved).
+
+    Some antivirus web shields (Avast on Windows) turn a ``content-length`` response to a POST between two local
+    sockets into ``transfer-encoding: chunked`` without chunking the body, so every HTTP client fails to read it. The
+    platform avoids local MCP-over-HTTP on such hosts (``.mcp.json`` uses stdio); this probe tells that host
+    apart from a broken server.
+    """
+    import socket
+    import threading
+
+    body = b'{"ok":true}'
+    response = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: %d\r\n\r\n" % len(body) + body
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+
+        def serve():
+            connection, _ = listener.accept()
+            with connection:
+                connection.recv(65536)
+                connection.sendall(response)
+
+        threading.Thread(target=serve, daemon=True).start()
+        received = b""
+        with socket.create_connection(listener.getsockname(), timeout=5) as client:
+            # A POST, like MCP: the rewrite seen on Windows hosts leaves responses to GET alone.
+            client.sendall(b"POST /mcp HTTP/1.1\r\nHost: probe\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            while part := client.recv(65536):
+                received += part
+    headers = received.partition(b"\r\n\r\n")[0].lower()
+    return b"content-length" not in headers
+
+
 def test_eval_preflight_lists_the_tools_over_http():
     import threading
     import time
+
+    if local_http_is_rewritten():
+        pytest.skip("Security software on this host rewrites local HTTP responses (content-length -> unframed chunked)")
 
     from evals.agents import MCPEndpoint, check_mcp_server
     from platform_mcp.server import build_server
