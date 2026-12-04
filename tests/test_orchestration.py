@@ -1,5 +1,6 @@
 """The Dagster code location loads and mirrors the pipeline registry (no Spark cluster needed)."""
 
+import json
 import os
 
 import pytest
@@ -8,7 +9,13 @@ dagster = pytest.importorskip("dagster", reason="Dagster is installed from requi
 
 from dagster import AssetKey, Definitions  # noqa: E402
 
-from core.config import AGENT_WORKSPACES_ENV_VAR, CATALOG_REF_ENV_VAR, RAW_DIR_ENV_VAR, SOURCE_ENV_VAR  # noqa: E402
+from core.config import (  # noqa: E402
+    AGENT_WORKSPACES_ENV_VAR,
+    CATALOG_REF_ENV_VAR,
+    DECLARED_CHECKS_ENV_VAR,
+    RAW_DIR_ENV_VAR,
+    SOURCE_ENV_VAR,
+)
 from core.contracts import load_contract  # noqa: E402
 from core.lineage import PARENT_JOB_ENV_VAR, PARENT_RUN_ENV_VAR  # noqa: E402
 from core.pipeline import ENTITIES, JOBS, tables  # noqa: E402
@@ -126,6 +133,10 @@ def test_workspace_runs_import_the_workspace_code_only_in_the_eval_job(tmp_path,
 
     env = run_env("1a2b3c4d-0000", "novalake_eval", workspace="ws-1a2b3c4d")
     assert env["PYTHONPATH"].split(os.pathsep)[0] == (tmp_path / "ws-1a2b3c4d").as_posix()
+    # The job learns which checks Dagster declares, so new checks in the workspace registry are evaluated too.
+    declared = json.loads(env[DECLARED_CHECKS_ENV_VAR])
+    assert declared == {f"{t.layer}/{t.name}": [c.name for c in t.checks] for t in tables()}
+    assert DECLARED_CHECKS_ENV_VAR not in run_env("1a2b3c4d-0000", "novalake_eval")
     with pytest.raises(ValueError, match="only allowed"):
         run_env("1a2b3c4d-0000", "novalake_pipeline", workspace="ws-1a2b3c4d")
     with pytest.raises(ValueError):

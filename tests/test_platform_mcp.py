@@ -11,7 +11,7 @@ pytest.importorskip("pyspark")  # core.pipeline -> core.quality imports pyspark
 
 from core import cdc  # noqa: E402
 from core.catalog import Branch, run_branch_name  # noqa: E402
-from core.config import PROJECT_ROOT, raw_file_path, resolve_raw_dir  # noqa: E402
+from core.config import PROJECT_ROOT, WORKSPACE_CHECK_LOG_PREFIX, raw_file_path, resolve_raw_dir  # noqa: E402
 from platform_mcp.clients import DagsterClient, MarquezClient  # noqa: E402
 from platform_mcp.readonly_sql import QueryRefused, QueryResult, harden, run_query, validate  # noqa: E402
 from platform_mcp.tools import PlatformTools, duckdb_type  # noqa: E402
@@ -120,6 +120,31 @@ def test_get_run_status_separates_blocking_failures_from_warnings():
     assert [c["check"] for c in status["failed_checks"]] == ["has_contract_columns"]
     assert status["failed_checks"][0]["metadata"] == {"missing_columns": ["payment_method"]}
     assert status["warning_checks"] == [] and status["passed_check_count"] == 1
+
+
+def test_get_run_status_includes_checks_a_workspace_registry_adds():
+    # Module 9: checks Dagster has not declared arrive as log events (they survive a failed step) and count
+    # like the others.
+    data = json.loads(json.dumps(RUN_DATA))
+    for check, passed, severity in (("has_orders", False, "ERROR"), ("non_negative_hours", False, "WARN"),
+                                    ("positive_revenue", True, "ERROR")):
+        result = {"asset": "gold/kpis", "check": check, "passed": passed, "severity": severity,
+                  "metadata": {"failing_rows": 0 if passed else 2}}
+        message = WORKSPACE_CHECK_LOG_PREFIX + json.dumps(result)
+        data["logsForRun"]["events"].append({"__typename": "LogMessageEvent", "stepKey": "gold_kpis", "level": "INFO", "message": message})
+    data["logsForRun"]["events"].append(
+        {"__typename": "LogMessageEvent", "stepKey": "gold_kpis", "level": "INFO", "message": WORKSPACE_CHECK_LOG_PREFIX + "{broken"}
+    )
+    status = make_tools([data]).get_run_status(RUN_ID)
+
+    assert [c["check"] for c in status["failed_checks"]] == ["has_contract_columns", "has_orders"]
+    assert status["failed_checks"][1] == {
+        "asset": "gold/kpis", "check": "has_orders", "passed": False, "severity": "ERROR",
+        "metadata": {"failing_rows": 2}, "declared": False,
+    }  # fmt: skip
+    assert [c["check"] for c in status["warning_checks"]] == ["non_negative_hours"]
+    assert status["passed_check_count"] == 2
+    assert status["error_logs"] == []
 
 
 def test_run_prefix_is_resolved_from_recent_runs():
@@ -266,9 +291,46 @@ def free_port():
         return probe.getsockname()[1]
 
 
+def local_http_is_rewritten() -> bool:
+    """True when something on this host rewrites local HTTP responses (no uvicorn or MCP involved).
+
+    Some antivirus web shields (Avast on Windows) turn a ``content-length`` response to a POST between two local
+    sockets into ``transfer-encoding: chunked`` without chunking the body, so every HTTP client fails to read it. The
+    platform avoids local MCP-over-HTTP on such hosts (``.mcp.json`` uses stdio); this probe tells that host
+    apart from a broken server.
+    """
+    import socket
+    import threading
+
+    body = b'{"ok":true}'
+    response = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: %d\r\n\r\n" % len(body) + body
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+
+        def serve():
+            connection, _ = listener.accept()
+            with connection:
+                connection.recv(65536)
+                connection.sendall(response)
+
+        threading.Thread(target=serve, daemon=True).start()
+        received = b""
+        with socket.create_connection(listener.getsockname(), timeout=5) as client:
+            # A POST, like MCP: the rewrite seen on Windows hosts leaves responses to GET alone.
+            client.sendall(b"POST /mcp HTTP/1.1\r\nHost: probe\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            while part := client.recv(65536):
+                received += part
+    headers = received.partition(b"\r\n\r\n")[0].lower()
+    return b"content-length" not in headers
+
+
 def test_eval_preflight_lists_the_tools_over_http():
     import threading
     import time
+
+    if local_http_is_rewritten():
+        pytest.skip("Security software on this host rewrites local HTTP responses (content-length -> unframed chunked)")
 
     from evals.agents import MCPEndpoint, check_mcp_server
     from platform_mcp.server import build_server
