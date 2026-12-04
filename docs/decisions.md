@@ -848,3 +848,17 @@ After Module 9, developers and agents both change the platform. The rules they f
   - Until the machine-readable form lands, the routing table is guidance, not enforcement.
   - Every Gold product change now also maintains its definition cases. A refactor that keeps the meaning leaves them untouched; that is the point.
   - Contract changes that used to pass without a bump now need one: adding an allowed value needs a minor bump.
+
+### Addendum: The Framework as Data
+
+- Date: 2026-12-04
+- The first next step is done. `governance/framework.yaml` holds the levels, the boundaries, 20 item types (each with the file patterns that belong to it), and 16 change types. `core/governance.py` loads it, classifies paths, and answers change policies.
+- The tables of `docs/framework.md` (levels, boundaries, item catalog, change routing) are generated from the YAML (`scripts/render_framework.py`), so the document and the data cannot disagree.
+- `tests/test_governance.py` fails when:
+  - a file, tracked or new, has no item type;
+  - a pattern classifies no file;
+  - an `enforced_by` entry names a file or function that does not exist (or is not `review`);
+  - a `together` path does not exist;
+  - a generated table is out of date.
+- The read tool `get_change_policy(target)` returns the policy for a path or a change id: item type, level, owner, what changes together, version bump, enforcement, and boundaries. The MCP server's instructions tell agents to ask it before changing anything and to report changes above their level. It is in the `read` tier like every tool of that server: 13 tools now.
+- Remaining steps: deprecation in the contract, and an evaluation scenario whose right answer is to escalate.

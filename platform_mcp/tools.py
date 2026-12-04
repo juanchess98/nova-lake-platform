@@ -16,6 +16,7 @@ from core import cdc
 from core.catalog import RUN_BRANCH_PREFIX, NessieBranches, run_branch_name
 from core.config import DEFAULT_BRANCH, PROJECT_ROOT, QUARANTINE_NAMESPACE, resolve_raw_dir
 from core.contracts import DATA_PRODUCT, Contract, Dataset, load_contract
+from core.governance import change_policy
 from core.pipeline import JOBS, tables
 from platform_mcp.clients import RAW_NAMESPACE, DagsterClient, MarquezClient
 from platform_mcp.readonly_sql import QueryResult, run_query
@@ -101,6 +102,18 @@ class PlatformTools:
                 }
             )
         return {"datasets": datasets}
+
+    # --- How a change happens --------------------------------------------------------------------
+
+    def get_change_policy(self, target: str) -> Dict[str, Any]:
+        """Who decides a change and what it needs (ADR-021, governance/framework.yaml).
+
+        ``target`` is a repository path (``transformations/silver_to_gold/daily_revenue.py``; new files are
+        classified by pattern) or a change id (``add_entity_column``, ``tighten_constraint``, ...). The answer
+        has the item type, its decision level (L0 observe to L4 architecture) and owner, what must change in
+        the same pull request, the version bump, what enforces it, and the actions no level allows.
+        """
+        return change_policy(target)
 
     def _tables_for(self, dataset: Dataset) -> List[str]:
         return [spec.key for spec in tables() if spec.name == dataset.name]

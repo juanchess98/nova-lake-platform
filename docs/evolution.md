@@ -25,7 +25,7 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 | Operational store | PostgreSQL | `ops` schema (the source of record since 8), Nessie, Dagster, and Marquez state | 3.5 |
 | Ingestion | Debezium + Kafka (KRaft) | Change data capture from `ops`: one compacted topic per table, merged incrementally into Bronze | 8 |
 | Observability | OpenLineage + Marquez | Open lineage events and graph | 6 |
-| Agent access | NovaLake MCP server | Twelve read-only tools over the contract, runs, checks, lineage, branches, quarantine, DuckDB, and the CDC feed | 7 (CDC in 8) |
+| Agent access | NovaLake MCP server | Thirteen read-only tools over the contract, runs, checks, lineage, branches, quarantine, DuckDB, the CDC feed, and the change policy | 7 (CDC in 8, policy with ADR-021) |
 | Agent access | Branch-write MCP server (`novalake_write`) and agent workspaces | Agents change code in their own git worktree on `agent/<id>`; tools run its tests, validate it with a pipeline run that never publishes, and commit a validated proposal | 9 |
 | Agent access | Agent evaluations (`evals/`) | Scored diagnoses of injected faults (raw files or the live CDC feed), code fixes of injected bugs, and data product builds from the contract | 7 (fixes and builds in 9) |
 | Engineering | pytest, ruff, GitHub Actions, `CLAUDE.md` | Self-verification for humans and coding agents | 3.5 |

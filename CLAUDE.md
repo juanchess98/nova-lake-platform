@@ -23,6 +23,7 @@ NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST +
 - `transformations/bronze_to_silver/`: Bronze -> `novalake.silver.*`, with rejects in `novalake.quarantine.*`. Incremental on CDC Bronze (`publish_silver_incremental`: changed keys since the watermark), full rebuild on CSV Bronze.
 - `transformations/silver_to_gold/`: Silver -> `novalake.gold.*` data products.
 - `metadata/datasets.yaml`: the data contract (format 2): six entities and six Gold data products. The pipeline reads it.
+- `governance/framework.yaml`: the operating framework as data (ADR-021): decision levels, boundaries, item types (which files belong to each), and change types (level, version bump, what changes together, what enforces it). `core/governance.py` loads it; the MCP tool `get_change_policy` serves it; `docs/framework.md` tables are generated from it.
 - `metadata/definitions/`: the pinned meaning of each Gold data product (ADR-021): named cases with fixed Silver inputs and every expected row. `tests/test_product_definitions.py` runs the builders on them.
 - `sql/postgres_init/`: operational `ops` schema (must match the contract) and the `nessie` catalog database.
 - `infra/`: Docker Compose and images. `scripts/`: PowerShell and Bash wrappers.
@@ -45,6 +46,7 @@ Windows hosts use the PowerShell wrappers; use the `.sh` equivalents elsewhere.
 - Health: `.\scripts\lab_health.ps1` (needs the `lab` profile)
 - Lineage: Marquez UI http://localhost:3001, API http://localhost:5000/api/v1
 - Contract change check: `python scripts/check_contract.py --base origin/main`
+- Framework tables: edit `governance/framework.yaml`, then `python scripts/render_framework.py` (`--check` to verify). Change policy for a path or change id: MCP tool `get_change_policy`.
 - MCP server (read-only tools): http://localhost:8765/mcp for clients inside Docker. On the host, `.mcp.json` registers it for Claude Code over stdio (`docker exec -i novalake-mcp python -m platform_mcp.server`), because host security software can break local MCP-over-HTTP responses.
 - Agent evaluations: `.\scripts\run_evals.ps1 -Agent baseline|claude [-Scenarios id1,id2] [-Model <model>] [-Keep]`. Each scenario runs the pipeline (job `novalake_eval`, never published), so a full run takes several minutes. `-Agent claude` uses the user's Claude plan: run it only when asked.
 - Code-fix and data product build evaluations (Module 9): `.\scripts\run_fix_evals.ps1 [-Suite fix|build] -Agent oracle|claude [-Scenarios ...] [-Keep]`, on the host. 10 to 20 minutes per scenario. The oracle must pass every scenario; `-Agent claude` only when asked.
@@ -73,6 +75,7 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 - A Gold product's meaning is pinned in `metadata/definitions/<product>.yaml`. Never edit a case to make a builder change pass: a changed or removed case is a change of meaning, decided by the data owner, with a major version bump of the product (`check_contract.py` enforces it). Adding a case needs no bump. A new product needs a definition with at least one case.
 - New technology or contract changes need an ADR in `docs/decisions.md` and an update to the module architecture doc.
 - Each module updates `docs/evolution.md`: the current architecture and data flow, and why its new tools joined and what value they added.
+- Every file belongs to an item type in `governance/framework.yaml`: a new kind of file needs a pattern there (`tests/test_governance.py` fails otherwise). Never edit the generated tables of `docs/framework.md` by hand.
 - MCP tools live in `platform_mcp/tools.py` as plain methods with docstrings agents read; `server.py` only registers them. Every tool in this server is in the `read` tier (`readOnlyHint`). Write tools live in `platform_agent/` (`novalake_write`, tier `branch-write`), bound to one workspace; pushing, merging, and publishing are never tools.
 - Agent code runs only in `novalake_eval` (run tag `novalake/workspace`), which never publishes. `propose` commits only content whose latest validation passed (same fingerprint).
 - A new code-fix scenario goes in `evals/fix_scenarios.yaml` with a fault that matches the code exactly once and expected checks from the registry (`tests/test_fix_evals.py`); add a hidden test when deleting the rule or check would also make the run pass.

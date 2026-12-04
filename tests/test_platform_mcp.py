@@ -263,6 +263,7 @@ def test_server_exposes_only_read_only_tools():
     assert {tool.name for tool in tools} == {
         "list_datasets", "describe_dataset", "list_runs", "get_run_status", "get_asset_checks", "list_branches",
         "get_lineage", "query", "run_quality_check", "get_rejections", "inspect_source_file", "get_ingestion_status",
+        "get_change_policy",
     }
     for tool in tools:
         assert tool.annotations.read_only_hint is True and tool.annotations.destructive_hint is False
@@ -280,6 +281,25 @@ def test_tool_errors_are_returned_to_the_agent():
 
     result = asyncio.run(call())
     assert "not declared" in result.structured_content["result"]["error"]
+
+
+def test_get_change_policy_answers_agents_before_they_act():
+    # ADR-021: an agent asks who decides a change and what it needs, by path or by change id.
+    from mcp import Client
+
+    from platform_mcp.server import build_server
+
+    async def call(target):
+        async with Client(build_server(make_tools())) as client:
+            return (await client.call_tool("get_change_policy", {"target": target})).structured_content["result"]
+
+    by_path = asyncio.run(call("metadata/definitions/top_products.yaml"))
+    by_change = asyncio.run(call("change_kpi_meaning"))
+    unknown = asyncio.run(call("nowhere.txt"))
+
+    assert by_path["item"]["type"] == "product_definition" and by_path["item"]["level"]["id"] == "L3"
+    assert by_change["change"]["version_bump"] == "major" and by_change["change"]["level"]["name"] == "Contract"
+    assert "Change ids:" in unknown["error"]
 
 
 
@@ -343,7 +363,7 @@ def test_eval_preflight_lists_the_tools_over_http():
     deadline = time.monotonic() + 20
     while True:
         try:
-            assert check_mcp_server(endpoint, timeout=2) == ("novalake", 12)
+            assert check_mcp_server(endpoint, timeout=2) == ("novalake", 13)
             break
         except Exception:
             if time.monotonic() > deadline:
@@ -358,7 +378,7 @@ def test_eval_preflight_lists_the_tools_over_stdio():
 
     # The same command shape the host uses inside docker exec: the server module over stdio.
     endpoint = MCPEndpoint(command=(sys.executable, "-m", "platform_mcp.server"))
-    assert check_mcp_server(endpoint, timeout=60) == ("novalake", 12)
+    assert check_mcp_server(endpoint, timeout=60) == ("novalake", 13)
 
 
 def test_claude_code_config_matches_the_eval_command():

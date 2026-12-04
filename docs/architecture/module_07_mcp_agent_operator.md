@@ -43,6 +43,8 @@ flowchart LR
 | `run_quality_check` | Re-check a table against its contract on any branch (count, columns and types, key uniqueness, NULLs) | DuckDB + contract |
 | `get_rejections` | Quarantined rows by rule, with the original records | DuckDB |
 | `inspect_source_file` | The raw CSV a run read: exists, header vs contract, rows, samples | files (read-only) |
+| `get_ingestion_status` | CDC feed health: connector, replication slot, offsets, lag, Silver watermarks (added in Module 8) | Kafka Connect + Postgres + Nessie |
+| `get_change_policy` | Who decides a change to a path or a change type, and what it needs (added with ADR-021) | `governance/framework.yaml` |
 
 Tool errors (unknown table, refused SQL, unreachable service) return `{"error": ...}` to the agent instead of failing the call, so it can correct itself.
 
