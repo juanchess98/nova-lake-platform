@@ -1,17 +1,25 @@
 """The Dagster code location loads and mirrors the pipeline registry (no Spark cluster needed)."""
 
+import os
+
 import pytest
 
 dagster = pytest.importorskip("dagster", reason="Dagster is installed from requirements-dev.txt")
 
 from dagster import AssetKey, Definitions  # noqa: E402
 
-from core.config import CATALOG_REF_ENV_VAR, RAW_DIR_ENV_VAR, SOURCE_ENV_VAR  # noqa: E402
+from core.config import AGENT_WORKSPACES_ENV_VAR, CATALOG_REF_ENV_VAR, RAW_DIR_ENV_VAR, SOURCE_ENV_VAR  # noqa: E402
 from core.contracts import load_contract  # noqa: E402
 from core.lineage import PARENT_JOB_ENV_VAR, PARENT_RUN_ENV_VAR  # noqa: E402
 from core.pipeline import ENTITIES, JOBS, tables  # noqa: E402
 from core.quality import ERROR  # noqa: E402
-from orchestration.assets import PUBLISH_KEY, run_env, spark_submit_command  # noqa: E402
+from orchestration.assets import (  # noqa: E402
+    PUBLISH_KEY,
+    WORKSPACE_TAG,
+    ensure_publishable,
+    run_env,
+    spark_submit_command,
+)
 from orchestration.definitions import EVAL_JOB_NAME, PIPELINE_JOB_NAME, defs  # noqa: E402
 
 
@@ -108,3 +116,25 @@ def test_spark_submit_command_runs_the_registry_script():
     assert command[0].endswith("spark-submit")
     assert command[-1].endswith("transformations/silver_to_gold/daily_revenue.py")
     assert any(part.startswith("spark.cores.max=") for part in command)
+
+
+def test_workspace_runs_import_the_workspace_code_only_in_the_eval_job(tmp_path, monkeypatch):
+    # Module 9: the run tag novalake/workspace puts an agent workspace's code first on the job's path.
+    monkeypatch.setenv(AGENT_WORKSPACES_ENV_VAR, str(tmp_path))
+    (tmp_path / "ws-1a2b3c4d" / "core").mkdir(parents=True)
+    (tmp_path / "ws-1a2b3c4d" / "core" / "config.py").write_text("", encoding="utf-8")
+
+    env = run_env("1a2b3c4d-0000", "novalake_eval", workspace="ws-1a2b3c4d")
+    assert env["PYTHONPATH"].split(os.pathsep)[0] == (tmp_path / "ws-1a2b3c4d").as_posix()
+    with pytest.raises(ValueError, match="only allowed"):
+        run_env("1a2b3c4d-0000", "novalake_pipeline", workspace="ws-1a2b3c4d")
+    with pytest.raises(ValueError):
+        run_env("1a2b3c4d-0000", "novalake_eval", workspace="ws-missing")
+    with pytest.raises(ValueError):
+        run_env("1a2b3c4d-0000", "novalake_eval", workspace="../escape")
+
+
+def test_runs_of_workspace_code_are_never_published():
+    ensure_publishable("1a2b3c4d-0000", {"novalake/source": "cdc"})
+    with pytest.raises(ValueError, match="never be published"):
+        ensure_publishable("1a2b3c4d-0000", {WORKSPACE_TAG: "ws-1a2b3c4d"})

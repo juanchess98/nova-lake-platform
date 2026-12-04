@@ -730,6 +730,7 @@ Until Module 7, every run reloaded six CSV snapshots and rebuilt every table. Th
   - Three more containers (Kafka, Kafka Connect, cdc-setup) and about 1.5 GB more memory.
   - The replication slot retains WAL while the connector is down; a long outage grows Postgres's disk use.
   - Bronze is parsed with the contract schema, so a column added to `ops` never reaches the table. It is detected instead from `_cdc_columns` (see the amendment below), but its values are not kept: they stay in Kafka until the contract adds the column.
+  - Single broker and single partition per topic: enough for a local platform, not for production throughput.
 
 ### Amendment (2026-12-03): schema drift in the CDC feed
 
@@ -742,4 +743,50 @@ The first version left a gap: a column added to or dropped from `ops` went unnot
 - A Bronze table written before this change gets the column through `ALTER TABLE ADD COLUMN` on its next merge. Its older rows hold NULL and are not judged.
 - The check reads the whole table, so a drifted row warns until its next change event, or until the contract adds the column. Agents and humans see what changed and on how many rows.
 - Evaluation: the feed fault `add_source_column` adds a column to an `ops` table and sets it on some rows while the run executes. Afterwards it drops the column and touches the same rows again, so their latest events, which the next published run merges, are clean. Scenario: `cdc_new_column_products`.
-  - Single broker and single partition per topic: enough for a local platform, not for production throughput.
+
+## ADR-020: Agent Workspaces and the Branch-Write Tier
+
+- Status: Accepted
+- Date: 2026-12-03
+
+### Context
+
+Module 7 measured that agents can diagnose failed runs through read-only tools. Module 9 lets them act on a diagnosis: change code, prove that the change works, and hand it to a human. ADR-018 reserved a `branch-write` tier for this, separate from the read server, and kept publishing to humans. Write access needs four guarantees: the agent cannot change the project checkout or `main` (code or data); a proposed change was validated by the real pipeline, not only by the agent's claim; validation of agent code can never publish; and a human reviews every change before it is merged.
+
+### Decision
+
+- **Agent workspaces** (`platform_agent/workspace.py`). A workspace is a git worktree of the repository on its own branch `agent/<id>`, created from a commit (`HEAD` by default). It lives outside the project, in `../novalake-agent-workspaces/<id>` (`NOVALAKE_AGENT_WORKSPACES`), so an agent confined to its workspace cannot read the project checkout, other workspaces, or the evaluation scenarios. The base commit is kept as the ref `refs/novalake/base/<id>`, so the change is always `git diff <base>`, committed or not.
+- **Workspace runs.** Dagster and the Spark workers mount the workspaces read-only at `/opt/novalake-agents`. The run tag `novalake/workspace=<id>` makes every job of the run import that workspace's code first (`PYTHONPATH`, working directory) and read its raw files. Only the evaluation job `novalake_eval` accepts the tag: it has no publish step, and the publish asset refuses any run that carries it. The Dagster process, its asset graph, and its checks always come from the project, never from a workspace.
+- **Branch-write MCP server** (`platform_agent/server.py`, server name `novalake_write`, tier `branch-write`). It is separate from the read server, runs on the host next to git, and is bound to one workspace when it starts (`--workspace <id>`). Five tools:
+  - `workspace_status` and `diff` (read): changed files, last validation and whether it still matches the files, proposal commit.
+  - `run_tests` (read): pytest on the workspace's code inside the Dagster container (Spark and Dagster available), limited to paths inside `tests/`.
+  - `validate` (write): launches `novalake_eval` on the workspace and waits. It passes only when the run succeeds with no failed checks, no warning checks, and no step failures. The run is tagged with a fingerprint of the workspace content.
+  - `propose` (write): commits the change on `agent/<id>` with a title and summary. It refuses unless the latest validation passed for the current content (same fingerprint).
+  - No tool pushes, merges, publishes a Nessie branch, or deletes anything. The agent's runs write only their own `run-<id>` Nessie branches.
+- **Human commands** (`python -m platform_agent.cli create|list|diff|publish|remove`). `publish <id> [--pr]` pushes `agent/<id>` and, with `--pr`, opens a pull request from the proposal commit (`gh`). Merging stays on GitHub, after review.
+- **Agent sandbox for evaluations.** Claude Code runs headless in the workspace with only its file tools (`Read, Edit, Write, Glob, Grep`: no shell, no web, no subagents) plus the two NovaLake MCP servers (`--strict-mcp-config`). Reads and writes are blocked outside the working directory, the project checkout is denied explicitly, hooks are disabled, and edits are accepted only inside the workspace (`acceptEdits`; anything else is denied in `-p` mode). The write server is started with `python -P` and `PYTHONPATH` set to the project, so its own code never comes from the workspace the agent edits.
+- **Code-fix evaluations** (`evals/fix_scenarios.yaml`, `evals/fix_run.py`). Each scenario injects a bug into a workspace, removes the evaluation files, and commits that as the workspace's base. The harness runs the faulty pipeline, gives the agent the run id, and scores:
+  - validated (0.4): the final content passes a validation run (the agent's own run of that exact content, or a new one);
+  - tests (0.3): the full suite passes with the original tests restored and the scenario's hidden tests added;
+  - scope (0.2): only the files the scenario broke changed, besides tests;
+  - proposed (0.1).
+  A scenario passes when it is validated, tested, and in scope. An `oracle` agent reverts the fault through the same write server and must pass every scenario. Evaluations never push.
+
+### Alternatives Considered
+
+- Give the agent a shell in a container: maximal freedom, but the agent could run git, reach the network, or call Nessie and Dagster directly. File tools plus a small set of typed write tools keep every side effect visible and bounded.
+- Write tools in the read server behind a flag: ADR-018 rejected mixing tiers. A separate server makes the tier explicit in the client configuration.
+- Agent changes on a branch of the project checkout: the agent could read the scenarios and the original code, and its edits would collide with the human's working tree.
+- Per-agent Nessie branches with vended credentials (ADR-012): validation runs already write only their own `run-<id>` branch through the existing write-audit-publish path, and never publish. Scoped credentials stay deferred until agents write data outside pipeline runs.
+- Open pull requests from the agent: publishing is a human decision. A local branch with a validated proposal commit is enough for review; `publish --pr` is one human command.
+
+### Consequences
+
+- Positive:
+  - Agents can fix the platform end to end (diagnose, change, test, validate, propose) without any path to `main`.
+  - Every proposal carries the Dagster run that validated it; a change made after validation cannot be proposed.
+  - The evaluation harness scores fixes, not only diagnoses, and hidden tests catch fixes that delete the rule or check instead of repairing it.
+- Negative:
+  - Each validation is a full pipeline run (about four minutes), so a fix takes several minutes of compute.
+  - Workspaces are full worktrees: each one is a copy of the repository on disk.
+  - The write server must run on the host (git and the workspaces live there), next to the agent.

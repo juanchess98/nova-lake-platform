@@ -143,6 +143,8 @@ services:
       - "8081:8081"
     volumes:
       - ../:/opt/novalake
+      # Agent workspaces (Module 9): executors read the raw files of a workspace run from its worktree.
+      - ${NOVALAKE_AGENT_WORKSPACES_HOST:-../../novalake-agent-workspaces}:/opt/novalake-agents:ro
     working_dir: /opt/novalake
 
   # Module 4: Dagster orchestrates the pipeline as software-defined assets (ADR-012).
@@ -171,6 +173,9 @@ services:
       NOVALAKE_LINEAGE_URL: ${NOVALAKE_LINEAGE_URL-http://marquez:5000}
       # Module 8 (ADR-019): orchestrated runs load Bronze from the CDC feed (fault-injection runs use CSV).
       NOVALAKE_SOURCE: cdc
+      # Module 9 (ADR-020): agent workspaces (git worktrees outside the project), for evaluation runs tagged
+      # novalake/workspace=<id> and for the agents' test runs. Mounted read-only.
+      NOVALAKE_AGENT_WORKSPACES: /opt/novalake-agents
     entrypoint:
       - /bin/bash
       - -c
@@ -179,6 +184,7 @@ services:
       - "3000:3000"
     volumes:
       - ../:/opt/novalake
+      - ${NOVALAKE_AGENT_WORKSPACES_HOST:-../../novalake-agent-workspaces}:/opt/novalake-agents:ro
       - dagster_home:/opt/dagster/home
       - ../orchestration/dagster.yaml:/opt/dagster/home/dagster.yaml:ro
     working_dir: /opt/novalake

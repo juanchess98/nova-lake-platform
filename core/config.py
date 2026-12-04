@@ -7,6 +7,7 @@ the run's branch (write-audit-publish), and direct CLI runs default to ``main``.
 """
 
 import os
+import re
 from pathlib import Path
 from typing import Dict, List
 from urllib.parse import urlparse
@@ -33,6 +34,28 @@ def resolve_raw_dir(raw_dir: str) -> Path:
     if path != root and root not in path.parents:
         raise ValueError(f"Raw directory must be inside the project: {raw_dir}")
     return path
+
+
+# Module 9 (ADR-020): agent workspaces. Each is a git worktree on branch agent/<id>, outside the project
+# (so an agent confined to its workspace cannot read the original code or the evaluation scenarios).
+# Containers mount the directory read-only at /opt/novalake-agents; evaluation runs tagged
+# novalake/workspace=<id> execute that workspace's code instead of the project's.
+AGENT_WORKSPACES_ENV_VAR = "NOVALAKE_AGENT_WORKSPACES"
+CONTAINER_AGENT_WORKSPACES = "/opt/novalake-agents"
+WORKSPACE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{2,40}$")
+
+
+def agent_workspaces_dir() -> Path:
+    """Where workspaces live for this process: the host sibling directory, or the container mount."""
+    configured = os.getenv(AGENT_WORKSPACES_ENV_VAR, "").strip()
+    return Path(configured) if configured else PROJECT_ROOT.parent / "novalake-agent-workspaces"
+
+
+def workspace_root(workspace_id: str) -> Path:
+    """The code root of an agent workspace. Rejects ids that are not plain names."""
+    if not WORKSPACE_ID_PATTERN.match(workspace_id or ""):
+        raise ValueError(f"Invalid workspace id {workspace_id!r}: lowercase letters, digits, and dashes only")
+    return agent_workspaces_dir() / workspace_id
 
 
 def raw_file_path(file_path: str) -> Path:

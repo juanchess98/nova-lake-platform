@@ -1,0 +1,40 @@
+# Code-fix evaluations (Module 9, ADR-020): each scenario injects a bug into a copy of the code (an agent
+# workspace) and asks the agent to fix it through the branch-write tools. The harness removes this file
+# and evals/fix_hidden_tests/ from the workspace before the agent starts.
+#
+# faults: exact replacements in the workspace (old must appear exactly once in the file).
+# hidden_tests: test files the harness adds to tests/ when it scores the fix (the agent never sees them),
+#   so a fix that deletes the rule or check instead of repairing it fails.
+# expected_checks: what the faulty run shows (the registry must define them: tests/test_evals.py).
+
+scenarios:
+  - id: inverted_success_rate
+    title: Payment success rate divides attempts by successes
+    faults:
+      - file: transformations/silver_to_gold/payment_success_rate.py
+        old: 'F.round(F.col("success_count") / F.when(attempt_count == 0, F.lit(1)).otherwise(attempt_count), 4)'
+        new: 'F.round(attempt_count / F.when(F.col("success_count") == 0, F.lit(1)).otherwise(F.col("success_count")), 4)'
+    expected_checks:
+      - gold/payment_success_rate:success_rate_in_range
+    hidden_tests: []
+
+  - id: misspelled_order_status
+    title: Daily revenue filters on a status value that does not exist
+    faults:
+      - file: transformations/silver_to_gold/daily_revenue.py
+        old: 'F.lit("completed")'
+        new: 'F.lit("complete")'
+    expected_checks:
+      - gold/daily_revenue:not_empty
+    hidden_tests: []
+
+  - id: discount_sign_in_line_total
+    title: The line total rule adds the discount instead of subtracting it
+    faults:
+      - file: transformations/bronze_to_silver/order_items_silver.py
+        old: '(F.col("quantity") * F.col("unit_price")) - F.col("discount_amount")'
+        new: '(F.col("quantity") * F.col("unit_price")) + F.col("discount_amount")'
+    expected_checks:
+      - quarantine/order_items:no_rejected_rows
+    hidden_tests:
+      - evals/fix_hidden_tests/test_hidden_line_total_discount.py
