@@ -35,23 +35,32 @@ Each principle already holds on the platform; the right column says how.
 
 ## 3. Item Catalog
 
-Every item on the platform has one type. The catalog says where it lives, who owns it, how it changes, and what makes a change done.
+Every item on the platform has one type. The catalog says which files belong to it, the level a change to it needs by default, who owns it, and what makes a change done. It is generated from `governance/framework.yaml`; the first item type whose pattern matches a path wins.
 
-| Item type | Source of truth | Owner | Done when | Enforced by |
-| --- | --- | --- | --- | --- |
-| Source entity (`ops.*`, Bronze, Silver) | `metadata/datasets.yaml` (`entities`) | Contract `owner` | Contract, `sql/postgres_init/001_init_ops_schema.sql`, the raw generator, and the Silver job agree; version bumped | `tests/test_contracts.py`, `check_contract.py`, `matches_contract_schema` |
-| Data product (Gold) | `metadata/datasets.yaml` (`data_products`) | Contract `owner` | Job `build_<product>` is pure and tested; registered with the blocking checks plus its KPI checks; schema matches the contract; its meaning is pinned in `metadata/definitions/<product>.yaml` | `tests/test_pipeline_registry.py`, `matches_contract_schema`, `tests/test_product_definitions.py`, build evaluations |
-| Product definition (pinned meaning) | `metadata/definitions/<product>.yaml` | Contract `owner` | Named cases with fixed Silver inputs and every expected row; the builder reproduces them | `tests/test_product_definitions.py`, `check_contract.py` (major bump when a case changes) |
-| Pipeline job | `core/pipeline.py` (`JobSpec`) | Platform maintainers | Registry reads and writes match the script; publishes through `job.publish` or `publish_silver_incremental` | `tests/test_pipeline_registry.py`, `tests/test_orchestration.py` |
-| Quality rule (Silver) | Column rules: the contract. Cross-column and reference rules: the Silver job | Contract `owner` | Failing rows go to quarantine with a snake_case reason; one `unknown_<entity>` rule per foreign key | `test_silver_jobs_enforce_every_contract_foreign_key`, Silver tests |
-| Table check | `core/pipeline.py` (`DataCheck`) | Platform maintainers | `ERROR` when downstream must not use the table, `WARN` when usable but suspect | `tests/test_pipeline_registry.py`, `tests/test_orchestration.py` |
-| Platform service or technology | `infra/docker-compose.yml`, `infra/spark/Dockerfile` | Platform maintainers | ADR, module architecture doc, `docs/evolution.md`, diagrams | Review (guidance) |
-| Configuration | `core/config.py`, `.env.example` | Platform maintainers | Defaults are local-only; no secrets committed | Review (guidance) |
-| Read tool (MCP) | `platform_mcp/tools.py` | Platform maintainers | Docstring an agent can act on; read-only annotation; test | `test_server_exposes_only_read_only_tools` |
-| Branch-write tool | `platform_agent/tools.py` | Platform maintainers | Bound to one workspace; never pushes, merges, or publishes | `tests/test_platform_agent.py`, ADR-020 |
-| Evaluation scenario | `evals/scenarios.yaml`, `fix_scenarios.yaml`, `build_scenarios.yaml` | Platform maintainers | Expected checks exist in the registry; the baseline or oracle passes it | `tests/test_evals.py`, `tests/test_fix_evals.py` |
-| Architecture decision | `docs/decisions.md` | Platform maintainers | Context, decision, alternatives, consequences; status | Review (guidance) |
-| Module documentation | `docs/architecture/`, `docs/evolution.md`, `docs/diagrams/src/` | Platform maintainers | Updated in the change that alters what they describe | Review (guidance) |
+<!-- generated:item_catalog -->
+| Item type | Paths | Level | Owner | Source of truth | Done when | Enforced by |
+| --- | --- | --- | --- | --- | --- | --- |
+| Product definition (pinned meaning) (`product_definition`) | `metadata/definitions/*.yaml` | L3 | data owner | metadata/definitions/<product>.yaml | Named cases with fixed Silver inputs and every expected row; The builder reproduces every case; A changed or removed case comes with a major version bump of the product | `tests/test_product_definitions.py`, `scripts/check_contract.py` |
+| Data contract (`data_contract`) | `metadata/datasets.yaml` | L3 | data owner | metadata/datasets.yaml | Every schema or constraint change bumps the dataset version (major when breaking or tightened, minor when added or relaxed); The ops schema, the raw generator, and the jobs agree with it | `scripts/check_contract.py`, `tests/test_contracts.py`, `tests/test_contract_model.py` |
+| Pipeline registry (jobs and table checks) (`pipeline_registry`) | `core/pipeline.py` | L2 | platform maintainers | core/pipeline.py | Registry reads and writes match each job script; Table check severity: ERROR when downstream must not use the table, WARN when usable but suspect | `tests/test_pipeline_registry.py`, `tests/test_orchestration.py` |
+| Data product job (Gold) (`data_product`) | `transformations/silver_to_gold/*.py` | L2 | data owner | metadata/datasets.yaml (data_products) | build_<product> is a pure function with tests; Registered with the blocking checks plus its KPI checks; Output schema matches the contract, and the builder reproduces its pinned meaning | `tests/test_pipeline_registry.py`, `core/quality.py::matches_schema`, `tests/test_product_definitions.py` |
+| Silver job and its quality rules (`silver_job`) | `transformations/bronze_to_silver/*_silver.py` | L2 | data owner | Column rules: metadata/datasets.yaml. Cross-column and reference rules: the Silver job | Starts with capture_raw_record and publishes with publish_silver_incremental; Failing rows go to quarantine with a snake_case reason; one unknown_<entity> rule per foreign key | `tests/test_silver_quality.py`, `tests/test_pipeline_registry.py` |
+| Bronze job (`bronze_job`) | `ingestion/batch/load_*_to_bronze.py` | L2 | platform maintainers | metadata/datasets.yaml (entities) | Loads raw CSV, or the CDC feed through ingestion/cdc/bronze.py; Warns about source columns the contract does not declare | `tests/test_pipeline_registry.py`, `tests/test_cdc.py` |
+| Operational source schema and generator (`operational_source`) | `sql/postgres_init/001_init_ops_schema.sql`, `scripts/data_generator/*.py` | L3 | data owner | metadata/datasets.yaml (entities) | The ops tables and the generated files match the contract columns | `tests/test_contracts.py` |
+| Raw sample data (`raw_sample_data`) | `data/raw/*.csv` | L2 | platform maintainers | scripts/data_generator/generate_commerce_data.py | Regenerated with the generator, never edited by hand | `tests/test_contracts.py` |
+| Configuration (`configuration`) | `core/config.py`, `.env.example` | L2 | platform maintainers | core/config.py | Defaults are local-only; no secrets committed | review |
+| Platform runtime and orchestration (`platform_runtime`) | `core/*.py`, `ingestion/batch/common.py`, `ingestion/cdc/*.py`, `transformations/bronze_to_silver/common.py`, `orchestration/*` | L2 | platform maintainers | core/, orchestration/ | Jobs never choose a branch, never write tables directly, and DuckDB stays read-only; A behavior change comes with a test | `tests/test_orchestration.py`, `tests/test_quality_checks.py`, `tests/test_catalog.py`, `tests/test_lineage.py` |
+| Read tool (MCP, read tier) (`read_tool`) | `platform_mcp/*`, `.mcp.json` | L2 | platform maintainers | platform_mcp/tools.py | A docstring an agent can act on, a read-only annotation, and a test | `tests/test_platform_mcp.py::test_server_exposes_only_read_only_tools` |
+| Branch-write tool (agent workspaces) (`branch_write_tool`) | `platform_agent/*` | L2 | platform maintainers | platform_agent/tools.py | Bound to one workspace; never pushes, merges, or publishes | `tests/test_platform_agent.py` |
+| Agent evaluation (`evaluation`) | `evals/*`, `scripts/run_evals.*`, `scripts/run_fix_evals.*` | L2 | platform maintainers | evals/scenarios.yaml, evals/fix_scenarios.yaml, evals/build_scenarios.yaml | Expected checks exist in the registry; the baseline or oracle passes every scenario | `tests/test_evals.py`, `tests/test_fix_evals.py` |
+| Platform service or technology (`platform_technology`) | `infra/*`, `requirements.txt`, `requirements-dev.txt`, `sql/postgres_init/000_create_nessie_database.sql`, `data/warehouse/.gitkeep` | L4 | platform maintainers | infra/docker-compose.yml, infra/spark/Dockerfile | An ADR, the module architecture doc, docs/evolution.md, and the diagrams; Runtime images are stages of infra/spark/Dockerfile (Python 3.11) | `tests/test_project_structure.py`, review |
+| Architecture decision (`architecture_decision`) | `docs/decisions.md` | L4 | platform maintainers | docs/decisions.md | Context, decision, alternatives, consequences, and status | review |
+| Operating framework (`framework`) | `governance/*`, `docs/framework.md` | L4 | platform maintainers | governance/framework.yaml | An ADR-021 amendment; docs/framework.md tables regenerated | `tests/test_governance.py` |
+| Test (`test`) | `tests/*` | L2 | platform maintainers | tests/ | Pure functions are tested with a local SparkSession; Spark tests run in the container and in CI | `.github/workflows/ci.yml` |
+| Documentation and agent guide (`documentation`) | `docs/*`, `README.md`, `CLAUDE.md`, `notebooks/README.md` | L2 | platform maintainers | docs/, CLAUDE.md | Updated in the change that alters what it describes; diagram sources and renders committed together | review |
+| Developer tooling and CI (`developer_tooling`) | `scripts/*`, `Makefile`, `pyproject.toml`, `.github/*`, `.gitignore`, `.gitattributes` | L2 | platform maintainers | scripts/, .github/workflows/ci.yml | PowerShell and Bash wrappers stay equivalent | `tests/test_project_structure.py`, review |
+| Exploration notebook (`exploration_notebook`) | `notebooks/*.ipynb` | L2 | platform maintainers | notebooks/ | Exploration only; pipeline logic lives in Python modules | review |
+<!-- end:item_catalog -->
 
 Today every dataset has one owner, `team:novalake-platform`, and "platform maintainers" is the same person. The catalog keeps the roles separate so they can split later without changing the rules.
 
@@ -71,45 +80,52 @@ propose -> validate -> publish -> (change -> validate -> publish)* -> deprecate 
 
 ## 4. Decision Levels
 
+<!-- generated:levels -->
 | Level | Who decides | What they can do | Recorded in |
 | --- | --- | --- | --- |
-| L0 Observe | Anyone: developers, agents with the read tier | Read runs, checks, lineage, data on any branch; diagnose | Nothing, or the diagnosis itself |
-| L1 Propose | Agents with the branch-write tier; developers on a branch | Change code in their own branch or workspace, test, validate with a run that never publishes | A proposal commit naming the validating run |
+| L0 Observe | Anyone: developers, agents with the read tier | Read runs, checks, lineage, and data on any branch; diagnose | Nothing, or the diagnosis itself |
+| L1 Propose | Agents with the branch-write tier; developers on a branch | Change code in their own branch or workspace, test, and validate with a run that never publishes | A proposal commit naming the validating run |
 | L2 Change | A developer, through a pull request, after CI and review | Merge code that keeps the contract and the published interfaces | The pull request |
-| L3 Contract | The data owner | Add, change, or remove what a dataset promises: columns, types, keys, grain, constraints, meaning | Contract version bump and the pull request |
-| L4 Architecture | The platform maintainers, through an ADR | New technology, namespaces, table names, published schemas, permission tiers | An ADR, the module doc, `docs/evolution.md` |
+| L3 Contract | The data owner | Add, change, or remove what a dataset promises: columns, types, keys, grain, constraints, meaning | The contract version bump and the pull request |
+| L4 Architecture | The platform maintainers, through an ADR | New technology, namespaces, table names, published schemas, permission tiers, framework rules | An ADR, the module doc, docs/evolution.md |
+<!-- end:levels -->
 
 A change takes the highest level any of its parts needs. An agent at L1 can prepare an L2 or L3 change, but its proposal stops at L1: a human publishes it, and the pull request goes through the level the change needs.
 
 Some actions belong to no level, because no tool and no person takes them as routine:
 
-- merging a branch into `main` by hand, or deleting `main`;
-- deleting a `run-*` branch before its failure is diagnosed;
-- `run_job reset` (deletes every volume) without asking;
-- committing `.env` or real credentials;
-- editing `data/raw/*.csv` by hand.
+<!-- generated:boundaries -->
+- Merging a branch into main by hand, or deleting main.
+- Deleting a run-* branch before its failure is diagnosed.
+- Running run_job reset (deletes every volume) without asking.
+- Committing .env or real credentials.
+- Editing data/raw/*.csv by hand.
+<!-- end:boundaries -->
 
 ## 5. Change Routing
 
-What each common change needs. "Together" lists what must change in the same pull request.
+What each common change needs. "Together" lists what must change in the same pull request (`<entity>` and `<product>` stand for a name). The level is the highest any part of the change needs; the note says when a lower level can prepare it.
 
-| Change | Level | Together | Enforced by |
-| --- | --- | --- | --- |
-| Fix job logic, same output schema and meaning | L1 to L2 | A test that fails before the fix | CI, fix evaluations |
-| Add a column to an entity | L3 (minor) | Contract, `ops` schema, raw generator, Silver job, minor version bump | `tests/test_contracts.py`, `check_contract.py` |
-| Remove a column, or change a type, nullability, key, or grain | L3 (major) and L4 for Silver and Gold outputs | Major version bump, ADR, migration note | `check_contract.py` (bump); review (ADR) |
-| Tighten a constraint (new pattern or allowed values, fewer allowed values, higher minimum, lower maximum, new foreign key) | L3 (major) | Contract entry, major version bump | `check_contract.py` |
-| Relax a constraint (more allowed values, lower minimum, a constraint removed) | L3 (minor) | Contract entry, minor version bump | `check_contract.py` |
-| New data product from a new contract entry | L3 (entry) then L1 to L2 (job) | Contract entry with version, job, registry entry with checks, tests | `tests/test_pipeline_registry.py`, `matches_contract_schema` |
-| Change what a Gold KPI means, same schema | L3 (major) | The changed cases in `metadata/definitions/<product>.yaml`, the builder, the contract description, major version bump | `tests/test_product_definitions.py`, `check_contract.py` |
-| Pin more of a KPI's meaning (a new case) | L2 | A new case in the product's definition | `tests/test_product_definitions.py` |
-| New table check | L2 | Registry entry; severity chosen by the rule in section 3 | `tests/test_pipeline_registry.py` |
-| New entity | L3 and L2 | Contract, `ops` schema, generator, Bronze and Silver jobs, registry | `tests/test_contracts.py`, `tests/test_pipeline_registry.py` |
-| New technology or service | L4 | ADR, compose or Dockerfile stage, module doc, `docs/evolution.md`, diagrams | Review |
-| New read tool | L2 | Tool, docstring, test; read-only annotation | `test_server_exposes_only_read_only_tools` |
-| New branch-write tool | L4 | ADR-020 amendment; it must never push, merge, or publish | `tests/test_platform_agent.py` |
-| New evaluation scenario | L2 | Scenario, hidden test when deleting the check would also pass; baseline or oracle passes | `tests/test_evals.py`, `tests/test_fix_evals.py` |
-| Change a configuration default | L2 | `core/config.py`, `.env.example`, docs | Review |
+<!-- generated:change_routing -->
+| Change | Level | Version bump | Together | Enforced by |
+| --- | --- | --- | --- | --- |
+| Fix job logic, same output schema and meaning (`fix_job_logic`). An agent can prepare it at L1 (validate, propose); a human publishes it. | L2 | none | `tests/` | `.github/workflows/ci.yml`, `evals/fix_scenarios.yaml` |
+| Add a column to an entity (`add_entity_column`) | L3 | minor | `metadata/datasets.yaml`, `sql/postgres_init/001_init_ops_schema.sql`, `scripts/data_generator/generate_commerce_data.py`, `transformations/bronze_to_silver/<entity>_silver.py` | `tests/test_contracts.py`, `scripts/check_contract.py` |
+| Remove a column, or change a type, nullability, key, or grain (`breaking_schema_change`). The data owner decides it (L3); for Silver and Gold outputs it also needs an ADR (L4). | L4 | major | `metadata/datasets.yaml`, `docs/decisions.md` | `scripts/check_contract.py`, review |
+| Tighten a constraint (new pattern or allowed values, fewer allowed values, higher minimum, lower maximum, new foreign key) (`tighten_constraint`) | L3 | major | `metadata/datasets.yaml` | `scripts/check_contract.py` |
+| Relax a constraint (more allowed values, lower minimum, a constraint removed) (`relax_constraint`) | L3 | minor | `metadata/datasets.yaml` | `scripts/check_contract.py` |
+| New data product from a new contract entry (`new_data_product`). The owner decides the contract entry and its definition (L3); the job is then built at L1 to L2. | L3 | none | `metadata/datasets.yaml`, `metadata/definitions/<product>.yaml`, `transformations/silver_to_gold/<product>.py`, `core/pipeline.py`, `tests/` | `tests/test_pipeline_registry.py`, `tests/test_product_definitions.py`, `core/quality.py::matches_schema` |
+| Change what a Gold KPI means, same schema (`change_kpi_meaning`) | L3 | major | `metadata/definitions/<product>.yaml`, `transformations/silver_to_gold/<product>.py`, `metadata/datasets.yaml` | `tests/test_product_definitions.py`, `scripts/check_contract.py` |
+| Pin more of a KPI's meaning (a new case) (`pin_kpi_meaning`) | L2 | none | `metadata/definitions/<product>.yaml` | `tests/test_product_definitions.py` |
+| New table check (`new_table_check`) | L2 | none | `core/pipeline.py` | `tests/test_pipeline_registry.py` |
+| New entity (`new_entity`) | L3 | none | `metadata/datasets.yaml`, `sql/postgres_init/001_init_ops_schema.sql`, `scripts/data_generator/generate_commerce_data.py`, `ingestion/batch/load_<entity>_to_bronze.py`, `transformations/bronze_to_silver/<entity>_silver.py`, `core/pipeline.py` | `tests/test_contracts.py`, `tests/test_pipeline_registry.py` |
+| New technology or service (`new_technology`) | L4 | none | `docs/decisions.md`, `infra/docker-compose.yml`, `docs/architecture/`, `docs/evolution.md`, `docs/diagrams/src/` | review |
+| New read tool (`new_read_tool`) | L2 | none | `platform_mcp/tools.py`, `platform_mcp/server.py`, `tests/test_platform_mcp.py` | `tests/test_platform_mcp.py::test_server_exposes_only_read_only_tools` |
+| New branch-write tool (`new_branch_write_tool`). An ADR-020 amendment; the tool must never push, merge, or publish. | L4 | none | `platform_agent/tools.py`, `platform_agent/server.py`, `docs/decisions.md`, `tests/test_platform_agent.py` | `tests/test_platform_agent.py` |
+| New evaluation scenario (`new_evaluation_scenario`). Add a hidden test when deleting the rule or check would also make the run pass. | L2 | none | `evals/` | `tests/test_evals.py`, `tests/test_fix_evals.py` |
+| Change a configuration default (`change_configuration_default`) | L2 | none | `core/config.py`, `.env.example` | review |
+| Change a rule of this framework (`change_framework_rule`) | L4 | none | `governance/framework.yaml`, `docs/framework.md`, `docs/decisions.md` | `tests/test_governance.py` |
+<!-- end:change_routing -->
 
 ## 6. Playbooks
 
@@ -133,7 +149,12 @@ An agent reads this framework through three channels:
 
 - **`CLAUDE.md`**: the conventions and boundaries, in text, pointing to this framework. It stays the only agent guide (section 10).
 - **Tool tiers:** the read tier cannot change anything; the branch-write tier cannot publish. Permissions hold even when an agent misreads the text.
-- **Proposed: a read tool `get_change_policy(path or change type)`.** It would return the item type, the level, what must change together, and what enforces it, from the machine-readable framework (section 9). An agent asks before acting instead of inferring the process from prose.
+- **The read tool `get_change_policy(target)`.** For a path or a change id, it returns:
+  - the item type, its level, and its owner;
+  - what must change together, the version bump, and what enforces it;
+  - the boundaries.
+
+  It reads `governance/framework.yaml` (section 9). An agent asks before acting instead of inferring the process from prose, and the MCP server's instructions tell it to.
 
 An agent stops and reports instead of acting when a change needs a level above its own: a contract change, a new technology, a published schema. Evaluations should measure that: a scenario whose correct answer is "this needs an ADR" (proposed).
 
@@ -147,41 +168,36 @@ Enforced:
 - the registry against the job scripts;
 - blocking checks and write-audit-publish;
 - read and branch-write tool tiers;
-- the scope and hidden tests of evaluated agents.
+- the scope and hidden tests of evaluated agents;
+- the framework itself (`tests/test_governance.py`):
+  - every file has an item type;
+  - every rule points at a real test, script, or check, or says it is review guidance;
+  - the tables in this document are generated from the data.
 
 Remaining gaps, in order of value:
 
-1. **The process is not machine-readable.** Agents infer it from prose. Proposal: section 9.
-2. **Deprecation is not supported.** A dataset goes from published to removed. Proposal: a `deprecated` field in the contract, shown by `describe_dataset`.
+1. **Deprecation is not supported.** A dataset goes from published to removed. Proposal: a `deprecated` field in the contract, shown by `describe_dataset`.
+2. **Escalation is not evaluated.** Agents are told to stop at a change above their level, but no evaluation scenario checks that they do. Proposal: a scenario whose right answer is "this needs the data owner" or "this needs an ADR".
 3. **Documentation updates are not checked.** A new service without a module doc or an `evolution.md` entry passes CI. Proposal: a light structure test (every compose service is named in `docs/evolution.md`).
 4. **Pinned meaning covers what its cases cover.** A change in behavior that no case exercises passes. Cases are added when a question about a KPI's meaning comes up, and adding one needs no bump.
-5. **Roles are one person.** Owner and maintainers are the same today. The levels already separate them; nothing to do until there is a second person or team.
+5. **Levels are declared, not checked against a pull request.** The framework says which level a change needs, but nothing compares it with who approved the pull request. That needs more than one person, like roles (gap 6).
+6. **Roles are one person.** Owner and maintainers are the same today. The levels already separate them; nothing to do until there is a second person or team.
 
-## 9. Machine-Readable Form (Proposed)
+## 9. Machine-Readable Form
 
-The catalog and the routing table as data, in `governance/framework.yaml`, kept honest by tests:
+`governance/framework.yaml` holds the levels, the boundaries, the item types, and the changes. The catalog (section 3), the levels and boundaries (section 4), and the routing table (section 5) are generated from it, between `<!-- generated:... -->` markers. Edit the YAML, then run `python scripts/render_framework.py`; never edit a generated table by hand.
 
-```yaml
-levels: [L0_observe, L1_propose, L2_change, L3_contract, L4_architecture]
+- **Item types** list the files that belong to them as fnmatch patterns (`*` also matches `/`). The first item type whose pattern matches a path wins, so specific types come first.
+- **Changes** name their level, version bump, the item types they touch, what must change together, and what enforces them. In `together`, `<entity>` and `<product>` stand for a name.
+- **`enforced_by`** is an existing file, a function in one (`core/quality.py::matches_schema`), or `review` for rules that only review holds.
 
-item_types:
-  data_product:
-    source_of_truth: metadata/datasets.yaml#data_products
-    paths: [transformations/silver_to_gold/*.py]
-    owner: contract
-    done: [pure builder with tests, registry entry with blocking and KPI checks, schema matches contract]
-    enforced_by: [tests/test_pipeline_registry.py, matches_contract_schema]
+`tests/test_governance.py` keeps the data and the repository in step. It fails when:
+- a file (tracked, or new and not ignored) matches no item type;
+- a pattern classifies no file;
+- an `enforced_by` entry or a `together` path does not exist;
+- a generated table is out of date.
 
-changes:
-  add_entity_column:
-    level: L3_contract
-    version_bump: minor
-    together: [metadata/datasets.yaml, sql/postgres_init/001_init_ops_schema.sql, scripts/data_generator/generate_commerce_data.py, transformations/bronze_to_silver/<entity>_silver.py]
-    enforced_by: [tests/test_contracts.py, scripts/check_contract.py]
-```
-
-- A test fails when a path in the repository matches no item type, or when an `enforced_by` entry names a test or file that does not exist.
-- `get_change_policy` reads this file; parts of `CLAUDE.md` can be generated from it.
+`core/governance.py` loads the data. `get_change_policy` serves it to agents.
 
 ## 10. Decisions
 

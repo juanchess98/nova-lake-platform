@@ -47,6 +47,10 @@ is the data contract.
 To diagnose a run: get_run_status first (step errors, failed and warning checks, row counts), then follow
 the evidence with describe_dataset, inspect_source_file (CSV runs), get_ingestion_status (CDC runs),
 get_rejections, run_quality_check, get_lineage, and query (DuckDB, one SELECT, on main or the run's branch).
+
+Before changing anything (a file, the contract, a check), ask get_change_policy who decides it and what must
+change with it. A change above your level (a contract change, a new technology, a published schema) is
+reported to a human, not made.
 """
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -137,6 +141,16 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         Use it when Bronze looks stale, a cdc_connector_running check warns, or a CDC load failed."""
         return platform.get_ingestion_status(ref)
 
+    def get_change_policy(target: str) -> Dict[str, Any]:
+        """Who decides a change and what it needs, from the operating framework (ADR-021). target is a
+        repository path (for example "transformations/silver_to_gold/daily_revenue.py"; new files are
+        classified by pattern) or a change id (for example "add_entity_column", "tighten_constraint",
+        "change_kpi_meaning"; an unknown target returns the list). Returns the item type, its decision level
+        (L0 observe, L1 propose, L2 change, L3 contract: the data owner, L4 architecture: an ADR) and owner,
+        what must change in the same pull request, the version bump, what enforces it, and the actions no
+        level allows. Ask before acting; report a change above your level instead of making it."""
+        return platform.get_change_policy(target)
+
     for tool in (
         list_datasets,
         describe_dataset,
@@ -150,6 +164,7 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         get_rejections,
         inspect_source_file,
         get_ingestion_status,
+        get_change_policy,
     ):
         server.add_tool(_safe(tool), name=tool.__name__, annotations=READ_ONLY, meta={"novalake/tier": PERMISSION_TIER})
     return server

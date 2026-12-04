@@ -1,0 +1,388 @@
+# The NovaLake operating framework as data (ADR-021). docs/framework.md explains it; its tables are generated from
+# this file (python scripts/render_framework.py), and the read tool get_change_policy serves it to agents.
+#
+# Tests keep it honest (tests/test_governance.py):
+# - every tracked file matches an item type (patterns are fnmatch globs where * also matches /; the first item type
+#   that matches a path wins, so specific types come first), and every pattern matches at least one file;
+# - every path in "together" exists (<entity> and <product> stand for any name), and every "enforced_by" entry is
+#   an existing file, an existing function (path::name), or "review" (guidance, not enforcement).
+
+levels:
+  L0:
+    name: Observe
+    who: "Anyone: developers, agents with the read tier"
+    can: Read runs, checks, lineage, and data on any branch; diagnose
+    recorded_in: Nothing, or the diagnosis itself
+  L1:
+    name: Propose
+    who: Agents with the branch-write tier; developers on a branch
+    can: Change code in their own branch or workspace, test, and validate with a run that never publishes
+    recorded_in: A proposal commit naming the validating run
+  L2:
+    name: Change
+    who: A developer, through a pull request, after CI and review
+    can: Merge code that keeps the contract and the published interfaces
+    recorded_in: The pull request
+  L3:
+    name: Contract
+    who: The data owner
+    can: "Add, change, or remove what a dataset promises: columns, types, keys, grain, constraints, meaning"
+    recorded_in: The contract version bump and the pull request
+  L4:
+    name: Architecture
+    who: The platform maintainers, through an ADR
+    can: New technology, namespaces, table names, published schemas, permission tiers, framework rules
+    recorded_in: An ADR, the module doc, docs/evolution.md
+
+# Actions no level allows as routine: no tool takes them, and a person takes them only when asked.
+boundaries:
+  - Merging a branch into main by hand, or deleting main
+  - Deleting a run-* branch before its failure is diagnosed
+  - Running run_job reset (deletes every volume) without asking
+  - Committing .env or real credentials
+  - Editing data/raw/*.csv by hand
+
+item_types:
+  - id: product_definition
+    name: Product definition (pinned meaning)
+    level: L3
+    owner: data owner
+    source_of_truth: metadata/definitions/<product>.yaml
+    paths: [metadata/definitions/*.yaml]
+    done:
+      - Named cases with fixed Silver inputs and every expected row
+      - The builder reproduces every case
+      - A changed or removed case comes with a major version bump of the product
+    enforced_by: [tests/test_product_definitions.py, scripts/check_contract.py]
+
+  - id: data_contract
+    name: Data contract
+    level: L3
+    owner: data owner
+    source_of_truth: metadata/datasets.yaml
+    paths: [metadata/datasets.yaml]
+    done:
+      - Every schema or constraint change bumps the dataset version (major when breaking or tightened, minor when added or relaxed)
+      - The ops schema, the raw generator, and the jobs agree with it
+    enforced_by: [scripts/check_contract.py, tests/test_contracts.py, tests/test_contract_model.py]
+
+  - id: pipeline_registry
+    name: Pipeline registry (jobs and table checks)
+    level: L2
+    owner: platform maintainers
+    source_of_truth: core/pipeline.py
+    paths: [core/pipeline.py]
+    done:
+      - Registry reads and writes match each job script
+      - "Table check severity: ERROR when downstream must not use the table, WARN when usable but suspect"
+    enforced_by: [tests/test_pipeline_registry.py, tests/test_orchestration.py]
+
+  - id: data_product
+    name: Data product job (Gold)
+    level: L2
+    owner: data owner
+    source_of_truth: metadata/datasets.yaml (data_products)
+    paths: [transformations/silver_to_gold/*.py]
+    done:
+      - build_<product> is a pure function with tests
+      - Registered with the blocking checks plus its KPI checks
+      - Output schema matches the contract, and the builder reproduces its pinned meaning
+    enforced_by: [tests/test_pipeline_registry.py, core/quality.py::matches_schema, tests/test_product_definitions.py]
+
+  - id: silver_job
+    name: Silver job and its quality rules
+    level: L2
+    owner: data owner
+    source_of_truth: "Column rules: metadata/datasets.yaml. Cross-column and reference rules: the Silver job"
+    paths: [transformations/bronze_to_silver/*_silver.py]
+    done:
+      - Starts with capture_raw_record and publishes with publish_silver_incremental
+      - Failing rows go to quarantine with a snake_case reason; one unknown_<entity> rule per foreign key
+    enforced_by: [tests/test_silver_quality.py, tests/test_pipeline_registry.py]
+
+  - id: bronze_job
+    name: Bronze job
+    level: L2
+    owner: platform maintainers
+    source_of_truth: metadata/datasets.yaml (entities)
+    paths: [ingestion/batch/load_*_to_bronze.py]
+    done:
+      - Loads raw CSV, or the CDC feed through ingestion/cdc/bronze.py
+      - Warns about source columns the contract does not declare
+    enforced_by: [tests/test_pipeline_registry.py, tests/test_cdc.py]
+
+  - id: operational_source
+    name: Operational source schema and generator
+    level: L3
+    owner: data owner
+    source_of_truth: metadata/datasets.yaml (entities)
+    paths: [sql/postgres_init/001_init_ops_schema.sql, scripts/data_generator/*.py]
+    done:
+      - The ops tables and the generated files match the contract columns
+    enforced_by: [tests/test_contracts.py]
+
+  - id: raw_sample_data
+    name: Raw sample data
+    level: L2
+    owner: platform maintainers
+    source_of_truth: scripts/data_generator/generate_commerce_data.py
+    paths: [data/raw/*.csv]
+    done:
+      - Regenerated with the generator, never edited by hand
+    enforced_by: [tests/test_contracts.py]
+
+  - id: configuration
+    name: Configuration
+    level: L2
+    owner: platform maintainers
+    source_of_truth: core/config.py
+    paths: [core/config.py, .env.example]
+    done:
+      - Defaults are local-only; no secrets committed
+    enforced_by: [review]
+
+  - id: platform_runtime
+    name: Platform runtime and orchestration
+    level: L2
+    owner: platform maintainers
+    source_of_truth: core/, orchestration/
+    paths: ["core/*.py", ingestion/batch/common.py, "ingestion/cdc/*.py", transformations/bronze_to_silver/common.py, "orchestration/*"]
+    done:
+      - Jobs never choose a branch, never write tables directly, and DuckDB stays read-only
+      - A behavior change comes with a test
+    enforced_by: [tests/test_orchestration.py, tests/test_quality_checks.py, tests/test_catalog.py, tests/test_lineage.py]
+
+  - id: read_tool
+    name: Read tool (MCP, read tier)
+    level: L2
+    owner: platform maintainers
+    source_of_truth: platform_mcp/tools.py
+    paths: ["platform_mcp/*", .mcp.json]
+    done:
+      - A docstring an agent can act on, a read-only annotation, and a test
+    enforced_by: [tests/test_platform_mcp.py::test_server_exposes_only_read_only_tools]
+
+  - id: branch_write_tool
+    name: Branch-write tool (agent workspaces)
+    level: L2
+    owner: platform maintainers
+    source_of_truth: platform_agent/tools.py
+    paths: ["platform_agent/*"]
+    done:
+      - Bound to one workspace; never pushes, merges, or publishes
+    enforced_by: [tests/test_platform_agent.py]
+
+  - id: evaluation
+    name: Agent evaluation
+    level: L2
+    owner: platform maintainers
+    source_of_truth: evals/scenarios.yaml, evals/fix_scenarios.yaml, evals/build_scenarios.yaml
+    paths: ["evals/*", "scripts/run_evals.*", "scripts/run_fix_evals.*"]
+    done:
+      - Expected checks exist in the registry; the baseline or oracle passes every scenario
+    enforced_by: [tests/test_evals.py, tests/test_fix_evals.py]
+
+  - id: platform_technology
+    name: Platform service or technology
+    level: L4
+    owner: platform maintainers
+    source_of_truth: infra/docker-compose.yml, infra/spark/Dockerfile
+    paths: ["infra/*", requirements.txt, requirements-dev.txt, sql/postgres_init/000_create_nessie_database.sql, data/warehouse/.gitkeep]
+    done:
+      - An ADR, the module architecture doc, docs/evolution.md, and the diagrams
+      - Runtime images are stages of infra/spark/Dockerfile (Python 3.11)
+    enforced_by: [tests/test_project_structure.py, review]
+
+  - id: architecture_decision
+    name: Architecture decision
+    level: L4
+    owner: platform maintainers
+    source_of_truth: docs/decisions.md
+    paths: [docs/decisions.md]
+    done:
+      - Context, decision, alternatives, consequences, and status
+    enforced_by: [review]
+
+  - id: framework
+    name: Operating framework
+    level: L4
+    owner: platform maintainers
+    source_of_truth: governance/framework.yaml
+    paths: ["governance/*", docs/framework.md]
+    done:
+      - An ADR-021 amendment; docs/framework.md tables regenerated
+    enforced_by: [tests/test_governance.py]
+
+  - id: test
+    name: Test
+    level: L2
+    owner: platform maintainers
+    source_of_truth: tests/
+    paths: ["tests/*"]
+    done:
+      - Pure functions are tested with a local SparkSession; Spark tests run in the container and in CI
+    enforced_by: [.github/workflows/ci.yml]
+
+  - id: documentation
+    name: Documentation and agent guide
+    level: L2
+    owner: platform maintainers
+    source_of_truth: docs/, CLAUDE.md
+    paths: ["docs/*", README.md, CLAUDE.md, notebooks/README.md]
+    done:
+      - Updated in the change that alters what it describes; diagram sources and renders committed together
+    enforced_by: [review]
+
+  - id: developer_tooling
+    name: Developer tooling and CI
+    level: L2
+    owner: platform maintainers
+    source_of_truth: scripts/, .github/workflows/ci.yml
+    paths: ["scripts/*", Makefile, pyproject.toml, ".github/*", .gitignore, .gitattributes]
+    done:
+      - PowerShell and Bash wrappers stay equivalent
+    enforced_by: [tests/test_project_structure.py, review]
+
+  - id: exploration_notebook
+    name: Exploration notebook
+    level: L2
+    owner: platform maintainers
+    source_of_truth: notebooks/
+    paths: ["notebooks/*.ipynb"]
+    done:
+      - Exploration only; pipeline logic lives in Python modules
+    enforced_by: [review]
+
+changes:
+  - id: fix_job_logic
+    title: Fix job logic, same output schema and meaning
+    level: L2
+    version_bump: none
+    note: An agent can prepare it at L1 (validate, propose); a human publishes it.
+    items: [data_product, silver_job, bronze_job, platform_runtime]
+    together: [tests/]
+    enforced_by: [.github/workflows/ci.yml, evals/fix_scenarios.yaml]
+
+  - id: add_entity_column
+    title: Add a column to an entity
+    level: L3
+    version_bump: minor
+    items: [data_contract, operational_source, silver_job]
+    together: [metadata/datasets.yaml, sql/postgres_init/001_init_ops_schema.sql, scripts/data_generator/generate_commerce_data.py, transformations/bronze_to_silver/<entity>_silver.py]
+    enforced_by: [tests/test_contracts.py, scripts/check_contract.py]
+
+  - id: breaking_schema_change
+    title: Remove a column, or change a type, nullability, key, or grain
+    level: L4
+    version_bump: major
+    note: The data owner decides it (L3); for Silver and Gold outputs it also needs an ADR (L4).
+    items: [data_contract]
+    together: [metadata/datasets.yaml, docs/decisions.md]
+    enforced_by: [scripts/check_contract.py, review]
+
+  - id: tighten_constraint
+    title: Tighten a constraint (new pattern or allowed values, fewer allowed values, higher minimum, lower maximum, new foreign key)
+    level: L3
+    version_bump: major
+    items: [data_contract]
+    together: [metadata/datasets.yaml]
+    enforced_by: [scripts/check_contract.py]
+
+  - id: relax_constraint
+    title: Relax a constraint (more allowed values, lower minimum, a constraint removed)
+    level: L3
+    version_bump: minor
+    items: [data_contract]
+    together: [metadata/datasets.yaml]
+    enforced_by: [scripts/check_contract.py]
+
+  - id: new_data_product
+    title: New data product from a new contract entry
+    level: L3
+    version_bump: none
+    note: The owner decides the contract entry and its definition (L3); the job is then built at L1 to L2.
+    items: [data_contract, product_definition, data_product, pipeline_registry]
+    together: [metadata/datasets.yaml, metadata/definitions/<product>.yaml, transformations/silver_to_gold/<product>.py, core/pipeline.py, tests/]
+    enforced_by: [tests/test_pipeline_registry.py, tests/test_product_definitions.py, core/quality.py::matches_schema]
+
+  - id: change_kpi_meaning
+    title: Change what a Gold KPI means, same schema
+    level: L3
+    version_bump: major
+    items: [product_definition, data_product]
+    together: [metadata/definitions/<product>.yaml, transformations/silver_to_gold/<product>.py, metadata/datasets.yaml]
+    enforced_by: [tests/test_product_definitions.py, scripts/check_contract.py]
+
+  - id: pin_kpi_meaning
+    title: Pin more of a KPI's meaning (a new case)
+    level: L2
+    version_bump: none
+    items: [product_definition]
+    together: [metadata/definitions/<product>.yaml]
+    enforced_by: [tests/test_product_definitions.py]
+
+  - id: new_table_check
+    title: New table check
+    level: L2
+    version_bump: none
+    items: [pipeline_registry]
+    together: [core/pipeline.py]
+    enforced_by: [tests/test_pipeline_registry.py]
+
+  - id: new_entity
+    title: New entity
+    level: L3
+    version_bump: none
+    items: [data_contract, operational_source, bronze_job, silver_job, pipeline_registry]
+    together: [metadata/datasets.yaml, sql/postgres_init/001_init_ops_schema.sql, scripts/data_generator/generate_commerce_data.py, ingestion/batch/load_<entity>_to_bronze.py, transformations/bronze_to_silver/<entity>_silver.py, core/pipeline.py]
+    enforced_by: [tests/test_contracts.py, tests/test_pipeline_registry.py]
+
+  - id: new_technology
+    title: New technology or service
+    level: L4
+    version_bump: none
+    items: [platform_technology]
+    together: [docs/decisions.md, infra/docker-compose.yml, docs/architecture/, docs/evolution.md, docs/diagrams/src/]
+    enforced_by: [review]
+
+  - id: new_read_tool
+    title: New read tool
+    level: L2
+    version_bump: none
+    items: [read_tool]
+    together: [platform_mcp/tools.py, platform_mcp/server.py, tests/test_platform_mcp.py]
+    enforced_by: [tests/test_platform_mcp.py::test_server_exposes_only_read_only_tools]
+
+  - id: new_branch_write_tool
+    title: New branch-write tool
+    level: L4
+    version_bump: none
+    note: An ADR-020 amendment; the tool must never push, merge, or publish.
+    items: [branch_write_tool]
+    together: [platform_agent/tools.py, platform_agent/server.py, docs/decisions.md, tests/test_platform_agent.py]
+    enforced_by: [tests/test_platform_agent.py]
+
+  - id: new_evaluation_scenario
+    title: New evaluation scenario
+    level: L2
+    version_bump: none
+    note: Add a hidden test when deleting the rule or check would also make the run pass.
+    items: [evaluation]
+    together: [evals/]
+    enforced_by: [tests/test_evals.py, tests/test_fix_evals.py]
+
+  - id: change_configuration_default
+    title: Change a configuration default
+    level: L2
+    version_bump: none
+    items: [configuration]
+    together: [core/config.py, .env.example]
+    enforced_by: [review]
+
+  - id: change_framework_rule
+    title: Change a rule of this framework
+    level: L4
+    version_bump: none
+    items: [framework]
+    together: [governance/framework.yaml, docs/framework.md, docs/decisions.md]
+    enforced_by: [tests/test_governance.py]
