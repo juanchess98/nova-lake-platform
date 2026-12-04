@@ -356,3 +356,62 @@ def test_simulated_orders_satisfy_the_silver_amount_rules():
         assert order["subtotal_amount"] == sum(item["line_total"] for item in order["items"])
         assert order["total_amount"] == order["subtotal_amount"] + order["tax_amount"] + order["shipping_amount"]
         assert order["order_id"].startswith("ORD") and len(order["order_id"]) == 11
+
+
+def ops_database():
+    """A tiny ops schema in DuckDB that runs the simulator's SQL (psycopg2 placeholders become ?)."""
+    import duckdb
+
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA ops")
+    db.execute("CREATE TABLE ops.customers (customer_id VARCHAR, country VARCHAR)")
+    db.execute("CREATE TABLE ops.orders (order_id VARCHAR, customer_id VARCHAR, order_timestamp TIMESTAMP, order_status VARCHAR)")
+    db.execute(
+        "CREATE TABLE ops.shipments (shipment_id VARCHAR, order_id VARCHAR, shipment_timestamp TIMESTAMP, "
+        "delivery_timestamp TIMESTAMP, shipment_status VARCHAR)"
+    )
+    db.execute("INSERT INTO ops.customers VALUES ('CUST000001', 'CO')")
+    return db
+
+
+SIMULATION_NOW = datetime(2026, 12, 4, 12)
+
+
+def test_simulation_completes_the_most_recent_pending_orders_first():
+    from ingestion.cdc.simulate import PENDING_TO_COMPLETE_SQL
+
+    db = ops_database()
+    db.executemany(
+        "INSERT INTO ops.orders VALUES (?, 'CUST000001', ?, ?)",
+        [
+            ("ORD00000001", datetime(2023, 1, 2), "pending"),  # historical backlog
+            ("ORD00000002", datetime(2026, 12, 3, 9), "pending"),  # an earlier simulation
+            ("ORD00000003", datetime(2026, 12, 4, 8), "pending"),
+            ("ORD00000004", datetime(2026, 12, 4, 9), "completed"),
+            ("ORD00000005", SIMULATION_NOW, "pending"),  # created in this simulation: stays pending
+        ],
+    )
+
+    rows = db.execute(PENDING_TO_COMPLETE_SQL.replace("%s", "?"), [SIMULATION_NOW, 2]).fetchall()
+
+    assert rows == [("ORD00000003", "CO"), ("ORD00000002", "CO")]
+
+
+def test_simulation_delivers_recent_shipments_never_in_the_future():
+    from ingestion.cdc.simulate import DELIVER_SHIPMENTS_SQL
+
+    db = ops_database()
+    db.executemany(
+        "INSERT INTO ops.shipments VALUES (?, 'ORD00000001', ?, NULL, 'shipped')",
+        [
+            ("SHP00000001", datetime(2023, 1, 3)),  # historical: delivered three days later
+            ("SHP00000002", datetime(2026, 12, 4, 10)),  # recent: delivered now, not in three days
+            ("SHP00000003", SIMULATION_NOW),  # shipped in this simulation: not delivered yet
+        ],
+    )
+
+    db.execute(DELIVER_SHIPMENTS_SQL.replace("%s", "?"), [SIMULATION_NOW, SIMULATION_NOW, 1])
+    db.execute(DELIVER_SHIPMENTS_SQL.replace("%s", "?"), [SIMULATION_NOW + timedelta(hours=1), SIMULATION_NOW, 5])
+    rows = dict(db.execute("SELECT shipment_id, delivery_timestamp FROM ops.shipments WHERE shipment_status = 'delivered'").fetchall())
+
+    assert rows == {"SHP00000002": SIMULATION_NOW, "SHP00000001": datetime(2023, 1, 6)}

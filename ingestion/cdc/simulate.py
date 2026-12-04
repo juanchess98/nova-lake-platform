@@ -3,8 +3,9 @@
 One transaction applies, with valid data under the contract and the Silver rules:
 
 - new orders (``pending``) with their items and a ``pending`` payment;
-- some pending orders complete: the order becomes ``completed``, its payment ``paid``, and a shipment is created;
-- some shipments are delivered;
+- some pending orders complete, the most recent first (those of earlier simulations, so the demo's revenue
+  shows up today): the order becomes ``completed``, its payment ``paid``, and a shipment is created;
+- some shipments are delivered, the most recent first, never later than now;
 - one pending order is cancelled and its payment row is deleted (a CDC delete);
 - a few customers change city (updates of a parent entity, which incremental Silver must follow).
 
@@ -25,6 +26,20 @@ SHIPPING = ("0.00", "4.99", "6.99", "8.99", "10.99")
 PAYMENT_METHODS = ("credit_card", "debit_card", "paypal", "bank_transfer", "wallet")
 CARRIERS = ("DHL", "FedEx", "UPS", "USPS", "Servientrega", "Correos")
 CITIES = {"US": "Austin", "CA": "Montreal", "MX": "Guadalajara", "CO": "Cali", "ES": "Valencia", "BR": "Recife", "AR": "Rosario", "CL": "Valparaiso"}
+
+# Parameters: now, limit. Orders created in this transaction (order_timestamp = now) stay pending.
+PENDING_TO_COMPLETE_SQL = (
+    "SELECT o.order_id, c.country FROM ops.orders o JOIN ops.customers c USING (customer_id) "
+    "WHERE o.order_status = 'pending' AND o.order_timestamp < %s "
+    "ORDER BY o.order_timestamp DESC, o.order_id DESC LIMIT %s"
+)
+# Parameters: now, now, limit. Delivered three days after shipping, or now if that is still in the future.
+DELIVER_SHIPMENTS_SQL = (
+    "UPDATE ops.shipments SET shipment_status = 'delivered', "
+    "delivery_timestamp = least(shipment_timestamp + interval '3 days', %s) "
+    "WHERE shipment_id IN (SELECT shipment_id FROM ops.shipments WHERE shipment_status = 'shipped' "
+    "AND shipment_timestamp < %s ORDER BY shipment_timestamp DESC, shipment_id DESC LIMIT %s)"
+)
 
 
 def money(value: Decimal) -> Decimal:
@@ -113,11 +128,7 @@ def simulate(orders: int, completions: int, deliveries: int, seed: int) -> Dict[
             counts["orders_created"] += 1
 
         # Complete pending orders: payment paid, shipment created.
-        cursor.execute(
-            "SELECT o.order_id, c.country FROM ops.orders o JOIN ops.customers c USING (customer_id) "
-            "WHERE o.order_status = 'pending' AND o.order_timestamp < %s ORDER BY o.order_id LIMIT %s",
-            (now, completions),
-        )
+        cursor.execute(PENDING_TO_COMPLETE_SQL, (now, completions))
         for order_id, country in cursor.fetchall():
             cursor.execute("UPDATE ops.orders SET order_status = 'completed' WHERE order_id = %s", (order_id,))
             cursor.execute(
@@ -127,18 +138,13 @@ def simulate(orders: int, completions: int, deliveries: int, seed: int) -> Dict[
             )
             cursor.execute(
                 "INSERT INTO ops.shipments VALUES (%s, %s, %s, NULL, 'shipped', %s, %s)",
-                (f"SHP{shipment_number:08d}", order_id, now + timedelta(hours=2), rng.choice(CARRIERS), country),
+                (f"SHP{shipment_number:08d}", order_id, now, rng.choice(CARRIERS), country),
             )
             shipment_number += 1
             counts["orders_completed"] += 1
 
         # Deliver shipped shipments.
-        cursor.execute(
-            "UPDATE ops.shipments SET shipment_status = 'delivered', delivery_timestamp = shipment_timestamp + interval '3 days' "
-            "WHERE shipment_id IN (SELECT shipment_id FROM ops.shipments WHERE shipment_status = 'shipped' "
-            "ORDER BY shipment_id LIMIT %s)",
-            (deliveries,),
-        )
+        cursor.execute(DELIVER_SHIPMENTS_SQL, (now, now, deliveries))
         counts["shipments_delivered"] = cursor.rowcount
 
         # Cancel one older pending order without a shipment, and delete its payment (a delete in the feed).
