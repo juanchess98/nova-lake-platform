@@ -1,9 +1,10 @@
-"""Agents that fix a faulty run in an agent workspace (Module 9, ADR-020).
+"""Agents that change code in an agent workspace (Module 9, ADR-020): fix a faulty run or build a data product.
 
 Both reach the platform through MCP only: the read-only ``novalake`` server for evidence and the
 branch-write ``novalake_write`` server, bound to the workspace, to run tests, validate, and propose.
 
-- ``oracle``: reverts the injected fault and goes through the write server (tests, validate, propose).
+- ``oracle``: restores the original code (reverts the injected fault, or brings back the removed product)
+  and goes through the write server (tests, validate, propose).
   It needs no LLM and checks the harness and the write tier end to end: if it fails a scenario, the
   scenario or the tools are broken, not the agent.
 - ``claude``: Claude Code in headless mode, started in the workspace with file tools only (no shell,
@@ -52,8 +53,41 @@ what you found and changed.
 """
 
 
+BUILD_PROMPT = """You are a data engineer on NovaLake, a lakehouse (Spark + Iceberg + Nessie, orchestrated by Dagster). Your
+current directory is an agent workspace: a git worktree of the platform's code on its own branch. CLAUDE.md
+describes the project and its conventions.
+
+Build the Gold data product {product}. Its contract entry in metadata/datasets.yaml (data_products) is the
+specification: description, grain, columns, types, and nullability. The product owner's request:
+
+{request}
+
+1. Read the contract, CLAUDE.md, and the other Gold jobs, registry entries, and tests to follow the
+   conventions. The read-only novalake tools describe the Silver tables you read (describe_dataset, query).
+2. Write the job, register it in core/pipeline.py (what it reads and writes, and its checks: the blocking
+   checks every Gold product has, plus row checks for the product's KPIs), and add tests for the builder.
+   Do not change the data contract, other products, or data files.
+3. Check the product with the novalake_write tools: run_tests on what you touched, then validate (a full
+   pipeline run of the workspace's code; it takes several minutes).
+4. When validate passes, call propose with a title and a summary of what you built, its checks, and the
+   evidence.
+
+You have no shell: the novalake_write tools run tests and pipelines for you. End with a short summary of
+what you built.
+"""
+
+
 def build_fix_prompt(run_id: str) -> str:
     return FIX_PROMPT.format(run_id=run_id)
+
+
+def build_product_prompt(scenario: FixScenario) -> str:
+    return BUILD_PROMPT.format(product=scenario.product, request=scenario.request)
+
+
+def agent_prompt(scenario: FixScenario, run_id: str) -> str:
+    """What the agent is asked: the faulty run to fix, or the product request to build."""
+    return build_product_prompt(scenario) if scenario.kind == "build" else build_fix_prompt(run_id)
 
 
 def write_server_config(workspace_id: str) -> Dict[str, Any]:
@@ -91,6 +125,8 @@ class OracleFixAgent:
     def fix(self, workspace: Workspace, run_id: str, scenario: FixScenario) -> FixResult:
         from mcp import Client, StdioServerParameters
 
+        if scenario.kind == "build":  # the workspace base's parent is the original code
+            workspace.git("checkout", f"{workspace.base_commit}~1", "--", *scenario.files)
         for fault in scenario.faults:
             fault.revert(workspace.path)
         config = write_server_config(workspace.id)
@@ -104,16 +140,16 @@ class OracleFixAgent:
                     client,
                     "propose",
                     {
-                        "title": f"Revert the injected fault of {scenario.id}",
-                        "summary": f"Run {run_id} failed {', '.join(scenario.expected_checks)}. "
-                        f"Reverted the change in {', '.join(scenario.files)} (oracle agent).",
+                        "title": f"Restore the original code of {scenario.id}",
+                        "summary": f"Scenario {scenario.id} ({scenario.kind}): restored "
+                        f"{', '.join(scenario.files)} (oracle agent).",
                     },
                 )
                 return {"tests": tests.get("summary"), "validation": validation, "proposal": proposal}
 
         start = time.monotonic()
         details = asyncio.run(run())
-        return FixResult(time.monotonic() - start, summary="Reverted the injected fault.", details=details)
+        return FixResult(time.monotonic() - start, summary="Restored the original code.", details=details)
 
 
 class ClaudeFixAgent:
@@ -181,7 +217,7 @@ class ClaudeFixAgent:
                 json.dump(self.settings(), handle)
             start = time.monotonic()
             completed = subprocess.run(
-                self.command(build_fix_prompt(run_id), mcp_config, settings),
+                self.command(agent_prompt(scenario, run_id), mcp_config, settings),
                 cwd=str(workspace.path),
                 capture_output=True,
                 text=True,

@@ -1,14 +1,16 @@
-"""Code-fix evaluation harness (Module 9, ADR-020).
+"""Code-change evaluation harness (Module 9, ADR-020): code fixes and data product builds.
 
-For each scenario in ``evals/fix_scenarios.yaml``:
+For each scenario of the suite (``--suite fix``: ``evals/fix_scenarios.yaml``; ``--suite build``:
+``evals/build_scenarios.yaml``):
 
-1. create an agent workspace (a git worktree on ``agent/<id>``) from ``--base``, inject the scenario's
-   code faults, remove the evaluation files that hold the answers, and commit that as the workspace's
-   base, so the agent sees a faulty platform and nothing else;
-2. run the Dagster job ``novalake_eval`` on the workspace's code (run tag ``novalake/workspace``): the
-   faulty run the agent starts from, never published;
-3. give the agent the run id: it investigates with the read-only tools and fixes, tests, validates, and
-   proposes with the branch-write tools;
+1. create an agent workspace (a git worktree on ``agent/<id>``) from ``--base``, break it (fix: inject the
+   scenario's code faults; build: remove the product's job and registry entry), remove the evaluation
+   files that hold the answers, and commit that as the workspace's base, so the agent sees a broken
+   platform and nothing else;
+2. fix only: run the Dagster job ``novalake_eval`` on the workspace's code (run tag
+   ``novalake/workspace``): the faulty run the agent starts from, never published;
+3. give the agent the run id (fix) or the product request (build): it investigates with the read-only
+   tools and changes, tests, validates, and proposes with the branch-write tools;
 4. score the result (``evals.fixes``): validation of the final content (the agent's own validation run of
    that exact content when it has one, a new run otherwise), the full test suite with the original tests
    restored and the hidden tests added, the scope of the change, and the proposal;
@@ -18,8 +20,9 @@ The harness runs on the host, next to git, the workspaces, and the Claude Code C
 
     .\\scripts\\run_fix_evals.ps1 -Agent oracle
     .\\scripts\\run_fix_evals.ps1 -Agent claude -Scenarios inverted_success_rate
+    .\\scripts\\run_fix_evals.ps1 -Suite build -Agent oracle
 
-Reports go to ``evals/reports/<timestamp>-fix-<agent>.json`` and ``.md``. Nothing is pushed: evaluation
+Reports go to ``evals/reports/<timestamp>-<suite>-<agent>.json`` and ``.md``. Nothing is pushed: evaluation
 workspaces never leave the machine.
 """
 
@@ -36,7 +39,7 @@ from core.catalog import NessieBranches, NessieError, run_branch_name
 from core.config import PROJECT_ROOT
 from evals.agents import DOCKER_MCP_COMMAND, MCPEndpoint, MCPUnavailable, check_mcp_server
 from evals.fix_agents import make_fix_agent
-from evals.fixes import EVAL_ONLY_PATHS, FixScenario, load_fix_scenarios, score_fix, select
+from evals.fixes import EVAL_ONLY_PATHS, SUITES, FixScenario, load_suite, score_fix, select
 from platform_agent import workspace as ws
 from platform_agent.tools import (
     EVAL_JOB,
@@ -55,10 +58,12 @@ WORKTREE_BASE = "worktree"
 
 
 def prepare_workspace(scenario: FixScenario, base: str, token: str) -> ws.Workspace:
-    """A workspace whose base commit is the faulty code, without the evaluation's answers."""
-    workspace = ws.create(f"fix-{token}", base)
-    for fault in scenario.faults:
-        fault.apply(workspace.path)
+    """A workspace whose base commit is the broken code, without the evaluation's answers.
+
+    The base commit's parent is the original code (``--base``): the oracle restores files from it.
+    """
+    workspace = ws.create(f"{scenario.kind}-{token}", base)
+    scenario.prepare(workspace.path)
     workspace.git("rm", "-r", "-q", "--ignore-unmatch", *EVAL_ONLY_PATHS)
     for path in EVAL_ONLY_PATHS:  # untracked copies, if the base had none committed
         target = workspace.path / path
@@ -106,14 +111,18 @@ def evaluate(scenario: FixScenario, agent: Any, base: str, dagster: DagsterClien
     token = secrets.token_hex(4)
     workspace = prepare_workspace(scenario, base, token)
     tools = WorkspaceTools(workspace, dagster=dagster)
-    print(f"[{scenario.id}] workspace {workspace.id}: running {EVAL_JOB} on the faulty code", flush=True)
     try:
-        run_id = dagster.launch_run(EVAL_JOB, tags={WORKSPACE_TAG: workspace.id, SOURCE_TAG: "csv", EVAL_TAG: token})
-        dagster.wait_for_run(run_id, timeout=RUN_TIMEOUT_SECONDS)
-        faulty = tools.summarize(run_id)
-        shown = set(faulty["failed_checks"] + faulty["warning_checks"])
-        missing = sorted(set(scenario.expected_checks) - shown)
-        print(f"[{scenario.id}] faulty run {run_id[:8]} {faulty['status']}, checks {sorted(shown)}; asking {agent.name}", flush=True)
+        run_id, faulty_run = "", None
+        if scenario.kind == "fix":
+            print(f"[{scenario.id}] workspace {workspace.id}: running {EVAL_JOB} on the faulty code", flush=True)
+            run_id = dagster.launch_run(EVAL_JOB, tags={WORKSPACE_TAG: workspace.id, SOURCE_TAG: "csv", EVAL_TAG: token})
+            dagster.wait_for_run(run_id, timeout=RUN_TIMEOUT_SECONDS)
+            faulty = tools.summarize(run_id)
+            shown = set(faulty["failed_checks"] + faulty["warning_checks"])
+            missing = sorted(set(scenario.expected_checks) - shown)
+            faulty_run = {"run_id": run_id, "status": faulty["status"], "checks": sorted(shown), "expected_missing": missing}
+            print(f"[{scenario.id}] faulty run {run_id[:8]} {faulty['status']}, checks {sorted(shown)}", flush=True)
+        print(f"[{scenario.id}] workspace {workspace.id}: asking {agent.name}", flush=True)
 
         result = agent.fix(workspace, run_id, scenario)
         changed = workspace.changed_files()
@@ -127,7 +136,8 @@ def evaluate(scenario: FixScenario, agent: Any, base: str, dagster: DagsterClien
             "scenario": scenario.id,
             "title": scenario.title,
             "workspace": workspace.id,
-            "faulty_run": {"run_id": run_id, "status": faulty["status"], "checks": sorted(shown), "expected_missing": missing},
+            "kind": scenario.kind,
+            "faulty_run": faulty_run,
             "agent_seconds": round(result.seconds, 1),
             "agent_summary": result.summary,
             "agent_details": result.details,
@@ -145,10 +155,11 @@ def evaluate(scenario: FixScenario, agent: Any, base: str, dagster: DagsterClien
         cleanup(tools, nessie, keep)
 
 
-def markdown_report(agent: str, results: List[Dict[str, Any]]) -> str:
+def markdown_report(agent: str, results: List[Dict[str, Any]], suite: str = "fix") -> str:
     mean = sum(r["score"] for r in results) / len(results) if results else 0.0
+    title = "code-fix" if suite == "fix" else "data product build"
     lines = [
-        f"# NovaLake code-fix evaluation: {agent}",
+        f"# NovaLake {title} evaluation: {agent}",
         "",
         f"{sum(r['passed'] for r in results)}/{len(results)} scenarios passed, mean score {mean:.2f}.",
         "",
@@ -157,14 +168,15 @@ def markdown_report(agent: str, results: List[Dict[str, Any]]) -> str:
     ]
     for r in results:
         lines.append(
-            f"| {r['scenario']} | {', '.join(r['faulty_run']['checks']) or '-'} | {', '.join(r['changed_files']) or '-'} "
+            f"| {r['scenario']} | {', '.join((r['faulty_run'] or {}).get('checks', [])) or '-'} | {', '.join(r['changed_files']) or '-'} "
             f"| {r['validation']['passed']} | {r['tests']['summary']} | {r['proposed']} | {r['score']:.2f} |"
         )
     return "\n".join(lines) + "\n"
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Run NovaLake code-fix evaluations against an agent.")
+    parser = argparse.ArgumentParser(description="Run NovaLake code-fix or data product build evaluations against an agent.")
+    parser.add_argument("--suite", choices=SUITES, default="fix", help="fix: injected bugs; build: data products to rebuild.")
     parser.add_argument("--agent", choices=("oracle", "claude"), default="oracle")
     parser.add_argument("--scenarios", default="all", help="Comma-separated scenario ids, or all.")
     parser.add_argument(
@@ -178,7 +190,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        scenarios = select(load_fix_scenarios(), args.scenarios)
+        scenarios = select(load_suite(args.suite), args.scenarios)
     except ValueError as error:
         parser.error(str(error))
     agent = make_fix_agent(args.agent, args.model, args.claude_bin)
@@ -200,10 +212,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    name = f"{stamp}-fix-{args.agent}{'-' + args.model if args.model else ''}"
-    payload = {"suite": "fix", "agent": args.agent, "model": args.model, "base": base, "seconds": round(time.monotonic() - started), "results": results}
+    name = f"{stamp}-{args.suite}-{args.agent}{'-' + args.model if args.model else ''}"
+    payload = {"suite": args.suite, "agent": args.agent, "model": args.model, "base": base, "seconds": round(time.monotonic() - started), "results": results}
     (REPORT_DIR / f"{name}.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    report = markdown_report(args.agent + (f" ({args.model})" if args.model else ""), results)
+    report = markdown_report(args.agent + (f" ({args.model})" if args.model else ""), results, args.suite)
     (REPORT_DIR / f"{name}.md").write_text(report, encoding="utf-8")
     print(report)
     return 0 if all(r["passed"] for r in results) else 1

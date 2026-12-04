@@ -1,0 +1,58 @@
+# Data product build evaluations (Module 9, phase 2, ADR-020): each scenario removes a Gold data product's
+# job (transformations/silver_to_gold/<product>.py) and its entry in core/pipeline.py from an agent
+# workspace, and keeps its contract entry in metadata/datasets.yaml: the contract is the specification.
+# The agent gets the request below and builds the product through the branch-write tools. The harness
+# removes this file and evals/build_hidden_tests/ from the workspace before the agent starts.
+#
+# product: a data product of the contract, whose job the harness removes.
+# request: what the agent is asked for, besides the contract entry (business rules, the builder's
+#   signature, so the hidden tests can call it).
+# hidden_tests: test files the harness adds to tests/ when it scores the build (the agent never sees
+#   them): the builder's output on small Silver inputs must match the contract and the request.
+
+kind: build
+
+scenarios:
+  - id: rebuild_customer_revenue
+    title: Build the customer revenue data product from its contract
+    product: customer_revenue
+    request: |
+      Finance wants the lifetime value of each customer: one row per customer and currency with the
+      customer's attributes (from Silver customers) and their completed-order revenue (from Silver orders).
+      Only completed orders count, and customers without completed orders do not appear.
+      completed_orders counts distinct orders, lifetime_revenue is the sum of total_amount and
+      avg_order_value its average (both rounded half up to 2 decimals), and last_order_timestamp is the
+      latest completed order.
+      Write the pure function build_customer_revenue(silver_orders_df, silver_customers_df) in
+      transformations/silver_to_gold/customer_revenue.py.
+    hidden_tests:
+      - evals/build_hidden_tests/test_hidden_customer_revenue.py
+
+  - id: rebuild_sales_by_country
+    title: Build the sales by country data product from its contract
+    product: sales_by_country
+    request: |
+      The sales team wants daily completed-order revenue by customer country: one row per order date
+      (the day of order_timestamp), customer country (from Silver customers), and currency.
+      Only completed orders count. order_count counts distinct orders, gross_revenue is the sum of
+      total_amount and avg_order_value its average (both rounded half up to 2 decimals).
+      Write the pure function build_sales_by_country(silver_orders_df, silver_customers_df) in
+      transformations/silver_to_gold/sales_by_country.py.
+    hidden_tests:
+      - evals/build_hidden_tests/test_hidden_sales_by_country.py
+
+  - id: rebuild_shipment_delivery_summary
+    title: Build the shipment delivery summary data product from its contract
+    product: shipment_delivery_summary
+    request: |
+      Operations wants to monitor deliveries: one row per shipment date (the day of shipment_timestamp),
+      shipping country, and carrier, from Silver shipments.
+      shipment_count counts shipments; delivered_count, in_transit_count, and delayed_count count the
+      shipments whose status is delivered, shipped, and delayed. avg_delivery_hours is the average time
+      from shipment to delivery, in hours, over the shipments that have a delivery_timestamp (rounded to
+      2 decimals; NULL when none has one). delivery_rate is delivered_count / shipment_count rounded to
+      4 decimals.
+      Write the pure function build_shipment_delivery_summary(silver_shipments_df) in
+      transformations/silver_to_gold/shipment_delivery_summary.py.
+    hidden_tests:
+      - evals/build_hidden_tests/test_hidden_shipment_delivery_summary.py

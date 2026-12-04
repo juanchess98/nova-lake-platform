@@ -1,9 +1,12 @@
 param(
-    # oracle: reverts the injected fault through the branch-write tools (no LLM); checks the harness.
+    # fix: injected bugs (evals/fix_scenarios.yaml); build: data products to rebuild (evals/build_scenarios.yaml).
+    [ValidateSet("fix", "build")]
+    [string]$Suite = "fix",
+    # oracle: restores the original code through the branch-write tools (no LLM); checks the harness.
     # claude: Claude Code in headless mode, confined to the workspace (uses your plan).
     [ValidateSet("oracle", "claude")]
     [string]$Agent = "oracle",
-    # Scenario ids from evals/fix_scenarios.yaml (-Scenarios a,b or "a,b"), or "all".
+    # Scenario ids of the suite (-Scenarios a,b or "a,b"), or "all".
     [string[]]$Scenarios = @("all"),
     # Commit or branch the agent workspaces start from, or "worktree" for the current files (uncommitted included).
     [string]$Base = "HEAD",
@@ -15,8 +18,9 @@ param(
     [switch]$Keep
 )
 
-# Code-fix evaluations (Module 9, ADR-020). Each scenario takes 10 to 20 minutes: a faulty pipeline run,
-# the agent's own tests and validation runs, then the harness's scoring (tests with hidden tests added).
+# Code-change evaluations (Module 9, ADR-020): code fixes and data product builds. Each scenario takes 10
+# to 20 minutes: a faulty pipeline run (fix only), the agent's own tests and validation runs, then the
+# harness's scoring (tests with hidden tests added).
 # The harness runs here, next to git and the agent workspaces, and reaches the services on localhost.
 
 if (-not (Test-Path ".env")) {
@@ -24,7 +28,7 @@ if (-not (Test-Path ".env")) {
     exit 1
 }
 
-$evalArgs = @("-m", "evals.fix_run", "--agent", $Agent, "--scenarios", ($Scenarios -join ","), "--base", $Base)
+$evalArgs = @("-m", "evals.fix_run", "--suite", $Suite, "--agent", $Agent, "--scenarios", ($Scenarios -join ","), "--base", $Base)
 if ($Model) { $evalArgs += @("--model", $Model) }
 if ($ClaudeBin) { $evalArgs += @("--claude-bin", $ClaudeBin) }
 if ($Keep) { $evalArgs += "--keep" }

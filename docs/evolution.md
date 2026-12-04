@@ -4,7 +4,7 @@ This document tells the story of the platform: what it looks like today, how it 
 
 It is a living document. Every module updates it (see "Keeping This Document Current").
 
-## Current Platform (Module 8)
+## Current Platform (Module 9)
 
 ### Components
 
@@ -26,7 +26,8 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 | Ingestion | Debezium + Kafka (KRaft) | Change data capture from `ops`: one compacted topic per table, merged incrementally into Bronze | 8 |
 | Observability | OpenLineage + Marquez | Open lineage events and graph | 6 |
 | Agent access | NovaLake MCP server | Twelve read-only tools over the contract, runs, checks, lineage, branches, quarantine, DuckDB, and the CDC feed | 7 (CDC in 8) |
-| Agent access | Agent evaluations (`evals/`) | Fault injection on a copy of the raw files or on the live CDC feed, and scored diagnoses | 7 |
+| Agent access | Branch-write MCP server (`novalake_write`) and agent workspaces | Agents change code in their own git worktree on `agent/<id>`; tools run its tests, validate it with a pipeline run that never publishes, and commit a validated proposal | 9 |
+| Agent access | Agent evaluations (`evals/`) | Scored diagnoses of injected faults (raw files or the live CDC feed), code fixes of injected bugs, and data product builds from the contract | 7 (fixes and builds in 9) |
 | Engineering | pytest, ruff, GitHub Actions, `CLAUDE.md` | Self-verification for humans and coding agents | 3.5 |
 
 ### Data Flow of One Run
@@ -50,10 +51,11 @@ flowchart LR
 6. If every check passed, `catalog/main` merges the branch into `main` in one atomic commit. Otherwise `main` is unchanged and the branch stays for diagnosis.
 7. Each job reports what it read and wrote to Marquez, with schemas, snapshots, and check results.
 8. An operator, human or agent, diagnoses the run through the MCP tools: run status and errors, failed checks, quarantine, source files, ingestion lag and connector state, lineage, and the branch's data.
+9. An agent that fixes the cause, or builds a new data product, does it in its own workspace. Its validation is the same run on its code (`novalake_eval`, tag `novalake/workspace`), which never publishes. A validated change becomes a proposal commit on `agent/<id>`, and a human publishes it as a pull request.
 
 ## Evolution at a Glance
 
-![The platform growing from Module 1 to Module 8. Green components arrived in the module shown.](diagrams/evolution.gif)
+![The platform growing from Module 1 to Module 9. Green components arrived in the module shown.](diagrams/evolution.gif)
 
 | Module | Question it answered | Added | Value | What it made possible |
 | --- | --- | --- | --- | --- |
@@ -66,6 +68,7 @@ flowchart LR
 | 6. Contracts & Lineage | Is the specification enforced, and can we trace data? | Contract format 2, schema checks, contract versioning, OpenLineage, Marquez | One enforced specification; lineage as open data | Machine-readable context for agents (Module 7) |
 | 7. MCP Server & Agent Operator | Can an agent diagnose a failed run, and how well? | MCP server with read-only tools, fault-injection evaluations, job errors in the run log | Agents operate through bounded tools; their accuracy is measured | Branch-scoped write access with human approval (Module 9) |
 | 8. CDC Ingestion | Can the lakehouse follow the operational database, and say how far behind it is? | Postgres as the source, Debezium, Kafka (KRaft), incremental Bronze `MERGE` and incremental Silver, ingestion health checks and MCP tool | Updates and deletes arrive as changes; runs process only what changed; lag is visible | Streaming analytics on the same feed (Module 10); agents that diagnose ingestion |
+| 9. Agent Builder & Operator | Can an agent change the platform safely: fix a failure, build a data product? | Agent workspaces (git worktrees), the branch-write MCP server, workspace runs that never publish, validated proposals, code-fix and product build evaluations | Agents go from diagnosis to a validated change; every proposal names the run that validated it; humans still merge | Agent-built products on the streaming feed (Module 10); measuring agents on changes, not only answers |
 
 ## The Story, Module by Module
 
@@ -157,25 +160,37 @@ flowchart LR
 - **Value:** the lakehouse follows the operational database, including updates and deletes. Runs read only new events, and Silver recomputes only the affected orders and customers. Lag and connector health are visible in Dagster and to agents.
 - **Made possible:** near-real-time products on the same feed (Module 10), and agents that diagnose a stalled feed, not only broken files.
 
+### Module 9: Agent Builder and Operator
+
+![Module 9: Agent Builder and Operator: the platform after this module, with its additions in green](diagrams/evolution/m9.svg)
+
+- **Problem:** agents could explain a failed run, but not act on it. Every fix and every new data product still went through a human's hands, and nothing measured whether an agent's change was right.
+- **Added:** agent workspaces (a git worktree per task, on `agent/<id>`, outside the project), the `novalake_write` MCP server in its own `branch-write` tier (`run_tests`, `validate`, `propose`), workspace runs of `novalake_eval` that can never publish, a human CLI to publish a proposal as a pull request, and two new evaluation suites: code fixes of injected bugs, and data products rebuilt from their contract entries (ADR-020).
+- **Why these tools:** git worktrees give each agent a full copy of the code on its own branch with no new infrastructure, and keep it away from the human's checkout and the evaluation answers. A small set of typed write tools, instead of a shell, keeps every side effect visible. Validating with the real pipeline on a Nessie run branch reuses write-audit-publish: the agent's runs cannot reach `main`.
+- **Value:** an agent goes from a failed run or a product request to a validated change. `propose` refuses content that no passing run has validated, and the proposal names that run. Hidden tests and scope rules score the change itself, so deleting a check or editing the contract does not pass. The oracle agent proves the harness end to end (3/3 fixes and 3/3 builds).
+- **Made possible:** agents that build and operate parts of the platform with humans keeping the merge, and a measurable bar for any agent before it gets more autonomy.
+
 ## Capability Growth
 
-| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 | 7 | 8 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Object storage | | yes | yes | yes | yes | yes | yes | yes | yes |
-| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST | REST | REST |
-| Rejected rows kept with reasons | | | | yes | yes | yes | yes | yes | yes |
-| Automated tests and CI | | | | yes | yes | yes | yes + contract versions | yes + agent evaluations | yes + feed faults |
-| Orchestrated asset graph and run history | | | | | yes | yes | yes | yes + job errors | yes + ingestion metadata |
-| Blocking quality checks | | | | | yes | yes | yes + schema | yes + schema | yes + schema |
-| Validated publication (WAP) | | | | | | yes | yes | yes | yes + offsets |
-| Second query engine | | | | | | DuckDB | DuckDB | DuckDB | DuckDB |
-| Enforced, versioned contract | | | | | | | yes | yes | yes |
-| Ownership and freshness | | | | | | | yes | yes | yes |
-| Open lineage | | | | | | | yes | yes | yes |
-| Agent tools (read tier) | | | | | | | | yes | yes + ingestion |
-| Measured agent diagnoses | | | | | | | | yes | yes |
-| Change data capture, incremental Bronze and Silver | | | | | | | | | yes |
+| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 | 7 | 8 | 9 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Object storage | | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST | REST | REST | REST |
+| Rejected rows kept with reasons | | | | yes | yes | yes | yes | yes | yes | yes |
+| Automated tests and CI | | | | yes | yes | yes | yes + contract versions | yes + agent evaluations | yes + feed faults | yes + fix and build evaluations |
+| Orchestrated asset graph and run history | | | | | yes | yes | yes | yes + job errors | yes + ingestion metadata | yes + workspace runs |
+| Blocking quality checks | | | | | yes | yes | yes + schema | yes + schema | yes + schema | yes + schema |
+| Validated publication (WAP) | | | | | | yes | yes | yes | yes + offsets | yes + offsets |
+| Second query engine | | | | | | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB |
+| Enforced, versioned contract | | | | | | | yes | yes | yes | yes |
+| Ownership and freshness | | | | | | | yes | yes | yes | yes |
+| Open lineage | | | | | | | yes | yes | yes | yes |
+| Agent tools (read tier) | | | | | | | | yes | yes + ingestion | yes + ingestion |
+| Measured agent diagnoses | | | | | | | | yes | yes | yes |
+| Change data capture, incremental Bronze and Silver | | | | | | | | | yes | yes |
+| Agent tools (branch-write tier), validated proposals | | | | | | | | | | yes |
+| Measured agent code fixes and data product builds | | | | | | | | | | yes |
 
 ## Principles Behind Every Addition
 
@@ -188,8 +203,8 @@ flowchart LR
 
 | Module | Builds on | Adds |
 | --- | --- | --- |
-| 9. Agent builder and operator | Nessie branches and WAP (5), CI and contract versioning (3.5, 6), MCP server and evaluations (7) | A branch-write tool tier: agents propose fixes and data products in their own branches, scored by the Module 7 harness; humans approve merges |
-| 10. Streaming analytics (optional) | CDC feed (8) | Near-real-time Gold products |
+| 10. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9) | Near-real-time Gold products, which agents can build and validate like batch ones |
+| Later: new products end to end | Branch-write tier (9) | Products new to the platform validated in a workspace: today a workspace run executes only the products the project declares (ADR-020) |
 
 ## Keeping This Document Current
 

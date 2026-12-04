@@ -1,4 +1,4 @@
-# NovaLake platform: current components and how they connect (Module 8 baseline).
+# NovaLake platform: current components and how they connect (Module 9 baseline).
 # evolution_<module>.d2 files import this board and show the platform after each module.
 ...@theme
 
@@ -7,7 +7,7 @@ grid-gap: 60
 
 title: |md
   # NovaLake platform
-  Local-first lakehouse · Module 8 baseline: change data capture, enforced contracts, write-audit-publish, open lineage, and a read-only agent operator
+  Local-first lakehouse · Module 9 baseline: change data capture, enforced contracts, write-audit-publish, open lineage, and agents that operate and build in their own branches
 | {near: top-center}
 
 legend: {
@@ -36,7 +36,7 @@ control: "CONTROL PLANE · what should run, and how it is verified" {
     grid-gap: 50
     guide: "CLAUDE.md\nrules for coding agents" {class: spec}
     ci: "GitHub Actions CI\nruff · pytest · contract versions" {class: svc}
-    evals: "Agent evaluations\nfault injection · scored diagnoses" {class: svc}
+    evals: "Agent evaluations\ndiagnoses · code fixes\nproduct builds" {class: svc; height: 96}
   }
 
   spec: Specification {
@@ -97,7 +97,7 @@ data: "DATA PLANE · raw files to published data products" {
     grid-columns: 2
     grid-gap: 50
     duckdb: "DuckDB\nread-only, any branch" {class: svc}
-    agents: "AI agents\nread-only operator" {class: svc}
+    agents: "AI agents\noperator and builder" {class: svc}
     lab: "JupyterLab\nSpark sessions (lab profile)" {class: svc}
     people: "Analysts" {class: actor}
     people -> duckdb: {class: flow}
@@ -112,13 +112,15 @@ data: "DATA PLANE · raw files to published data products" {
 
 services: "PLATFORM SERVICES · state, observability, and agent access" {
   class: plane
-  grid-columns: 4
+  grid-columns: 5
   grid-gap: 60
-  spacer1: "" {width: 380; height: 10; style: {opacity: 0}}
   marquez: "Marquez :3001\nOpenLineage store and UI" {class: svc}
   postgres: "PostgreSQL\nops · nessie · dagster · marquez" {class: store}
   mcp: "NovaLake MCP server :8765\n12 read-only tools\nDagster · Marquez · Nessie\nDuckDB · Kafka · Debezium" {class: svc; height: 110}
+  write: "novalake_write MCP (host)\nbranch-write tier\nrun_tests · validate · propose" {class: svc; height: 110}
+  workspaces: "Agent workspaces\ngit worktrees on agent/<id>\nmounted read-only" {class: store; height: 110}
   marquez -> postgres: {class: meta}
+  write -> workspaces: "tests ·\npropose (commit)" {class: meta}
 }
 
 
@@ -129,3 +131,5 @@ control.orchestration.publish -> data.lakehouse.catalog: "merge into main" {clas
 data.compute.spark -> services.marquez: "OpenLineage events" {class: meta}
 data.serve.agents -> services.mcp: "MCP tools\n(read tier)" {class: meta}
 services.postgres -> data.sources.cdc: "ops changes\n(logical replication)" {class: data}
+data.serve.agents -> services.write: "MCP tools\n(branch-write tier)" {class: meta}
+services.write -> control.orchestration.dagster: {class: flow}  # validate: novalake_eval on the workspace code
