@@ -84,7 +84,10 @@ The generated rules reproduce the existing names, except `unsupported_currency`,
 | --- | --- |
 | column removed, type or nullability changed, key or grain changed | major (`1.0.0` -> `2.0.0`) |
 | column added | at least minor (`1.0.0` -> `1.1.0`) |
-| description, owner, freshness, value constraints | none |
+| constraint tightened: new pattern or allowed values, fewer allowed values, higher minimum, lower maximum, new foreign key (ADR-021) | major |
+| constraint relaxed: more allowed values, lower minimum, higher maximum, a constraint removed (ADR-021) | at least minor |
+| a case of a Gold product's pinned meaning changed or removed, `metadata/definitions/<product>.yaml` (ADR-021) | major, for that product |
+| description, owner, freshness, a new definition case | none |
 | dataset removed | rejected (needs an ADR and a migration) |
 
 ## Lineage

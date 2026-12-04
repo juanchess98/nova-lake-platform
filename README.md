@@ -178,6 +178,7 @@ Module 2 behavior that remains unchanged:
 - Requirements: `docs/requirements.md`
 - Roadmap: `docs/roadmap.md`
 - Architectural decisions (ADRs): `docs/decisions.md`
+- Operating framework for changes and decisions (ADR-021): `docs/framework.md`
 - Stabilization notes: `docs/stabilization.md`
 - Metadata contract: `metadata/datasets.yaml`
 - Architecture diagrams (D2, ADR-017): `docs/diagrams/platform.svg`, `docs/diagrams/evolution/`, and `docs/diagrams/evolution.gif`, from the sources in `docs/diagrams/src/`

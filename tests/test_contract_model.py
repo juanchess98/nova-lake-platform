@@ -12,8 +12,11 @@ from core.contracts import (
     PATTERN,
     RANGE,
     Column,
+    definition_violations,
     load_contract,
+    load_definitions,
     parse_contract,
+    parse_definition,
     version_violations,
 )
 
@@ -73,47 +76,125 @@ def test_unchanged_contract_has_no_violations():
 def test_documentation_changes_need_no_version_bump():
     def edit(document):
         document["entities"]["orders"]["description"] = "Reworded."
-        orders_columns(document)[3]["allowed_values"].append("refunded")
+        document["entities"]["orders"]["freshness"] = {"warn_after_hours": 1, "fail_after_hours": 2}
 
     assert version_violations(load_contract(), contract_with(edit)) == []
+
+
+def column(document, entity, name):
+    return next(c for c in document["entities"][entity]["columns"] if c["name"] == name)
+
+
+def bump(entity, version):
+    def apply(document):
+        document["entities"][entity]["version"] = version
+
+    return apply
+
+
+# ADR-021: a tightened constraint sends rows that passed before to quarantine (breaking, major); a relaxed one
+# lets more rows through (additive, minor). Every change below is on orders.
+TIGHTENED = {
+    "fewer_allowed_values": lambda d: column(d, "orders", "order_status")["allowed_values"].remove("pending"),
+    "new_allowed_values": lambda d: column(d, "orders", "payment_method").update(allowed_values=["credit_card"]),
+    "changed_pattern": lambda d: column(d, "orders", "order_id").update(pattern=r"^ORD\d{9}$"),
+    "new_pattern": lambda d: column(d, "orders", "payment_method").update(pattern="^[a-z_]+$"),
+    "higher_minimum": lambda d: column(d, "orders", "tax_amount").update(minimum=1),
+    "new_maximum": lambda d: column(d, "orders", "tax_amount").update(maximum=1000),
+}
+RELAXED = {
+    "more_allowed_values": lambda d: column(d, "orders", "order_status")["allowed_values"].append("refunded"),
+    "removed_allowed_values": lambda d: column(d, "orders", "order_status").pop("allowed_values"),
+    "removed_pattern": lambda d: column(d, "orders", "order_id").pop("pattern"),
+    "lower_minimum": lambda d: column(d, "orders", "tax_amount").update(minimum=-1),
+    "removed_minimum": lambda d: column(d, "orders", "tax_amount").pop("minimum"),
+}
+
+
+def changed_and_bumped(change, version):
+    def apply(document):
+        change(document)
+        bump("orders", version)(document)
+
+    return apply
+
+
+@pytest.mark.parametrize("change", TIGHTENED.values(), ids=TIGHTENED.keys())
+def test_tightened_constraints_need_a_major_bump(change):
+    violations = version_violations(load_contract(), contract_with(change))
+
+    assert len(violations) == 1 and "orders: breaking change" in violations[0], violations
+    assert version_violations(load_contract(), contract_with(changed_and_bumped(change, "1.1.0"))) != []
+    assert version_violations(load_contract(), contract_with(changed_and_bumped(change, "2.0.0"))) == []
+
+
+@pytest.mark.parametrize("change", RELAXED.values(), ids=RELAXED.keys())
+def test_relaxed_constraints_need_a_minor_bump(change):
+    violations = version_violations(load_contract(), contract_with(change))
+
+    assert len(violations) == 1 and "orders: additive change" in violations[0], violations
+    assert version_violations(load_contract(), contract_with(changed_and_bumped(change, "1.1.0"))) == []
+
+
+def test_foreign_keys_version_like_constraints():
+    # An added foreign key quarantines rows without a match (unknown_<entity>); a removed one lets them through.
+    without_key = contract_with(lambda d: d["entities"]["shipments"]["foreign_keys"].clear())
+
+    added = version_violations(without_key, load_contract())
+    removed = version_violations(load_contract(), without_key)
+
+    assert len(added) == 1 and "shipments: breaking change (foreign key order_id -> orders.order_id added)" in added[0]
+    assert len(removed) == 1 and "shipments: additive change" in removed[0]
+
+
+# ADR-021: the pinned meaning of a product (metadata/definitions) changes only with a major version bump.
+DEFINITIONS = load_definitions()
+
+
+def with_product_version(product, version):
+    return contract_with(lambda d: d["data_products"][product].update(version=version))
+
+
+def definitions_with(change):
+    definitions = copy.deepcopy(DEFINITIONS)
+    change(definitions)
+    return definitions
+
+
+def test_unchanged_definitions_have_no_violations():
+    assert definition_violations(load_contract(), load_contract(), DEFINITIONS, DEFINITIONS) == []
 
 
 @pytest.mark.parametrize(
     "change",
     [
-        lambda d: orders_columns(d).pop(),  # removed column
-        lambda d: orders_columns(d)[5].update(type="decimal(14,2)"),  # changed type
-        lambda d: orders_columns(d)[0].update(nullable=True),  # changed nullability
-        lambda d: d["data_products"]["daily_revenue"].update(grain=["order_date"]),  # changed grain
+        lambda d: d["daily_revenue"]["completed_orders_per_day_and_currency"]["expected"][0].update(order_count="3"),
+        lambda d: d["daily_revenue"]["completed_orders_per_day_and_currency"]["inputs"]["orders"].pop(),
+        lambda d: d["daily_revenue"].pop("completed_orders_per_day_and_currency"),
+        lambda d: d.pop("daily_revenue"),
     ],
-    ids=["removed_column", "changed_type", "changed_nullability", "changed_grain"],
+    ids=["changed_expected_row", "changed_input", "removed_case", "removed_definition"],
 )
-def test_breaking_changes_need_a_major_bump(change):
-    changed = contract_with(change)
-    assert any("needs a major version bump" in v for v in version_violations(load_contract(), changed))
+def test_changed_meaning_needs_a_major_bump(change):
+    changed = definitions_with(change)
 
-    def change_and_bump(document):
-        change(document)
-        for section in ("entities", "data_products"):
-            for spec in document[section].values():
-                spec["version"] = "2.0.0"
-
-    assert version_violations(load_contract(), contract_with(change_and_bump)) == []
+    violations = definition_violations(load_contract(), load_contract(), DEFINITIONS, changed)
+    assert len(violations) == 1 and violations[0].startswith("daily_revenue: pinned meaning changed")
+    minor = with_product_version("daily_revenue", "1.1.0")
+    assert definition_violations(load_contract(), minor, DEFINITIONS, changed) != []
+    major = with_product_version("daily_revenue", "2.0.0")
+    assert definition_violations(load_contract(), major, DEFINITIONS, changed) == []
 
 
-def test_added_column_needs_a_minor_bump():
-    def add(document):
-        orders_columns(document).append({"name": "channel", "type": "string", "nullable": True})
+def test_added_cases_and_reworded_descriptions_need_no_bump():
+    def add(definitions):
+        definitions["daily_revenue"]["empty_input"] = {"inputs": {}, "expected": []}
 
-    def add_and_bump(document):
-        add(document)
-        document["entities"]["orders"]["version"] = "1.1.0"
-
-    assert any("minor version bump" in v for v in version_violations(load_contract(), contract_with(add)))
-    assert version_violations(load_contract(), contract_with(add_and_bump)) == []
-
-
-def test_removing_a_dataset_is_rejected():
-    changed = contract_with(lambda d: d["data_products"].pop("top_products"))
-
-    assert any("top_products: removed" in v for v in version_violations(load_contract(), changed))
+    assert definition_violations(load_contract(), load_contract(), DEFINITIONS, definitions_with(add)) == []
+    # Descriptions are not part of the parsed definition, and neither is row order.
+    text = (CONTRACT_PATH.parent / "definitions" / "daily_revenue.yaml").read_text(encoding="utf-8")
+    document = yaml.safe_load(text)
+    case = document["cases"]["completed_orders_per_day_and_currency"]
+    case["description"] = "Reworded."
+    case["expected"].reverse()
+    assert parse_definition(document)[1] == DEFINITIONS["daily_revenue"]

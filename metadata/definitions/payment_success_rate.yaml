@@ -1,0 +1,23 @@
+# Pinned meaning of a Gold data product (ADR-021). Each case runs the product's builder on fixed Silver inputs
+# and compares every output row (tests/test_product_definitions.py). Changing or removing a case changes what
+# the product means: it needs a major version bump in metadata/datasets.yaml (scripts/check_contract.py).
+# Adding a case pins more of the current meaning and needs no bump. Values are written as text and cast to the
+# contract types; columns left out of an input row are NULL.
+product: payment_success_rate
+cases:
+  every_attempt_counts:
+    description: >-
+      Every payment attempt counts, whatever its status, per payment date, method, and currency.
+      attempted_amount includes failed and pending attempts. success_rate is paid attempts over all attempts,
+      rounded to 4 decimals.
+    inputs:
+      payments:
+        - {payment_id: PAY00000001, order_id: ORD00000001, payment_timestamp: "2023-06-01 09:00:00", payment_method: credit_card, payment_status: paid, payment_amount: "10.00", currency: USD}
+        - {payment_id: PAY00000002, order_id: ORD00000002, payment_timestamp: "2023-06-01 10:00:00", payment_method: credit_card, payment_status: failed, payment_amount: "10.00", currency: USD}
+        - {payment_id: PAY00000003, order_id: ORD00000003, payment_timestamp: "2023-06-01 11:00:00", payment_method: credit_card, payment_status: pending, payment_amount: "5.50", currency: USD}
+        - {payment_id: PAY00000004, order_id: ORD00000004, payment_timestamp: "2023-06-01 12:00:00", payment_method: paypal, payment_status: paid, payment_amount: "20.00", currency: USD}
+        - {payment_id: PAY00000005, order_id: ORD00000005, payment_timestamp: "2023-06-02 09:00:00", payment_method: credit_card, payment_status: paid, payment_amount: "1.00", currency: USD}
+    expected:
+      - {payment_date: "2023-06-01", payment_method: credit_card, currency: USD, attempt_count: 3, success_count: 1, failed_count: 1, pending_count: 1, attempted_amount: "25.50", success_rate: 0.3333}
+      - {payment_date: "2023-06-01", payment_method: paypal, currency: USD, attempt_count: 1, success_count: 1, failed_count: 0, pending_count: 0, attempted_amount: "20.00", success_rate: 1.0}
+      - {payment_date: "2023-06-02", payment_method: credit_card, currency: USD, attempt_count: 1, success_count: 1, failed_count: 0, pending_count: 0, attempted_amount: "1.00", success_rate: 1.0}

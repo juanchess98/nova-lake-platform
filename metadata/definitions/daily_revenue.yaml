@@ -1,0 +1,23 @@
+# Pinned meaning of a Gold data product (ADR-021). Each case runs the product's builder on fixed Silver inputs
+# and compares every output row (tests/test_product_definitions.py). Changing or removing a case changes what
+# the product means: it needs a major version bump in metadata/datasets.yaml (scripts/check_contract.py).
+# Adding a case pins more of the current meaning and needs no bump. Values are written as text and cast to the
+# contract types; columns left out of an input row are NULL.
+product: daily_revenue
+cases:
+  completed_orders_per_day_and_currency:
+    description: >-
+      Only completed orders count. Revenue is the sum of total_amount and avg_order_value its mean, both rounded
+      half up to 2 decimals, per order date and currency. Currencies are never converted or mixed.
+    inputs:
+      orders:
+        - {order_id: ORD00000001, order_timestamp: "2023-06-01 09:00:00", order_status: completed, currency: USD, total_amount: "20.00"}
+        - {order_id: ORD00000002, order_timestamp: "2023-06-01 23:30:00", order_status: completed, currency: USD, total_amount: "10.01"}
+        - {order_id: ORD00000003, order_timestamp: "2023-06-01 10:00:00", order_status: cancelled, currency: USD, total_amount: "999.00"}
+        - {order_id: ORD00000004, order_timestamp: "2023-06-01 11:00:00", order_status: pending, currency: USD, total_amount: "500.00"}
+        - {order_id: ORD00000005, order_timestamp: "2023-06-01 12:00:00", order_status: completed, currency: EUR, total_amount: "30.00"}
+        - {order_id: ORD00000006, order_timestamp: "2023-06-02 00:30:00", order_status: completed, currency: USD, total_amount: "5.00"}
+    expected:
+      - {order_date: "2023-06-01", currency: USD, daily_revenue: "30.01", order_count: 2, avg_order_value: "15.01"}
+      - {order_date: "2023-06-01", currency: EUR, daily_revenue: "30.00", order_count: 1, avg_order_value: "30.00"}
+      - {order_date: "2023-06-02", currency: USD, daily_revenue: "5.00", order_count: 1, avg_order_value: "5.00"}

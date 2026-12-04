@@ -799,3 +799,52 @@ Module 7 measured that agents can diagnose failed runs through read-only tools. 
 - Build evaluations (`evals/build_scenarios.yaml`, `--suite build`) delete a declared product's job and registry entry from the workspace and keep its contract entry. The agent gets a request with the business rules and the builder's signature. Hidden tests check the builder's output against the contract schema and those rules.
 - Limit: Dagster's asset graph comes from the project (see Decision), so a workspace run executes only the products the project declares. A product new to the platform needs its contract and registry entries in the project before a workspace run can execute its job. Loading the asset graph from a workspace would let agent code decide what Dagster runs and checks, which this ADR rules out.
 - New checks (2026-12-04): Claude's builds added KPI checks to their registry entries (`has_orders`, `non_negative_delivery_hours`), and Dagster rejected them because the project had not declared them, so the agents deleted them to pass validation. Workspace runs now pass the declared checks to the job (`NOVALAKE_DECLARED_CHECKS`). The job reports those through Pipes and logs each of the others as a structured Dagster event, which survives a failed step (its materializations do not). A failed ERROR one fails the step, so it blocks downstream assets. `get_run_status` and `validate` treat them as checks. The asset graph and the declared checks still come from the project. An agent can make its own validation stricter, but it cannot change the checks Dagster declares.
+
+## ADR-021: An Operating Framework for Changes and Decisions
+
+- Status: Accepted
+- Date: 2026-12-04
+
+### Context
+
+After Module 9, developers and agents both change the platform. The rules they follow exist, but they are spread across the contract, the registry, `CLAUDE.md`, twenty ADRs, and the tests, and they are organized by module, the order in which they were built. Someone who wants to add a column, build a product, or adopt a tool has to assemble the process from several places. Nothing says explicitly which decisions an agent can take alone, which need a reviewed pull request, which belong to the data owner, and which need an ADR. Agents read that process as prose and cannot ask the platform for it. Two kinds of change are not versioned at all: the meaning of a Gold KPI with an unchanged schema, and tightened column constraints.
+
+### Decision
+
+- Adopt an operating framework, `docs/framework.md`, as the single entry point for "how does this change happen and who decides it". It indexes the existing sources of truth by task and does not copy them.
+- The framework has:
+  - principles, each tied to what holds it;
+  - an item catalog (source of truth, owner, definition of done, and enforcement per item type) and one lifecycle;
+  - five decision levels: L0 observe, L1 propose, L2 change, L3 contract, L4 architecture. A change takes the highest level any of its parts needs, and an agent's proposal stops at L1;
+  - a change routing table and short playbooks for the common changes.
+- Rule of the framework: every rule is enforced, exposed to agents through a tool, or labeled as guidance. Rules that are none of these are removed.
+- Constraint changes are versioned (`core/contracts.py`, `scripts/check_contract.py`). A tightened constraint is breaking and needs a major bump: a new pattern or allowed-values list, fewer allowed values, a higher minimum, a lower maximum, a new foreign key. Rows that passed before now go to quarantine, so the table and every KPI built on it change. A relaxed constraint is additive and needs a minor bump. A changed pattern counts as tightened, because whether it accepts fewer values cannot be decided.
+- The meaning of every Gold data product is pinned and versioned:
+  - `metadata/definitions/<product>.yaml` holds named cases: fixed Silver inputs and every expected output row.
+  - `tests/test_product_definitions.py` runs the builder on each case, and requires a definition with at least one case for every product in the contract.
+  - Changing or removing a case means the product computes something else for the same data, which is breaking even with the same schema. `check_contract.py` requires a major bump of the product for it. Adding a case, rewording a description, and reordering rows need none.
+  - The definitions are part of the contract (L3), next to `metadata/datasets.yaml`. Old and new values are compared as text, so a value written differently (`1.0` and `1`) counts as a change. That errs toward asking for a bump.
+- `CLAUDE.md` stays the only agent guide and points to the framework. An `AGENTS.md` would be a second copy that drifts. It can be generated from the machine-readable form if another agent needs it.
+- Implementation order: the versioning gaps first (this change), because they protect published data now. The routing table becomes useful to agents once the rules behind it are complete. Next steps, each its own change:
+  1. the machine-readable form, `governance/framework.yaml`, with tests that keep it in step with the repository, and a read tool `get_change_policy` so agents ask before acting;
+  2. deprecation in the contract;
+  3. an evaluation scenario whose right answer is to stop and escalate.
+
+### Alternatives Considered
+
+- Keep `CLAUDE.md` as the only guide: it works for coding conventions, but it is Claude-specific prose, mixes conventions with process, and has no notion of decision rights.
+- Adopt an external governance framework whole (DAMA-DMBOK, a Data Mesh operating model): much broader than one platform needs, and mostly organizational. The useful ideas (federated computational governance: policies as code; data contracts; decision records) are already the platform's own and are kept.
+- Per-module process sections: they repeat the same rules and follow the build order, not the reader's task.
+
+### Consequences
+
+- Positive:
+  - One place answers who decides a change and what must change with it, for humans and agents.
+  - Rules move from memory to enforcement step by step. KPI meaning and constraints are versioned from the start; the remaining gaps (deprecation, a machine-readable process) are named.
+  - A KPI cannot change what it means without the data owner seeing a major version bump in review.
+  - Agents get the process as data and as a tool, and their escalation can be evaluated.
+- Negative:
+  - One more document to keep current. The machine-readable form and its tests (step 2) are what keep it from drifting.
+  - Until the machine-readable form lands, the routing table is guidance, not enforcement.
+  - Every Gold product change now also maintains its definition cases. A refactor that keeps the meaning leaves them untouched; that is the point.
+  - Contract changes that used to pass without a bump now need one: adding an allowed value needs a minor bump.
