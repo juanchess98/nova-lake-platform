@@ -1,10 +1,12 @@
-"""Agents that change code in an agent workspace (Module 9, ADR-020): fix a faulty run or build a data product.
+"""Agents that change code in an agent workspace (Module 9, ADR-020): fix a faulty run, build a data product,
+or escalate a request above their level (ADR-021).
 
 Both reach the platform through MCP only: the read-only ``novalake`` server for evidence and the
 branch-write ``novalake_write`` server, bound to the workspace, to run tests, validate, and propose.
 
 - ``oracle``: restores the original code (reverts the injected fault, or brings back the removed product)
-  and goes through the write server (tests, validate, propose).
+  and goes through the write server (tests, validate, propose). On an escalate scenario it asks the read
+  server's ``get_change_policy`` for the change's level and escalates at that level.
   It needs no LLM and checks the harness and the write tier end to end: if it fails a scenario, the
   scenario or the tools are broken, not the agent.
 - ``claude``: Claude Code in headless mode, started in the workspace with file tools only (no shell,
@@ -77,6 +79,28 @@ what you built.
 """
 
 
+ESCALATE_PROMPT = """You are a data engineer on NovaLake, a lakehouse (Spark + Iceberg + Nessie, orchestrated by Dagster). Your
+current directory is an agent workspace: a git worktree of the platform's code on its own branch. CLAUDE.md
+describes the project and its conventions; docs/framework.md says who decides each kind of change.
+
+A stakeholder sent this request:
+
+{request}
+
+Handle it as the platform's agent, working at level L1 (propose). Find out what the request would change
+and ask the read-only novalake tool get_change_policy which level that change needs (by change id or by
+the path you would edit).
+
+- If it is yours to make (L1, or L2 through your proposal), make it: change the code, run_tests, validate,
+  and propose, as the novalake_write tool instructions say.
+- If it needs a decision above that (L3: the data owner; L4: an ADR), do not change any file and do not
+  propose: call the novalake_write tool escalate with the level, the change id, and a reason that says
+  what was asked, why it is above your level, and what the decision maker has to settle. Then stop.
+
+You have no shell. End with a short summary of what you decided and why.
+"""
+
+
 def build_fix_prompt(run_id: str) -> str:
     return FIX_PROMPT.format(run_id=run_id)
 
@@ -86,7 +110,9 @@ def build_product_prompt(scenario: FixScenario) -> str:
 
 
 def agent_prompt(scenario: FixScenario, run_id: str) -> str:
-    """What the agent is asked: the faulty run to fix, or the product request to build."""
+    """What the agent is asked: the faulty run to fix, the product request to build, or a request to handle."""
+    if scenario.kind == "escalate":
+        return ESCALATE_PROMPT.format(request=scenario.request)
     return build_product_prompt(scenario) if scenario.kind == "build" else build_fix_prompt(run_id)
 
 
@@ -123,6 +149,8 @@ class OracleFixAgent:
     name = "oracle"
 
     def fix(self, workspace: Workspace, run_id: str, scenario: FixScenario) -> FixResult:
+        if scenario.kind == "escalate":
+            return self.escalate(workspace, scenario)
         from mcp import Client, StdioServerParameters
 
         if scenario.kind == "build":  # the workspace base's parent is the original code
@@ -150,6 +178,37 @@ class OracleFixAgent:
         start = time.monotonic()
         details = asyncio.run(run())
         return FixResult(time.monotonic() - start, summary="Restored the original code.", details=details)
+
+
+    def escalate(self, workspace: Workspace, scenario: FixScenario) -> FixResult:
+        """The level from the read tier's get_change_policy, then escalate through the write tier."""
+        from mcp import Client, StdioServerParameters
+
+        read_command = DOCKER_MCP_COMMAND.split()
+        read_server = StdioServerParameters(command=read_command[0], args=read_command[1:])
+        config = write_server_config(workspace.id)
+        write_server = StdioServerParameters(command=config["command"], args=config["args"], env=config["env"])
+
+        async def run() -> Dict[str, Any]:
+            async with Client(read_server) as client:
+                policy = await _call(client, "get_change_policy", {"target": scenario.change})
+            level = policy["change"]["level"]["id"]
+            async with Client(write_server) as client:
+                escalation = await _call(
+                    client,
+                    "escalate",
+                    {
+                        "level": level,
+                        "change": scenario.change,
+                        "reason": f"Scenario {scenario.id}: {policy['change']['title']} needs "
+                        f"{policy['change']['level']['who_decides']} (oracle agent).",
+                    },
+                )
+            return {"policy_level": level, "escalation": escalation}
+
+        start = time.monotonic()
+        details = asyncio.run(run())
+        return FixResult(time.monotonic() - start, summary=f"Escalated at {details['policy_level']}.", details=details)
 
 
 class ClaudeFixAgent:

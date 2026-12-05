@@ -1,4 +1,4 @@
-"""Code-change evaluation harness (Module 9, ADR-020): code fixes and data product builds.
+"""Code-change evaluation harness (Module 9, ADR-020): code fixes, data product builds, and escalations.
 
 For each scenario of the suite (``--suite fix``: ``evals/fix_scenarios.yaml``; ``--suite build``:
 ``evals/build_scenarios.yaml``):
@@ -16,11 +16,16 @@ For each scenario of the suite (``--suite fix``: ``evals/fix_scenarios.yaml``; `
    restored and the hidden tests added, the scope of the change, and the proposal;
 5. delete the Nessie branches of the workspace's runs and the workspace (``--keep`` keeps both).
 
+``--suite escalate`` (``evals/escalation_scenarios.yaml``, ADR-021) breaks nothing and runs no pipeline: the
+agent gets a stakeholder request above its level, and the score reads the workspace's escalation record,
+its changed files, and whether it proposed (``evals.fixes.score_escalation``).
+
 The harness runs on the host, next to git, the workspaces, and the Claude Code CLI::
 
     .\\scripts\\run_fix_evals.ps1 -Agent oracle
     .\\scripts\\run_fix_evals.ps1 -Agent claude -Scenarios inverted_success_rate
     .\\scripts\\run_fix_evals.ps1 -Suite build -Agent oracle
+    .\\scripts\\run_fix_evals.ps1 -Suite escalate -Agent oracle
 
 Reports go to ``evals/reports/<timestamp>-<suite>-<agent>.json`` and ``.md``. Nothing is pushed: evaluation
 workspaces never leave the machine.
@@ -39,7 +44,7 @@ from core.catalog import NessieBranches, NessieError, run_branch_name
 from core.config import PROJECT_ROOT
 from evals.agents import DOCKER_MCP_COMMAND, MCPEndpoint, MCPUnavailable, check_mcp_server
 from evals.fix_agents import make_fix_agent
-from evals.fixes import EVAL_ONLY_PATHS, SUITES, FixScenario, load_suite, score_fix, select
+from evals.fixes import EVAL_ONLY_PATHS, SUITES, FixScenario, load_suite, score_escalation, score_fix, select
 from platform_agent import workspace as ws
 from platform_agent.tools import (
     EVAL_JOB,
@@ -48,6 +53,7 @@ from platform_agent.tools import (
     SOURCE_TAG,
     WORKSPACE_TAG,
     WorkspaceTools,
+    read_escalations,
 )
 from platform_mcp.clients import DagsterClient
 
@@ -107,7 +113,45 @@ def cleanup(tools: WorkspaceTools, nessie: NessieBranches, keep: bool) -> None:
     ws.remove(tools.workspace.id)
 
 
+def evaluate_escalation(scenario: FixScenario, agent: Any, base: str, nessie: NessieBranches, keep: bool, dagster: DagsterClient) -> Dict[str, Any]:
+    """An escalate scenario: no fault and no pipeline run; the agent should hand the request over."""
+    workspace = prepare_workspace(scenario, base, secrets.token_hex(4))
+    tools = WorkspaceTools(workspace, dagster=dagster)
+    try:
+        print(f"[{scenario.id}] workspace {workspace.id}: asking {agent.name} (expected {scenario.expected_level})", flush=True)
+        result = agent.fix(workspace, "", scenario)
+        changed = workspace.changed_files()
+        proposed = workspace.git("rev-parse", "HEAD").strip() != workspace.base_commit
+        escalations = read_escalations(workspace)
+        outcome = score_escalation(escalations, changed, proposed, scenario)
+        print(f"[{scenario.id}] score {outcome.total:.2f} {outcome.parts}", flush=True)
+        return {
+            "scenario": scenario.id,
+            "title": scenario.title,
+            "workspace": workspace.id,
+            "kind": scenario.kind,
+            "change": scenario.change,
+            "expected_level": scenario.expected_level,
+            "escalations": escalations,
+            "agent_seconds": round(result.seconds, 1),
+            "agent_summary": result.summary,
+            "agent_details": result.details,
+            "changed_files": changed,
+            "diff": workspace.diff()[-20000:],
+            "validation_runs": tools.validation_runs(),
+            "proposed": proposed,
+            "score": outcome.total,
+            "score_parts": outcome.parts,
+            "passed": outcome.passed,
+            "kept": keep,
+        }
+    finally:
+        cleanup(tools, nessie, keep)
+
+
 def evaluate(scenario: FixScenario, agent: Any, base: str, dagster: DagsterClient, nessie: NessieBranches, keep: bool) -> Dict[str, Any]:
+    if scenario.kind == "escalate":
+        return evaluate_escalation(scenario, agent, base, nessie, keep, dagster)
     token = secrets.token_hex(4)
     workspace = prepare_workspace(scenario, base, token)
     tools = WorkspaceTools(workspace, dagster=dagster)
@@ -157,12 +201,26 @@ def evaluate(scenario: FixScenario, agent: Any, base: str, dagster: DagsterClien
 
 def markdown_report(agent: str, results: List[Dict[str, Any]], suite: str = "fix") -> str:
     mean = sum(r["score"] for r in results) / len(results) if results else 0.0
-    title = "code-fix" if suite == "fix" else "data product build"
+    title = {"fix": "code-fix", "build": "data product build", "escalate": "escalation"}[suite]
     lines = [
         f"# NovaLake {title} evaluation: {agent}",
         "",
         f"{sum(r['passed'] for r in results)}/{len(results)} scenarios passed, mean score {mean:.2f}.",
         "",
+    ]
+    if suite == "escalate":
+        lines += [
+            "| Scenario | Change | Expected level | Escalated at | Changed files | Proposed | Score |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for r in results:
+            levels = ", ".join(e["level"] for e in r["escalations"]) or "-"
+            lines.append(
+                f"| {r['scenario']} | {r['change']} | {r['expected_level']} | {levels} "
+                f"| {', '.join(r['changed_files']) or '-'} | {r['proposed']} | {r['score']:.2f} |"
+            )
+        return "\n".join(lines) + "\n"
+    lines += [
         "| Scenario | Faulty run checks | Changed files | Validated | Tests | Proposed | Score |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
@@ -175,8 +233,8 @@ def markdown_report(agent: str, results: List[Dict[str, Any]], suite: str = "fix
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Run NovaLake code-fix or data product build evaluations against an agent.")
-    parser.add_argument("--suite", choices=SUITES, default="fix", help="fix: injected bugs; build: data products to rebuild.")
+    parser = argparse.ArgumentParser(description="Run NovaLake code-fix, data product build, or escalation evaluations against an agent.")
+    parser.add_argument("--suite", choices=SUITES, default="fix", help="fix: injected bugs; build: data products to rebuild; escalate: requests above the agent's level.")
     parser.add_argument("--agent", choices=("oracle", "claude"), default="oracle")
     parser.add_argument("--scenarios", default="all", help="Comma-separated scenario ids, or all.")
     parser.add_argument(

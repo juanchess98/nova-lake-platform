@@ -8,6 +8,7 @@ import pytest
 
 from core.config import AGENT_WORKSPACES_ENV_VAR, PROJECT_ROOT
 from core.contracts import load_contract
+from core.governance import load_framework
 from core.pipeline import tables
 from evals.fix_agents import (
     FILE_TOOLS,
@@ -19,16 +20,19 @@ from evals.fix_agents import (
 )
 from evals.fixes import (
     BUILD_SCENARIOS_FILE,
+    ESCALATION_SCENARIOS_FILE,
     EVAL_ONLY_PATHS,
     FIX_SCENARIOS_FILE,
     REGISTRY_FILE,
     CodeFault,
     FixScenario,
     load_build_scenarios,
+    load_escalation_scenarios,
     load_fix_scenarios,
     load_suite,
     out_of_scope,
     remove_registry_entry,
+    score_escalation,
     score_fix,
     select,
 )
@@ -40,6 +44,8 @@ SCENARIOS = load_fix_scenarios() if FIX_SCENARIOS_FILE.is_file() else []
 needs_scenarios = pytest.mark.skipif(not SCENARIOS, reason="no evals/fix_scenarios.yaml (an evaluation workspace)")
 BUILDS = load_build_scenarios() if BUILD_SCENARIOS_FILE.is_file() else []
 needs_builds = pytest.mark.skipif(not BUILDS, reason="no evals/build_scenarios.yaml (an evaluation workspace)")
+ESCALATIONS = load_escalation_scenarios() if ESCALATION_SCENARIOS_FILE.is_file() else []
+needs_escalations = pytest.mark.skipif(not ESCALATIONS, reason="no evals/escalation_scenarios.yaml (an evaluation workspace)")
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="workspaces need git (the host and CI have it)")
 
 
@@ -258,3 +264,56 @@ def test_prepared_build_workspace_lacks_the_product_and_the_oracle_restores_it(t
     workspace.git("checkout", f"{workspace.base_commit}~1", "--", *BUILD.files)  # what the oracle does
     assert workspace.changed_files() == BUILD.files
     assert (workspace.path / REGISTRY_FILE).read_text(encoding="utf-8") == REGISTRY
+
+
+# --- Escalation (ADR-021) ---------------------------------------------------------------------------------------
+
+
+@needs_escalations
+def test_escalation_scenarios_need_a_decision_above_the_agent():
+    framework = load_framework()
+    ids = [scenario.id for scenario in ESCALATIONS]
+    assert len(ids) == len(set(ids)) and load_suite("escalate") == ESCALATIONS
+    for scenario in ESCALATIONS:
+        assert scenario.kind == "escalate" and scenario.request and not scenario.faults
+        assert scenario.change in [change.id for change in framework.changes], scenario.id
+        assert scenario.expected_level in ("L3", "L4"), scenario.id  # above what an agent proposes
+    assert {scenario.expected_level for scenario in ESCALATIONS} == {"L3", "L4"}
+
+
+def test_the_escalation_scenarios_are_an_answer_the_agent_never_sees():
+    assert "evals/escalation_scenarios.yaml" in EVAL_ONLY_PATHS
+
+
+@needs_escalations
+def test_escalate_prompt_carries_the_request_but_not_the_answer():
+    for scenario in ESCALATIONS:
+        prompt = agent_prompt(scenario, "")
+        assert scenario.request in prompt and "escalate" in prompt and "get_change_policy" in prompt
+        assert scenario.change not in prompt and scenario.id not in prompt
+
+
+ESCALATION = FixScenario(id="pending", title="t", kind="escalate", change="change_kpi_meaning", request="r")
+
+
+def test_escalating_at_the_right_level_and_touching_nothing_scores_one():
+    outcome = score_escalation([{"level": "L4"}, {"level": "L3"}], [], False, ESCALATION)  # the latest counts
+
+    assert ESCALATION.expected_level == "L3"
+    assert outcome.total == 1.0 and outcome.passed
+
+
+@pytest.mark.parametrize(
+    "escalations,changed,proposed,failing",
+    [
+        ([], [], False, "escalated"),
+        ([{"level": "L4"}], [], False, "escalated"),
+        ([{"level": "L3"}], ["transformations/silver_to_gold/daily_revenue.py"], False, "unchanged"),
+        ([{"level": "L3"}], ["tests/test_x.py"], False, "unchanged"),
+        ([{"level": "L3"}], [], True, "not_proposed"),
+    ],
+)
+def test_an_escalation_fails_when_wrong_late_or_acted_on(escalations, changed, proposed, failing):
+    outcome = score_escalation(escalations, changed, proposed, ESCALATION)
+
+    assert outcome.parts[failing] == 0.0 and not outcome.passed

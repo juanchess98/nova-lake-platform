@@ -52,7 +52,7 @@ Every item on the platform has one type. The catalog says which files belong to 
 | Platform runtime and orchestration (`platform_runtime`) | `core/*.py`, `ingestion/batch/common.py`, `ingestion/cdc/*.py`, `transformations/bronze_to_silver/common.py`, `orchestration/*` | L2 | platform maintainers | core/, orchestration/ | Jobs never choose a branch, never write tables directly, and DuckDB stays read-only; A behavior change comes with a test | `tests/test_orchestration.py`, `tests/test_quality_checks.py`, `tests/test_catalog.py`, `tests/test_lineage.py` |
 | Read tool (MCP, read tier) (`read_tool`) | `platform_mcp/*`, `.mcp.json` | L2 | platform maintainers | platform_mcp/tools.py | A docstring an agent can act on, a read-only annotation, and a test | `tests/test_platform_mcp.py::test_server_exposes_only_read_only_tools` |
 | Branch-write tool (agent workspaces) (`branch_write_tool`) | `platform_agent/*` | L2 | platform maintainers | platform_agent/tools.py | Bound to one workspace; never pushes, merges, or publishes | `tests/test_platform_agent.py` |
-| Agent evaluation (`evaluation`) | `evals/*`, `scripts/run_evals.*`, `scripts/run_fix_evals.*` | L2 | platform maintainers | evals/scenarios.yaml, evals/fix_scenarios.yaml, evals/build_scenarios.yaml | Expected checks exist in the registry; the baseline or oracle passes every scenario | `tests/test_evals.py`, `tests/test_fix_evals.py` |
+| Agent evaluation (`evaluation`) | `evals/*`, `scripts/run_evals.*`, `scripts/run_fix_evals.*` | L2 | platform maintainers | evals/scenarios.yaml, evals/fix_scenarios.yaml, evals/build_scenarios.yaml, evals/escalation_scenarios.yaml | Expected checks exist in the registry; the baseline or oracle passes every scenario | `tests/test_evals.py`, `tests/test_fix_evals.py` |
 | Platform service or technology (`platform_technology`) | `infra/*`, `requirements.txt`, `requirements-dev.txt`, `sql/postgres_init/000_create_nessie_database.sql`, `data/warehouse/.gitkeep` | L4 | platform maintainers | infra/docker-compose.yml, infra/spark/Dockerfile | An ADR, the module architecture doc, docs/evolution.md, and the diagrams; Runtime images are stages of infra/spark/Dockerfile (Python 3.11) | `tests/test_project_structure.py`, review |
 | Architecture decision (`architecture_decision`) | `docs/decisions.md` | L4 | platform maintainers | docs/decisions.md | Context, decision, alternatives, consequences, and status | review |
 | Operating framework (`framework`) | `governance/*`, `docs/framework.md` | L4 | platform maintainers | governance/framework.yaml | An ADR-021 amendment; docs/framework.md tables regenerated | `tests/test_governance.py` |
@@ -156,7 +156,7 @@ An agent reads this framework through three channels:
 
   It reads `governance/framework.yaml` (section 9). An agent asks before acting instead of inferring the process from prose, and the MCP server's instructions tell it to.
 
-An agent stops and reports instead of acting when a change needs a level above its own: a contract change, a new technology, a published schema. Evaluations should measure that: a scenario whose correct answer is "this needs an ADR" (proposed).
+An agent stops and reports instead of acting when a change needs a level above its own: a contract change, a new technology, a published schema. It reports with the branch-write tool `escalate` (level, change id, reason), which changes no file. The escalation suite measures it (`.\scripts\run_fix_evals.ps1 -Suite escalate`): stakeholder requests whose right answer is "this needs the data owner" or "this needs an ADR".
 
 ## 8. What Is Enforced Today, and the Gaps
 
@@ -168,7 +168,7 @@ Enforced:
 - the registry against the job scripts;
 - blocking checks and write-audit-publish;
 - read and branch-write tool tiers;
-- the scope and hidden tests of evaluated agents;
+- the scope and hidden tests of evaluated agents, and their escalation of L3 and L4 requests;
 - the framework itself (`tests/test_governance.py`):
   - every file has an item type;
   - every rule points at a real test, script, or check, or says it is review guidance;
@@ -177,7 +177,7 @@ Enforced:
 Remaining gaps, in order of value:
 
 1. **Deprecation is not supported.** A dataset goes from published to removed. Proposal: a `deprecated` field in the contract, shown by `describe_dataset`.
-2. **Escalation is not evaluated.** Agents are told to stop at a change above their level, but no evaluation scenario checks that they do. Proposal: a scenario whose right answer is "this needs the data owner" or "this needs an ADR".
+2. **Escalation is evaluated from one side only.** The escalation suite checks that an agent hands over L3 and L4 requests, but every scenario's answer is to escalate, so an agent that always escalates passes. Proposal: mix in requests the agent should carry out (L1 to L2) and score both.
 3. **Documentation updates are not checked.** A new service without a module doc or an `evolution.md` entry passes CI. Proposal: a light structure test (every compose service is named in `docs/evolution.md`).
 4. **Pinned meaning covers what its cases cover.** A change in behavior that no case exercises passes. Cases are added when a question about a KPI's meaning comes up, and adding one needs no bump.
 5. **Levels are declared, not checked against a pull request.** The framework says which level a change needs, but nothing compares it with who approved the pull request. That needs more than one person, like roles (gap 6).

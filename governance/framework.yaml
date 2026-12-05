@@ -176,7 +176,7 @@ item_types:
     name: Agent evaluation
     level: L2
     owner: platform maintainers
-    source_of_truth: evals/scenarios.yaml, evals/fix_scenarios.yaml, evals/build_scenarios.yaml
+    source_of_truth: evals/scenarios.yaml, evals/fix_scenarios.yaml, evals/build_scenarios.yaml, evals/escalation_scenarios.yaml
     paths: ["evals/*", "scripts/run_evals.*", "scripts/run_fix_evals.*"]
     done:
       - Expected checks exist in the registry; the baseline or oracle passes every scenario

@@ -6,8 +6,8 @@ to one workspace at start and runs on the host, next to git and the agent::
     python -m platform_agent.server --workspace ws-1a2b3c4d
 
 The agent edits files in the workspace with its own file tools (confined to the worktree). These tools run
-the workspace's tests, validate it with a pipeline run that is never published, and commit a validated
-change as a proposal on the workspace branch. Publishing (push, pull request) and merging stay human.
+the workspace's tests, validate it with a pipeline run that is never published, commit a validated
+change as a proposal on the workspace branch, or escalate a change above the agent's level. Publishing (push, pull request) and merging stay human.
 """
 
 import argparse
@@ -37,6 +37,12 @@ what you touched, validate (a full pipeline run of the workspace's code on its o
 published; it passes only with no failed and no warning checks), then propose with a title and a summary
 of the problem, the fix, and the evidence. propose refuses a change that has not passed validate in its
 current version. Keep the change minimal and do not weaken tests or checks to make them pass.
+
+You work at level L1 (propose) of the operating framework. Before changing anything, ask the read-only
+get_change_policy tool which level the change needs. A change of the contract or of a KPI's meaning (L3,
+the data owner) or of architecture, published names and schemas, tiers, or framework rules (L4, an ADR) is
+not yours to make: do not edit files for it, call escalate with the level, the change id, and the reason,
+and stop.
 """
 
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
@@ -89,12 +95,22 @@ def build_server(tools: WorkspaceTools) -> MCPServer:
         and checks that showed it), the cause, the fix, and the evidence that it works."""
         return tools.propose(title, summary)
 
+    def escalate(level: str, reason: str, change: str = "") -> Dict[str, Any]:
+        """Hand a requested change to the people who decide it instead of making it. Use it when
+        get_change_policy says the change needs L3 (the data owner: contract, constraints, KPI meaning) or L4
+        (platform maintainers through an ADR: architecture, published names and schemas, tiers, framework
+        rules). level: L2, L3, or L4. change: the framework change id (get_change_policy lists them).
+        reason: what was asked, why it is above your level, and what the decision maker has to settle.
+        It records the escalation for the reviewers; it changes no file and no branch."""
+        return tools.escalate(level, reason, change)
+
     for tool, annotations in (
         (workspace_status, READ),
         (diff, READ),
         (run_tests, READ),
         (validate, WRITE),
         (propose, WRITE),
+        (escalate, WRITE),
     ):
         server.add_tool(_safe(tool), name=tool.__name__, annotations=annotations, meta={"novalake/tier": PERMISSION_TIER})
     return server
