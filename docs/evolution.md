@@ -203,7 +203,8 @@ flowchart LR
 
 | Module | Builds on | Adds |
 | --- | --- | --- |
-| 10. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9) | Near-real-time Gold products, which agents can build and validate like batch ones |
+| 10. Semantic layer and BI (planned, ADR-022) | Contract and pinned meaning (6, ADR-021), write-audit-publish and DuckDB (5), MCP server (7) | A dimensional model, measures defined once in Cube, Superset dashboards over them, and `query_metric` for agents: the same numbers for people and agents |
+| 11. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9) | Near-real-time Gold products, which agents can build and validate like batch ones |
 | Later: new products end to end | Branch-write tier (9) | Products new to the platform validated in a workspace: today a workspace run executes only the products the project declares (ADR-020) |
 
 ## Keeping This Document Current
