@@ -166,6 +166,10 @@ def _build_jobs() -> Tuple[JobSpec, ...]:
             _gold(
                 "top_products",
                 quality.rows_satisfy("units_sold_positive", "units_sold is >= 1.", quality.at_least("units_sold", 1)),
+                # The rank orders product_revenue across all rows, so it is only meaningful in one currency.
+                quality.single_value(
+                    "currency", "Every row has the same currency: revenue_rank compares amounts without converting them."
+                ),
             ),
             ("silver.order_items", "silver.orders", "silver.products"),
         ),

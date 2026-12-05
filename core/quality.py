@@ -71,6 +71,16 @@ def unique(*columns: str) -> DataCheck:
     return DataCheck(f"unique_{'_'.join(key)}", f"Each ({', '.join(key)}) appears once.", evaluate)
 
 
+def single_value(column: str, description: str = "") -> DataCheck:
+    """All rows share one value of ``column`` (an empty table passes). NULL counts as a value."""
+
+    def evaluate(df: DataFrame) -> Evaluation:
+        values = [row[column] for row in df.select(column).distinct().limit(10).collect()]
+        return len(values) <= 1, {"distinct_values": len(values), "values": ", ".join(sorted(str(v) for v in values))}
+
+    return DataCheck(f"single_{column}", description or f"Every row has the same {column}.", evaluate)
+
+
 CDC_SOURCE_COLUMNS = "_cdc_columns"  # ingestion/cdc/bronze.py: the columns each source row had
 
 

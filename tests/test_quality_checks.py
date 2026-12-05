@@ -57,6 +57,18 @@ def test_rows_satisfy_passes_on_an_empty_table(spark):
     assert result.passed and result.metadata == {"failed_rows": 0}
 
 
+def test_single_value_fails_when_rows_mix_values(spark):
+    mixed = spark.createDataFrame([("P1", "USD"), ("P2", "COP"), ("P3", "USD")], "product_id string, currency string")
+    check = quality.single_value("currency")
+
+    result = check.run(mixed)
+
+    assert check.name == "single_currency" and check.severity == quality.ERROR
+    assert not result.passed and result.metadata == {"distinct_values": 2, "values": "COP, USD"}
+    assert check.run(mixed.filter("currency = 'USD'")).passed
+    assert check.run(mixed.limit(0)).passed
+
+
 def test_has_columns_lists_missing_columns(spark):
     df = spark.createDataFrame([("a",)], "customer_id string")
 
