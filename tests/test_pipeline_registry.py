@@ -97,6 +97,14 @@ def test_every_published_table_has_a_blocking_not_empty_check_except_quarantine(
             assert checks["not_empty"].severity == ERROR
 
 
+def test_top_products_blocks_a_ranking_across_currencies():
+    # revenue_rank compares product_revenue without converting it: a second currency must stop the run.
+    checks = {check.name: check for check in table_spec("gold", "top_products").checks}
+
+    assert checks["single_currency"].severity == ERROR
+    assert "currency" in load_contract().data_products["top_products"].schema
+
+
 def test_check_names_are_unique_per_table():
     for table in tables():
         names = [check.name for check in table.checks]

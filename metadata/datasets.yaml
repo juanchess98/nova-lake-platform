@@ -289,7 +289,11 @@ data_products:
 
   top_products:
     version: 1.0.0
-    description: Top products by completed-order revenue.
+    description: >-
+      Top products by completed-order revenue. The rank compares product_revenue across all rows without
+      converting currencies, so it assumes one currency (USD, the only one orders allow): the check
+      single_currency blocks the run otherwise. Allowing a second order currency needs a decision on
+      converting revenue to USD for this product first.
     grain: [product_id, currency]
     columns:
       - {name: product_id, type: string, nullable: false}
