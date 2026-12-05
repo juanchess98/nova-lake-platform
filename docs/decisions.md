@@ -875,3 +875,92 @@ After Module 9, developers and agents both change the platform. The rules they f
   - not proposed (0.2).
   A scenario passes only with all three. The oracle asks `get_change_policy` through the read server and escalates at that level; it passes all four scenarios.
 - Limit: every scenario's right answer is to escalate, so an agent that always escalates passes. Requests the agent should carry out itself are the fix and build suites; a mixed suite would measure the boundary from both sides.
+
+## ADR-022: A Semantic Layer and BI: a Dimensional Model, Cube, and Apache Superset
+
+- Status: Proposed
+- Date: 2026-12-04
+- Becomes Accepted after the Module 10 spike (see "Open Questions"), with the results recorded in an addendum.
+
+### Context
+
+The platform publishes six Gold data products, and nothing consumes them as reports. They are pre-aggregated at a fixed grain (`daily_revenue` per day and currency, `sales_by_country` per day and country). A new business question, such as revenue by category and country, needs a new Spark job, a contract entry, and a definition. People read Gold with DuckDB, Spark SQL, or the notebook. Agents use the MCP `query` tool and write their own SQL, so two people or two agents can compute "revenue" differently.
+
+Commercial platforms solve this with a semantic layer: a Power BI semantic model in Microsoft Fabric, metric views in Databricks Unity Catalog, and semantic views in Snowflake. All three have four parts:
+
+1. a granular dimensional model (facts and dimensions), not pre-aggregated tables;
+2. declared relationships between them;
+3. measures defined once, with their logic;
+4. an interface that turns a request for measures and dimensions into SQL, used by BI tools and assistants alike.
+
+NovaLake already has what such a layer needs to stand on: a contract with keys and foreign keys, pinned meaning (`metadata/definitions/`), write-audit-publish so that `main` holds only checked data, a read-only engine (DuckDB), and a framework that says who decides a change of meaning (ADR-021). It has no open-source equivalent of the four parts, and no visual layer.
+
+### Decision
+
+Add a semantic layer and a BI layer in Module 10, in three tiers that keep the model separate from the tools that serve it.
+
+- **Dimensional model** (`novalake.model`, a new namespace).
+  - Facts at their natural grain and conformed dimensions, built from Silver by Spark jobs with the usual conventions: pure builder functions, `job.publish`, registry entries, checks, write-audit-publish. The initial model:
+    - facts: `fct_orders` (one row per order), `fct_order_items` (one per order line), `fct_payments` (one per payment), `fct_shipments` (one per shipment);
+    - dimensions: `dim_customer`, `dim_product`, `dim_date` (a generated calendar).
+  - The contract gets a `model` section in the same format as `data_products`: schema, grain, version, and owner, plus the role of each table (`fact` or `dimension`) and its relationships (fact column -> dimension key). The relationships come from the entities' foreign keys.
+  - A separate namespace keeps two kinds of tables apart. Gold tables are finished products, aggregated and named for consumers. Model tables are granular inputs to the semantic layer. ADR-003's medallion layering is unchanged: the model is built from Silver, beside Gold.
+- **Semantic layer: Cube (Cube Core, self-hosted).**
+  - Cube's data model in YAML (`semantic/model/*.yml`): one cube per model table, with its measures (`revenue`, `order_count`, `avg_order_value`, `units_sold`, `payment_success_rate`, `delivery_rate`), dimensions, and joins.
+  - Data source: DuckDB reading the Iceberg tables of `main` only, read-only. Cube never reads a run branch, so BI and agents see only data that passed every blocking check.
+  - Cube serves three interfaces: a SQL API on the Postgres wire protocol (for BI tools), a REST API (for the MCP server), and its playground (for exploration during development).
+  - Caching: Cube pre-aggregations, refreshed after `catalog/main` publishes. A Dagster asset downstream of the publish asset triggers the refresh, so a cache never mixes two published states.
+- **BI: Apache Superset.**
+  - Charts, dashboards, filters, and drill-down, built by drag and drop.
+  - Superset connects only to Cube's SQL API: no database connection to DuckDB, Iceberg, or Postgres `ops`. Every chart therefore uses the governed measures.
+  - Superset's own metadata (users, charts, dashboards) goes in a new `superset` database in the existing Postgres, like `nessie`.
+  - Reference dashboards (sales, products, payments and shipments) are exported to the repository (`bi/dashboards/`) and imported at start, so they are reviewed like code. Dashboards users build themselves stay Superset content.
+- **Agents.** Two read tools in the MCP server, `list_metrics` and `query_metric(measures, dimensions, filters, time_range)`, both through Cube's REST API. `query` stays, for diagnosis. An agent that answers a business question uses the same measure as a dashboard.
+- **Meaning stays pinned.**
+  - Each measure has an owner and a version in the semantic model, like a data product.
+  - During the module, the Gold products serve as reconciliation tests. A check compares Cube's answers on `main` with the published products, for example `revenue` by `order_date` and `currency` with `gold.daily_revenue`. A measure cannot drift from the product it replaces without a failing check.
+  - Whether a Gold product later becomes a view over the model is decided product by product, with its definition cases kept.
+- **Framework (ADR-021).**
+  - New item types:
+    - `dimensional_model`: L3, the data owner;
+    - `semantic_model`: L3, because a measure's meaning is the data owner's;
+    - `bi_content`: L2, for the reference dashboards in the repository.
+  - New change types: a new measure (L2 when it adds meaning without changing any, L3 when it redefines an existing one), a change of a measure's meaning (L3, major bump), and a new dashboard (L2).
+  - `get_change_policy` serves them. The escalation suite gets a scenario: "change how revenue is computed" is L3.
+- **Images.** Cube and Superset run from their official images, like Kafka, Debezium, and Marquez today. CLAUDE.md's rule that runtime images are stages of `infra/spark/Dockerfile` covers the processes that run Spark or the platform's Python code, and its wording is clarified. Credentials (the Cube API secret, the Superset admin user and secret key) come from `.env`, with local-only defaults in `.env.example`.
+- **Not in scope.**
+  - Writes from the BI or semantic layer: both are read-only.
+  - Row-level security.
+  - Multi-currency measures: today's orders are USD only (`top_products` blocks a second currency).
+  - Natural-language querying beyond the agents' `query_metric`.
+
+### Open Questions (the spike settles them before acceptance)
+
+1. **Can Cube's DuckDB driver attach the Nessie Iceberg REST catalog?** `core/duck.py` needs two statements first: an S3 secret for MinIO, and `ATTACH ... (TYPE iceberg, ...)`. If Cube cannot run them on its connections, the fallback is a serving snapshot. A Dagster asset after `catalog/main` writes the model tables of `main` to a DuckDB database file, and Cube reads that file. The snapshot is a copy, but it is rebuilt only from published data. A third engine (Trino) would need its own ADR and is a last resort.
+2. **Does Superset run its chart queries through Cube's SQL API without errors?** Check filters, time grains, and the drill-down queries Superset generates on the reference dashboards.
+3. **Footprint.** Cube, Cube Store (if pre-aggregations need it), Superset, and its worker together must fit next to the stack on a laptop. If they do not, the BI services go into an optional Compose profile, like the notebook lab (ADR-006).
+4. **Licenses.** Verify against the projects' own license files before adopting. Expected: Cube Core and Apache Superset under Apache 2.0.
+
+### Alternatives Considered
+
+- **Superset alone, with its own semantic datasets and metrics.** It needs one service less. But the metrics would live inside the BI tool, where agents cannot use them and reviews cannot see them.
+- **Metabase instead of Superset.** Simpler for business users, and it connects to Cube the same way. Its open-source edition is AGPL and its charts are more limited. Superset is closer to building reports in Power BI.
+- **Boring Semantic Layer (Python, Ibis, DuckDB, MCP).** The closest fit with the stack and with agents. But it has no SQL API, so a BI tool would have to read DuckDB directly and bypass the measures. It is still a candidate if a BI tool is not needed.
+- **dbt MetricFlow.** It assumes the transformations are dbt models. ADR-016 deferred a SQL modeling layer, and nothing here changes that.
+- **Rill.** Dashboards over DuckDB metrics views. It brings its own semantic layer, which would compete with Cube.
+- **Evidence (reports as code).** Reports in markdown and SQL, versioned in git. It fits the repository's style but is not drag and drop. It can be added later on top of Cube's SQL API.
+- **More Gold products instead of a semantic layer.** Every new question would need a job, a contract entry, and a definition, and it would still have one fixed grain.
+
+### Consequences
+
+- Positive:
+  - One definition of each measure, used by dashboards and agents alike, governed like the contract.
+  - New questions (any measure by any dimension) without a new job.
+  - The platform gets a visual layer: charts and dashboards built by drag and drop.
+  - BI and agents see only published, checked data.
+  - A recognized commercial pattern (semantic model, metric views, semantic views) with open-source parts that can be replaced one at a time.
+- Negative:
+  - Three or four new services and a new namespace: more memory, startup time, and failure points.
+  - Two more definition formats to learn: Cube's data model, and Superset's dashboard exports.
+  - Measures in Cube and logic in Spark jobs can drift. The reconciliation checks against Gold, and the tests that compare Cube's joins with the contract's relationships, are what keep them aligned.
+  - The data source depends on the spike: a snapshot copy if Cube cannot read Iceberg through DuckDB.

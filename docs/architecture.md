@@ -15,6 +15,8 @@ Start with `docs/evolution.md`: the current architecture and data flow, and how 
 - Module 6 formal architecture: `docs/architecture/module_06_contracts_and_lineage.md`
 - Module 7 formal architecture: `docs/architecture/module_07_mcp_agent_operator.md`
 - Module 8 formal architecture: `docs/architecture/module_08_cdc_ingestion.md`
+- Module 9 formal architecture: `docs/architecture/module_09_agent_builder.md`
+- Module 10 plan (semantic layer and BI, ADR-022 proposed): `docs/architecture/module_10_semantic_layer_bi.md`
 
 Module 8 (CDC Ingestion) is the current baseline of the project.
 

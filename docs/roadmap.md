@@ -23,6 +23,7 @@ Direction: NovaLake becomes an **agent-operable data platform**, a local, open-s
 | Diagnose problems | run history, rejected rows, lineage, job errors in the run log | 3.5, 4, 6, 7 |
 | Act through bounded tools | platform MCP server with permission tiers (read tier in 7) | 7, 9 |
 | Get human approval | Git pull requests and Nessie branch merges | 9 |
+| Answer business questions with governed metrics | semantic layer over a dimensional model | 10 |
 
 ## Module Definition of Done
 
@@ -173,7 +174,23 @@ Agents build and operate parts of the platform under explicit guardrails. Humans
 
 Status: completed. Phase 1 built agent workspaces, the branch-write tier, and code-fix evaluations. Phase 2 built data product build evaluations: agents rebuild Gold products from their contract entries. See `docs/architecture/module_09_agent_builder.md` and ADR-020.
 
-### Module 10 - Streaming Analytics (Optional)
+### Module 10 - Semantic Layer and BI
+
+#### Scope
+
+- a dimensional model (facts and conformed dimensions) in `novalake.model`, built from Silver and governed by the contract
+- a semantic layer (Cube): measures defined once, with owners and versions, served over SQL and REST from `main` only
+- a visual BI layer (Apache Superset) on the semantic layer: charts and dashboards built by drag and drop, with reference dashboards versioned in the repository
+- MCP read tools (`list_metrics`, `query_metric`) so agents answer business questions with the same measures as dashboards
+- reconciliation checks between the measures and the Gold products, and new item and change types in the framework
+
+#### Outcome
+
+Business questions are answered from governed measures, by people in dashboards and by agents through tools, without a new job per question.
+
+Status: planned. A spike on Cube reading Iceberg through DuckDB comes first. See `docs/architecture/module_10_semantic_layer_bi.md` and ADR-022 (proposed).
+
+### Module 11 - Streaming Analytics (Optional)
 
 #### Scope
 
