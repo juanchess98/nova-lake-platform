@@ -1,6 +1,7 @@
 param(
-    # fix: injected bugs (evals/fix_scenarios.yaml); build: data products to rebuild (evals/build_scenarios.yaml).
-    [ValidateSet("fix", "build")]
+    # fix: injected bugs (evals/fix_scenarios.yaml); build: data products to rebuild (evals/build_scenarios.yaml);
+    # escalate: requests above the agent's level (evals/escalation_scenarios.yaml).
+    [ValidateSet("fix", "build", "escalate")]
     [string]$Suite = "fix",
     # oracle: restores the original code through the branch-write tools (no LLM); checks the harness.
     # claude: Claude Code in headless mode, confined to the workspace (uses your plan).

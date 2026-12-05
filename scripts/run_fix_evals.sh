@@ -2,7 +2,7 @@
 # Code-change evaluations (Module 9, ADR-020): code fixes and data product builds. 10 to 20 minutes each.
 #   ./scripts/run_fix_evals.sh [oracle|claude] [scenario ids or all] [model] [--keep] [base] [fix|build]
 # base: commit or branch the workspaces start from (default HEAD), or "worktree" for the current files.
-# suite: fix (injected bugs, default) or build (data products to rebuild).
+# suite: fix (injected bugs, default), build (data products to rebuild), or escalate (requests above the agent's level).
 # oracle: restores the original code through the branch-write tools (no LLM); checks the harness.
 # claude: Claude Code in headless mode, confined to the agent workspace (uses your plan).
 #   The CLI is "claude" on PATH, or the executable in NOVALAKE_CLAUDE_BIN.

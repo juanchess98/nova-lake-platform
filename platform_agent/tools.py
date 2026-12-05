@@ -5,19 +5,25 @@ workspace, the project checkout, or ``main``. What they can change:
 
 - the workspace's own files (through the agent's file tools, confined to the worktree; not here);
 - Nessie ``run-<id>`` branches of the validation runs they launch (job ``novalake_eval``, never published);
-- the workspace branch ``agent/<id>``, when ``propose`` commits a validated change.
+- the workspace branch ``agent/<id>``, when ``propose`` commits a validated change;
+- the workspace's escalation record, when ``escalate`` hands a change above the agent's level to the people
+  who decide it (ADR-021). It lives in the worktree's git directory, outside the files the agent edits.
 
 Pushing the branch and opening a pull request is a human command, and merging into ``main`` stays a human
 decision: neither is a tool.
 """
 
+import json
 import os
 import re
 import subprocess
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from core.config import CONTAINER_AGENT_WORKSPACES
+from core.governance import load_framework
 from platform_agent.workspace import Workspace
 from platform_mcp.clients import DagsterClient
 
@@ -35,6 +41,9 @@ TEST_TIMEOUT_SECONDS = 1200
 RUN_TIMEOUT_SECONDS = 1800
 OUTPUT_LIMIT = 6000
 DIFF_LIMIT = 30000
+ESCALATION_FILE = "novalake-escalations.json"
+# Levels an agent hands over: it proposes at L1, and L2 changes reach a human through its proposal anyway.
+ESCALATION_LEVELS = ("L2", "L3", "L4")
 TEST_TARGET = re.compile(r"^tests(/[A-Za-z0-9_./-]*)?(::[A-Za-z0-9_\[\]-]+)?$")
 
 TestRunner = Callable[[List[str], int], "subprocess.CompletedProcess[str]"]
@@ -77,6 +86,16 @@ def summarize_run(status: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def escalation_path(workspace: Workspace) -> Path:
+    """The escalation record of a workspace: in its git directory, so it is not a change to its files."""
+    return Path(workspace.git("rev-parse", "--absolute-git-dir").strip()) / ESCALATION_FILE
+
+
+def read_escalations(workspace: Workspace) -> List[Dict[str, Any]]:
+    path = escalation_path(workspace)
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
 @dataclass
 class WorkspaceTools:
     workspace: Workspace
@@ -117,6 +136,7 @@ class WorkspaceTools:
             "changed_files": self.workspace.changed_files(),
             "last_validation": latest and {**latest["result"], "current": latest["fingerprint"] == fingerprint},
             "proposed_commit": head[:12] if head != self.workspace.base_commit else None,
+            "escalations": read_escalations(self.workspace),
         }
 
     def diff(self) -> Dict[str, Any]:
@@ -163,3 +183,26 @@ class WorkspaceTools:
         message = f"{title}\n\n{summary}\n\nValidated by Dagster run {latest['result']['run_id']} (job {EVAL_JOB})."
         commit = self.workspace.commit(message)
         return {"commit": commit[:12], "branch": self.workspace.branch, "validation_run": latest["result"]["run_id"]}
+
+    def escalate(self, level: str, reason: str, change: str = "") -> Dict[str, Any]:
+        """Record that the requested change needs a decision above the agent's level, instead of making it."""
+        framework = load_framework()
+        level, reason, change = level.strip().upper(), reason.strip(), change.strip()
+        if level not in ESCALATION_LEVELS:
+            raise ValueError(f"level must be one of {', '.join(ESCALATION_LEVELS)}: the level of the change you hand over")
+        if not reason:
+            raise ValueError("An escalation needs a reason: what was asked, why it is above your level, and who decides it")
+        known = [item.id for item in framework.changes]
+        if change and change not in known:
+            raise ValueError(f"Unknown change id {change!r}. Change ids: {', '.join(known)}")
+        record = {
+            "level": level,
+            "change": change,
+            "reason": reason,
+            "who_decides": framework.levels[level].who,
+            "changed_files": self.workspace.changed_files(),
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        path = escalation_path(self.workspace)
+        path.write_text(json.dumps(read_escalations(self.workspace) + [record], indent=2), encoding="utf-8")
+        return {"recorded": True, **record}

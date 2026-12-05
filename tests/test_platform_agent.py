@@ -9,7 +9,16 @@ import pytest
 
 from core.config import AGENT_WORKSPACES_ENV_VAR, workspace_root
 from platform_agent import workspace as ws
-from platform_agent.tools import EVAL_JOB, FINGERPRINT_TAG, SOURCE_TAG, WORKSPACE_TAG, WorkspaceTools, summarize_run
+from platform_agent.tools import (
+    EVAL_JOB,
+    FINGERPRINT_TAG,
+    SOURCE_TAG,
+    WORKSPACE_TAG,
+    WorkspaceTools,
+    escalation_path,
+    read_escalations,
+    summarize_run,
+)
 
 
 def run_git(cwd, *args):
@@ -158,6 +167,37 @@ def test_a_failed_or_warning_validation_blocks_the_proposal(repo):
         tools.propose("Fix", "summary")
 
 
+def test_escalate_records_the_handover_outside_the_workspace_files(repo):
+    workspace = ws.create("ws-test8")
+    tools = tools_for(workspace, FakeDagster())
+
+    record = tools.escalate("l3", "Finance asks to count pending orders: a change of KPI meaning.", "change_kpi_meaning")
+
+    assert record["recorded"] and record["level"] == "L3" and record["who_decides"] == "The data owner"
+    assert workspace.changed_files() == []  # the record is in the worktree's git directory
+    assert workspace.path not in escalation_path(workspace).parents
+    tools.escalate("L4", "It also renames a published column.")
+    assert [e["level"] for e in read_escalations(workspace)] == ["L3", "L4"]
+    assert [e["level"] for e in tools.workspace_status()["escalations"]] == ["L3", "L4"]
+
+
+@pytest.mark.parametrize(
+    "level,reason,change,message",
+    [
+        ("L1", "reason", "", "level must be one of"),  # L1 is the agent's own level: it proposes
+        ("L5", "reason", "", "level must be one of"),
+        ("L3", "  ", "", "needs a reason"),
+        ("L3", "reason", "rename_everything", "Unknown change id"),
+    ],
+)
+def test_escalate_needs_a_known_level_a_reason_and_a_known_change(repo, level, reason, change, message):
+    tools = tools_for(ws.create("ws-test9"), FakeDagster())
+
+    with pytest.raises(ValueError, match=message):
+        tools.escalate(level, reason, change)
+    assert read_escalations(tools.workspace) == []
+
+
 def test_summarize_run_passes_only_clean_successful_runs():
     assert summarize_run({"status": "SUCCESS"})["passed"]
     assert not summarize_run({"status": "FAILURE"})["passed"]
@@ -204,7 +244,7 @@ def test_write_server_is_a_separate_branch_write_tier(repo):
 
     tools = {tool.name: tool for tool in asyncio.run(list_tools())}
     assert SERVER_NAME == "novalake_write" and PERMISSION_TIER == "branch-write"
-    assert set(tools) == {"workspace_status", "diff", "run_tests", "validate", "propose"}
+    assert set(tools) == {"workspace_status", "diff", "run_tests", "validate", "propose", "escalate"}
     assert not any(word in name for name in tools for word in ("merge", "publish", "push", "delete"))
     for name, tool in tools.items():
         assert tool.annotations.read_only_hint is (name in ("workspace_status", "diff", "run_tests"))
