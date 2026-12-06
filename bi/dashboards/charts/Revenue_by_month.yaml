@@ -1,0 +1,34 @@
+slice_name: Revenue by month
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_line
+params:
+  viz_type: echarts_timeseries_line
+  datasource: 3__table
+  adhoc_filters: []
+  time_range: No filter
+  x_axis: order_date
+  time_grain_sqla: P1M
+  metrics:
+  - revenue
+  groupby: []
+  row_limit: 10000
+  show_legend: true
+  rich_tooltip: true
+  y_axis_format: SMART_NUMBER
+  annotation_layers: []
+query_context: '{"datasource": {"id": 3, "type": "table"}, "force": false, "form_data":
+  {"viz_type": "echarts_timeseries_line", "datasource": "3__table", "adhoc_filters":
+  [], "time_range": "No filter", "x_axis": "order_date", "time_grain_sqla": "P1M",
+  "metrics": ["revenue"], "groupby": [], "row_limit": 10000, "show_legend": true,
+  "rich_tooltip": true, "y_axis_format": "SMART_NUMBER"}, "queries": [{"filters":
+  [], "extras": {"having": "", "where": ""}, "time_range": "No filter", "columns":
+  [{"columnType": "BASE_AXIS", "sqlExpression": "order_date", "label": "order_date",
+  "timeGrain": "P1M", "expressionType": "SQL"}], "metrics": ["revenue"], "orderby":
+  [["order_date", true]], "row_limit": 10000}], "result_format": "json", "result_type":
+  "full"}'
+cache_timeout: null
+uuid: 955914ef-23a1-46eb-ac2d-049ae034518c
+version: 1.0.0
+dataset_uuid: bb4d1522-b1d0-4cfa-95df-08b9b78f39b8

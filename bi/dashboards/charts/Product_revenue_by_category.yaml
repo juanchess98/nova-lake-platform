@@ -1,0 +1,34 @@
+slice_name: Product revenue by category
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  datasource: 2__table
+  adhoc_filters: []
+  time_range: No filter
+  x_axis: category
+  metrics:
+  - product_revenue
+  groupby: []
+  row_limit: 20
+  x_axis_sort: product_revenue
+  x_axis_sort_asc: false
+  show_legend: false
+  y_axis_format: SMART_NUMBER
+  orientation: vertical
+  annotation_layers: []
+query_context: '{"datasource": {"id": 2, "type": "table"}, "force": false, "form_data":
+  {"viz_type": "echarts_timeseries_bar", "datasource": "2__table", "adhoc_filters":
+  [], "time_range": "No filter", "x_axis": "category", "metrics": ["product_revenue"],
+  "groupby": [], "row_limit": 20, "x_axis_sort": "product_revenue", "x_axis_sort_asc":
+  false, "show_legend": false, "y_axis_format": "SMART_NUMBER", "orientation": "vertical"},
+  "queries": [{"filters": [], "extras": {"having": "", "where": ""}, "time_range":
+  "No filter", "columns": ["category"], "metrics": ["product_revenue"], "orderby":
+  [["product_revenue", false]], "row_limit": 20}], "result_format": "json", "result_type":
+  "full"}'
+cache_timeout: null
+uuid: 6236ef8d-d1f2-49cd-9932-59f037826f5c
+version: 1.0.0
+dataset_uuid: 7dca9fdd-4d12-43fd-a166-dd9b18041c3a

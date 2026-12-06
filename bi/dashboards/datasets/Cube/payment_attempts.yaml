@@ -1,0 +1,219 @@
+table_name: payment_attempts
+main_dttm_col: payment_date
+currency_code_column: null
+description: Cube view payment_attempts (semantic/model/views/bi.yml). Metrics are
+  the governed measures.
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: db
+schema: public
+sql: null
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+folders: null
+uuid: 82a503a4-4489-4837-a55c-09af517b3817
+metrics:
+- metric_name: payment_success_rate
+  verbose_name: Payment success rate
+  metric_type: null
+  expression: MEASURE(payment_success_rate)
+  description: Paid attempts divided by all attempts (0 to 1).
+  d3format: null
+  currency: null
+  extra:
+    certification:
+      certified_by: team:novalake-platform
+      details: 'Governed measure from semantic/model (ADR-022): always MEASURE(),
+        never another aggregate.'
+  warning_text: null
+- metric_name: attempt_count
+  verbose_name: Payment attempts
+  metric_type: null
+  expression: MEASURE(attempt_count)
+  description: Payment attempts, paid, pending, or failed.
+  d3format: null
+  currency: null
+  extra:
+    certification:
+      certified_by: team:novalake-platform
+      details: 'Governed measure from semantic/model (ADR-022): always MEASURE(),
+        never another aggregate.'
+  warning_text: null
+- metric_name: success_count
+  verbose_name: Paid attempts
+  metric_type: null
+  expression: MEASURE(success_count)
+  description: Paid payment attempts.
+  d3format: null
+  currency: null
+  extra:
+    certification:
+      certified_by: team:novalake-platform
+      details: 'Governed measure from semantic/model (ADR-022): always MEASURE(),
+        never another aggregate.'
+  warning_text: null
+columns:
+- column_name: payment_success_rate
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: Paid attempts divided by all attempts (0 to 1).
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: attempt_count
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: Number of payment attempts, paid, pending, or failed.
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: __user
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Virtual column for security context switching
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: success_count
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: Number of paid payment attempts.
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: __cubeJoinField
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Virtual column for joining cubes
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: payment_date
+  verbose_name: null
+  is_dttm: true
+  is_active: true
+  type: TIMESTAMP WITHOUT TIME ZONE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: '%Y-%m-%d'
+  extra: null
+- column_name: quarter
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: year
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: payment_status
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: payment_method
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: month_name
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: currency
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+version: 1.0.0
+database_uuid: c8e01502-3f84-468b-bd01-24335685e1c2

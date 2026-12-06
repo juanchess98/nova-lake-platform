@@ -1,0 +1,33 @@
+slice_name: Revenue by country
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  datasource: 3__table
+  adhoc_filters: []
+  time_range: No filter
+  x_axis: country
+  metrics:
+  - revenue
+  groupby: []
+  row_limit: 20
+  x_axis_sort: revenue
+  x_axis_sort_asc: false
+  show_legend: false
+  y_axis_format: SMART_NUMBER
+  orientation: vertical
+  annotation_layers: []
+query_context: '{"datasource": {"id": 3, "type": "table"}, "force": false, "form_data":
+  {"viz_type": "echarts_timeseries_bar", "datasource": "3__table", "adhoc_filters":
+  [], "time_range": "No filter", "x_axis": "country", "metrics": ["revenue"], "groupby":
+  [], "row_limit": 20, "x_axis_sort": "revenue", "x_axis_sort_asc": false, "show_legend":
+  false, "y_axis_format": "SMART_NUMBER", "orientation": "vertical"}, "queries": [{"filters":
+  [], "extras": {"having": "", "where": ""}, "time_range": "No filter", "columns":
+  ["country"], "metrics": ["revenue"], "orderby": [["revenue", false]], "row_limit":
+  20}], "result_format": "json", "result_type": "full"}'
+cache_timeout: null
+uuid: 1c52cc92-5e01-4ae8-aae1-3afd45c85297
+version: 1.0.0
+dataset_uuid: bb4d1522-b1d0-4cfa-95df-08b9b78f39b8

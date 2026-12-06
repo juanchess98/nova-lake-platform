@@ -113,6 +113,18 @@ item_types:
       - Every Gold product is reconciled on its grain, and the reconciliation passes on main
     enforced_by: [tests/test_semantic_model.py, orchestration/assets.py::semantic_reconciliation]
 
+  - id: bi_content
+    name: Reference dashboards (Superset datasets, charts, dashboards on Cube's views)
+    level: L2
+    owner: platform maintainers
+    source_of_truth: bi/dashboards (exported from Superset, imported at every start)
+    paths: ["bi/*"]
+    done:
+      - Changed in Superset, then exported with scripts/export_dashboards and reviewed as a diff
+      - Datasets are Cube views; metrics are only certified MEASURE(<governed measure>), never ad hoc aggregates
+      - scripts/bi_health passes (every chart returns data)
+    enforced_by: [tests/test_bi_dashboards.py, review]
+
   - id: silver_job
     name: Silver job and its quality rules
     level: L2
@@ -214,7 +226,7 @@ item_types:
     paths: ["infra/*", requirements.txt, requirements-dev.txt, sql/postgres_init/000_create_nessie_database.sql, data/warehouse/.gitkeep]
     done:
       - An ADR, the module architecture doc, docs/evolution.md, and the diagrams
-      - Images that run platform Python code are stages of infra/spark/Dockerfile (Python 3.11); other services (Cube, Kafka, Marquez) use official or thin derived images
+      - Images that run platform Python code are stages of infra/spark/Dockerfile (Python 3.11); other services (Cube, Superset, Kafka, Marquez) use official or thin derived images
     enforced_by: [tests/test_project_structure.py, review]
 
   - id: architecture_decision

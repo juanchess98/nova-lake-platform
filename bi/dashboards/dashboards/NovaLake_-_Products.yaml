@@ -1,0 +1,208 @@
+dashboard_title: NovaLake - Products
+description: null
+css: null
+slug: novalake-products
+certified_by: null
+certification_details: null
+published: true
+uuid: c203a0b1-8bb4-48de-8798-b857ed18992a
+position:
+  DASHBOARD_VERSION_KEY: v2
+  ROOT_ID:
+    type: ROOT
+    id: ROOT_ID
+    children:
+    - GRID_ID
+  GRID_ID:
+    type: GRID
+    id: GRID_ID
+    children:
+    - ROW-novalake-products-1
+    - ROW-novalake-products-2
+    - ROW-novalake-products-3
+    parents:
+    - ROOT_ID
+  HEADER_ID:
+    id: HEADER_ID
+    type: HEADER
+    meta:
+      text: NovaLake - Products
+  ROW-novalake-products-1:
+    type: ROW
+    id: ROW-novalake-products-1
+    children:
+    - CHART-novalake-products-7
+    - CHART-novalake-products-8
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-novalake-products-7:
+    type: CHART
+    id: CHART-novalake-products-7
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-products-1
+    meta:
+      chartId: 11
+      width: 6
+      height: 25
+      sliceName: Product revenue
+      uuid: 55e87104-84a2-44a5-8532-3370699de96c
+  CHART-novalake-products-8:
+    type: CHART
+    id: CHART-novalake-products-8
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-products-1
+    meta:
+      chartId: 17
+      width: 6
+      height: 25
+      sliceName: Units sold
+      uuid: c1cac330-b15c-42f4-8ec6-76b34850aa01
+  ROW-novalake-products-2:
+    type: ROW
+    id: ROW-novalake-products-2
+    children:
+    - CHART-novalake-products-9
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-novalake-products-9:
+    type: CHART
+    id: CHART-novalake-products-9
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-products-2
+    meta:
+      chartId: 16
+      width: 12
+      height: 50
+      sliceName: Top 10 products by revenue
+      uuid: 845fca56-ff34-4378-9296-c0bf58333cb9
+  ROW-novalake-products-3:
+    type: ROW
+    id: ROW-novalake-products-3
+    children:
+    - CHART-novalake-products-10
+    - CHART-novalake-products-11
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-novalake-products-10:
+    type: CHART
+    id: CHART-novalake-products-10
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-products-3
+    meta:
+      chartId: 12
+      width: 6
+      height: 50
+      sliceName: Product revenue by category
+      uuid: 6236ef8d-d1f2-49cd-9932-59f037826f5c
+  CHART-novalake-products-11:
+    type: CHART
+    id: CHART-novalake-products-11
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-products-3
+    meta:
+      chartId: 18
+      width: 6
+      height: 50
+      sliceName: Units sold by brand
+      uuid: 4422cabd-3c88-4ad7-bc76-9de0836976a6
+metadata:
+  native_filter_configuration:
+  - id: NATIVE_FILTER-date
+    name: Order date
+    filterType: filter_time
+    type: NATIVE_FILTER
+    controlValues:
+      enableEmptyFilter: false
+      multiSelect: true
+      searchAllOptions: false
+      inverseSelection: false
+    targets:
+    - {}
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+    cascadeParentIds: []
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    description: ''
+  - id: NATIVE_FILTER-category
+    name: Category
+    filterType: filter_select
+    type: NATIVE_FILTER
+    controlValues:
+      enableEmptyFilter: false
+      multiSelect: true
+      searchAllOptions: false
+      inverseSelection: false
+    targets:
+    - column:
+        name: category
+      datasetUuid: 7dca9fdd-4d12-43fd-a166-dd9b18041c3a
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+    cascadeParentIds: []
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    description: ''
+  color_scheme: supersetColors
+  refresh_frequency: 0
+  cross_filters_enabled: true
+  expanded_slices: {}
+  timed_refresh_immune_slices: []
+  label_colors: {}
+  shared_label_colors: []
+  map_label_colors: {}
+  color_scheme_domain:
+  - '#1FA8C9'
+  - '#454E7C'
+  - '#5AC189'
+  - '#FF7F44'
+  - '#666666'
+  - '#E04355'
+  - '#FCC700'
+  - '#A868B7'
+  - '#3CCCCB'
+  - '#A38F79'
+  - '#8FD3E4'
+  - '#A1A6BD'
+  - '#ACE1C4'
+  - '#FEC0A1'
+  - '#B2B2B2'
+  - '#EFA1AA'
+  - '#FDE380'
+  - '#D3B3DA'
+  - '#9EE5E5'
+  - '#D1C6BC'
+theme_uuid: null
+version: 1.0.0

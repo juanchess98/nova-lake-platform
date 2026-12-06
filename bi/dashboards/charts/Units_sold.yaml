@@ -1,0 +1,24 @@
+slice_name: Units sold
+description: null
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  datasource: 2__table
+  adhoc_filters: []
+  time_range: No filter
+  metric: units_sold
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  annotation_layers: []
+query_context: '{"datasource": {"id": 2, "type": "table"}, "force": false, "form_data":
+  {"viz_type": "big_number_total", "datasource": "2__table", "adhoc_filters": [],
+  "time_range": "No filter", "metric": "units_sold", "header_font_size": 0.4, "subheader_font_size":
+  0.15}, "queries": [{"filters": [], "extras": {"having": "", "where": ""}, "time_range":
+  "No filter", "columns": [], "metrics": ["units_sold"], "row_limit": 1}], "result_format":
+  "json", "result_type": "full"}'
+cache_timeout: null
+uuid: c1cac330-b15c-42f4-8ec6-76b34850aa01
+version: 1.0.0
+dataset_uuid: 7dca9fdd-4d12-43fd-a166-dd9b18041c3a

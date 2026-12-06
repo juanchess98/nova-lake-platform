@@ -1,0 +1,39 @@
+# Views for BI tools (ADR-022, Module 10). A BI dataset is one table, so each view flattens a fact cube and the
+# dimensions it joins into one table of the SQL API. Views add no measures: they expose the governed measures of
+# their cubes under the same names. Superset's reference datasets are these views (bi/dashboards).
+views:
+  - name: sales
+    description: Orders with their customer and calendar attributes. Revenue measures count completed orders only.
+    cubes:
+      - join_path: orders
+        includes: [revenue, order_count, avg_order_value, order_date, order_status, currency, payment_method]
+      - join_path: orders.customers
+        includes: [country, city, customer_segment]
+      - join_path: orders.dates
+        includes: [year, quarter, month_name, day_name, is_weekend]
+
+  - name: product_sales
+    description: Order lines with their product and calendar attributes. Measures count lines of completed orders only.
+    cubes:
+      - join_path: order_items
+        includes: [units_sold, product_revenue, order_count, order_date, currency]
+      - join_path: order_items.products
+        includes: [product_id, product_name, category, subcategory, brand]
+      - join_path: order_items.dates
+        includes: [year, quarter, month_name]
+
+  - name: payment_attempts
+    description: Payment attempts with their method, status, and calendar attributes.
+    cubes:
+      - join_path: payments
+        includes: [attempt_count, success_count, payment_success_rate, payment_date, payment_method, payment_status, currency]
+      - join_path: payments.dates
+        includes: [year, quarter, month_name]
+
+  - name: shipment_operations
+    description: Shipments with their carrier, destination, delivery time, and calendar attributes.
+    cubes:
+      - join_path: shipments
+        includes: [shipment_count, delivered_count, delivery_rate, avg_delivery_hours, shipment_date, carrier, shipping_country, shipment_status]
+      - join_path: shipments.dates
+        includes: [year, quarter, month_name]

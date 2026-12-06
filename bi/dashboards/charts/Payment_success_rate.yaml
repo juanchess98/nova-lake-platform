@@ -1,0 +1,24 @@
+slice_name: Payment success rate
+description: null
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  datasource: 1__table
+  adhoc_filters: []
+  time_range: No filter
+  metric: payment_success_rate
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  annotation_layers: []
+query_context: '{"datasource": {"id": 1, "type": "table"}, "force": false, "form_data":
+  {"viz_type": "big_number_total", "datasource": "1__table", "adhoc_filters": [],
+  "time_range": "No filter", "metric": "payment_success_rate", "header_font_size":
+  0.4, "subheader_font_size": 0.15}, "queries": [{"filters": [], "extras": {"having":
+  "", "where": ""}, "time_range": "No filter", "columns": [], "metrics": ["payment_success_rate"],
+  "row_limit": 1}], "result_format": "json", "result_type": "full"}'
+cache_timeout: null
+uuid: b18907e4-f62c-487c-ab13-be12eb5031e8
+version: 1.0.0
+dataset_uuid: 82a503a4-4489-4837-a55c-09af517b3817

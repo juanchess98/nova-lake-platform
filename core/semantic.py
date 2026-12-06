@@ -29,6 +29,7 @@ from core.config import CUBE_API_SECRET, CUBE_URL, PROJECT_ROOT
 
 SEMANTIC_DIR = PROJECT_ROOT / "semantic"
 CUBES_DIR = SEMANTIC_DIR / "model" / "cubes"
+VIEWS_DIR = SEMANTIC_DIR / "model" / "views"
 RECONCILIATION_PATH = SEMANTIC_DIR / "reconciliation.yaml"
 
 MODEL_TABLE_PREFIX = "novalake.model."
@@ -90,6 +91,49 @@ def parse_semantic_model(documents: Sequence[Dict[str, Any]]) -> Dict[str, Seman
 def load_semantic_model(directory: Path = CUBES_DIR) -> Dict[str, SemanticCube]:
     paths = sorted(Path(directory).glob("*.yml"))
     return parse_semantic_model([yaml.safe_load(path.read_text(encoding="utf-8")) for path in paths])
+
+
+@dataclass(frozen=True)
+class SemanticView:
+    """A view of ``semantic/model/views``: one flat table of the SQL API for BI tools (``bi/dashboards``)."""
+
+    name: str
+    members: Dict[str, Tuple[str, str]] = field(compare=False, hash=False)  # view member -> (cube, member)
+
+    def measures(self, model: Mapping[str, SemanticCube]) -> List[str]:
+        return [name for name, (cube, member) in self.members.items() if member in model[cube].measures]
+
+
+def _view(raw: Dict[str, Any], model: Mapping[str, SemanticCube]) -> SemanticView:
+    members: Dict[str, Tuple[str, str]] = {}
+    for part in raw["cubes"]:
+        path = part["join_path"].split(".")
+        if path[0] not in model:
+            raise ValueError(f"view {raw['name']}: unknown cube {path[0]}")
+        for source, target in zip(path, path[1:]):
+            if target not in {join.cube for join in model[source].joins}:
+                raise ValueError(f"view {raw['name']}: cube {source} has no join to {target}")
+        cube = model[path[-1]]
+        for member in part["includes"]:
+            if member not in cube.measures and member not in cube.dimensions:
+                raise ValueError(f"view {raw['name']}: {cube.name} has no member {member}")
+            if member in members:
+                raise ValueError(f"view {raw['name']}: member {member} is included twice")
+            members[member] = (cube.name, member)
+    return SemanticView(raw["name"], members)
+
+
+def parse_views(documents: Sequence[Dict[str, Any]], model: Mapping[str, SemanticCube]) -> Dict[str, SemanticView]:
+    views = [_view(raw, model) for document in documents for raw in document.get("views", [])]
+    names = [view.name for view in views]
+    if len(names) != len(set(names)) or set(names) & set(model):
+        raise ValueError(f"view names must be unique and differ from cube names: {sorted(names)}")
+    return {view.name: view for view in views}
+
+
+def load_views(directory: Path = VIEWS_DIR) -> Dict[str, SemanticView]:
+    paths = sorted(Path(directory).glob("*.yml"))
+    return parse_views([yaml.safe_load(path.read_text(encoding="utf-8")) for path in paths], load_semantic_model())
 
 
 def member_exists(model: Mapping[str, SemanticCube], member: str) -> bool:

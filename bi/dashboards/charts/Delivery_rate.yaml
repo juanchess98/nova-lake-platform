@@ -1,0 +1,24 @@
+slice_name: Delivery rate
+description: null
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  datasource: 4__table
+  adhoc_filters: []
+  time_range: No filter
+  metric: delivery_rate
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  annotation_layers: []
+query_context: '{"datasource": {"id": 4, "type": "table"}, "force": false, "form_data":
+  {"viz_type": "big_number_total", "datasource": "4__table", "adhoc_filters": [],
+  "time_range": "No filter", "metric": "delivery_rate", "header_font_size": 0.4, "subheader_font_size":
+  0.15}, "queries": [{"filters": [], "extras": {"having": "", "where": ""}, "time_range":
+  "No filter", "columns": [], "metrics": ["delivery_rate"], "row_limit": 1}], "result_format":
+  "json", "result_type": "full"}'
+cache_timeout: null
+uuid: 7e5cedaa-1480-4238-ad72-bab4d63842df
+version: 1.0.0
+dataset_uuid: 22f8c767-a5e7-490e-ab59-319c97beeca1

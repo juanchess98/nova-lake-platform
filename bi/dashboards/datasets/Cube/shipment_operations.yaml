@@ -1,0 +1,246 @@
+table_name: shipment_operations
+main_dttm_col: shipment_date
+currency_code_column: null
+description: Cube view shipment_operations (semantic/model/views/bi.yml). Metrics
+  are the governed measures.
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: db
+schema: public
+sql: null
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+folders: null
+uuid: 22f8c767-a5e7-490e-ab59-319c97beeca1
+metrics:
+- metric_name: delivery_rate
+  verbose_name: Delivery rate
+  metric_type: null
+  expression: MEASURE(delivery_rate)
+  description: Delivered shipments divided by all shipments (0 to 1).
+  d3format: null
+  currency: null
+  extra:
+    certification:
+      certified_by: team:novalake-platform
+      details: 'Governed measure from semantic/model (ADR-022): always MEASURE(),
+        never another aggregate.'
+  warning_text: null
+- metric_name: avg_delivery_hours
+  verbose_name: Average delivery hours
+  metric_type: null
+  expression: MEASURE(avg_delivery_hours)
+  description: Average hours from shipment to delivery.
+  d3format: null
+  currency: null
+  extra:
+    certification:
+      certified_by: team:novalake-platform
+      details: 'Governed measure from semantic/model (ADR-022): always MEASURE(),
+        never another aggregate.'
+  warning_text: null
+- metric_name: shipment_count
+  verbose_name: Shipments
+  metric_type: null
+  expression: MEASURE(shipment_count)
+  description: Shipments in every status.
+  d3format: null
+  currency: null
+  extra:
+    certification:
+      certified_by: team:novalake-platform
+      details: 'Governed measure from semantic/model (ADR-022): always MEASURE(),
+        never another aggregate.'
+  warning_text: null
+- metric_name: delivered_count
+  verbose_name: Delivered shipments
+  metric_type: null
+  expression: MEASURE(delivered_count)
+  description: Delivered shipments.
+  d3format: null
+  currency: null
+  extra:
+    certification:
+      certified_by: team:novalake-platform
+      details: 'Governed measure from semantic/model (ADR-022): always MEASURE(),
+        never another aggregate.'
+  warning_text: null
+columns:
+- column_name: avg_delivery_hours
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: Average hours from shipment to delivery, over shipments with a delivery
+    time.
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: delivery_rate
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: Delivered shipments divided by all shipments (0 to 1).
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: shipment_count
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: Number of shipments in every status.
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: __user
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Virtual column for security context switching
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: __cubeJoinField
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Virtual column for joining cubes
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: shipment_date
+  verbose_name: null
+  is_dttm: true
+  is_active: true
+  type: TIMESTAMP WITHOUT TIME ZONE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: '%Y-%m-%d'
+  extra: null
+- column_name: delivered_count
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: Number of delivered shipments.
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: quarter
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: year
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: shipment_status
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: month_name
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: shipping_country
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: carrier
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+version: 1.0.0
+database_uuid: c8e01502-3f84-468b-bd01-24335685e1c2

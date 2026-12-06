@@ -308,6 +308,26 @@ services:
       # Read-only: the data model and its configuration are code, reviewed like the contract.
       - ../semantic:/cube/conf:ro
 
+  # Module 10 (ADR-022): Apache Superset, the BI layer (http://localhost:8088). Its only data connection is Cube's
+  # SQL API, so every chart uses the governed measures. Its metadata lives in the superset database of the
+  # NovaLake Postgres; the reference dashboards are imported from bi/dashboards at every start.
+  superset:
+    build:
+      context: ./superset
+    image: novalake/superset:6.1.0
+    container_name: novalake-superset
+    env_file:
+      - ../.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cube:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8088:8088"
+    volumes:
+      - ../bi:/opt/novalake-bi:ro
+
   # Module 8 (ADR-019): change data capture. Kafka in KRaft mode (no ZooKeeper), Debezium on Kafka Connect
   # reading the ops schema's WAL, one compacted topic per table (novalake.ops.<entity>).
   kafka:

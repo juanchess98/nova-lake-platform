@@ -112,6 +112,13 @@ Result:
 
 Done when: the dashboards load from a fresh stack and show the published data.
 
+Result:
+- `semantic/model/views/bi.yml`: four Cube views, one table of the SQL API each, because a Superset dataset is one table. `sales` (orders with customer and calendar attributes), `product_sales` (order lines with product and calendar attributes), `payment_attempts`, and `shipment_operations`. Views add no measures; `core.semantic.load_views` checks their join paths and members against the cubes.
+- `infra/superset/` (Superset 6.1.0 plus `psycopg2-binary`) and the `superset` service on 127.0.0.1:8088: one web process, no worker or Redis (charts query Cube synchronously, and Cube caches), metadata in the `superset` Postgres database, created at start like Dagster's and Marquez's.
+- `bi/dashboards/`: the exported bundle (one database "Cube", four datasets on the views, 18 charts, three dashboards with native filters). Every dataset metric is a certified `MEASURE(<measure>)`; there are no ad hoc metrics, calculated columns, or custom SQL datasets (`tests/test_bi_dashboards.py`). At every start the bootstrap imports the bundle and overwrites what an earlier import created, so the repository is the source of truth: a dashboard changed in the UI is kept by exporting it (`scripts/export_dashboards`) and reviewing the diff. The Cube password is not in the bundle; the import takes it from `.env`.
+- `scripts/bi_health`: Cube ready, Superset healthy, and every chart of every dashboard returns rows. It replaces the planned `lab_health` extension, since the lab profile is optional.
+- Verified from a fresh `superset` database: the import at start, the health check (18 of 18 charts), and an export that reproduces the bundle without a diff.
+
 ### Phase 4 - Agents
 
 - MCP read tools in `platform_mcp/tools.py`:
