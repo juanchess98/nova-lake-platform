@@ -89,6 +89,18 @@ item_types:
       - Output schema matches the contract, and the builder reproduces its pinned meaning
     enforced_by: [tests/test_pipeline_registry.py, core/quality.py::matches_schema, tests/test_product_definitions.py]
 
+  - id: dimensional_model
+    name: Dimensional model job (facts and dimensions, ADR-022)
+    level: L3
+    owner: data owner
+    source_of_truth: metadata/datasets.yaml (model)
+    paths: [transformations/silver_to_model/*.py]
+    done:
+      - build_<table> is a pure function, and the builder reproduces its pinned definition
+      - Registered with the blocking checks plus one <column>_in_<table> check per contract relationship
+      - Every entity foreign key is a relationship between the model tables built from the two entities
+    enforced_by: [tests/test_pipeline_registry.py, tests/test_product_definitions.py, tests/test_contract_model.py]
+
   - id: silver_job
     name: Silver job and its quality rules
     level: L2
@@ -259,7 +271,7 @@ changes:
     level: L2
     version_bump: none
     note: An agent can prepare it at L1 (validate, propose); a human publishes it.
-    items: [data_product, silver_job, bronze_job, platform_runtime]
+    items: [data_product, dimensional_model, silver_job, bronze_job, platform_runtime]
     together: [tests/]
     enforced_by: [.github/workflows/ci.yml, evals/fix_scenarios.yaml]
 
@@ -304,6 +316,15 @@ changes:
     items: [data_contract, product_definition, data_product, pipeline_registry]
     together: [metadata/datasets.yaml, metadata/definitions/<product>.yaml, transformations/silver_to_gold/<product>.py, core/pipeline.py, tests/]
     enforced_by: [tests/test_pipeline_registry.py, tests/test_product_definitions.py, core/quality.py::matches_schema]
+
+  - id: new_model_table
+    title: New fact or dimension in the dimensional model
+    level: L3
+    version_bump: none
+    note: Measures in the semantic layer are computed from model tables, so the owner decides the entry, its relationships, and its definition (ADR-022).
+    items: [data_contract, product_definition, dimensional_model, pipeline_registry]
+    together: [metadata/datasets.yaml, metadata/definitions/<product>.yaml, transformations/silver_to_model/<table>.py, core/pipeline.py, tests/]
+    enforced_by: [tests/test_pipeline_registry.py, tests/test_product_definitions.py, tests/test_contract_model.py]
 
   - id: change_kpi_meaning
     title: Change what a Gold KPI means, same schema

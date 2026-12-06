@@ -121,6 +121,8 @@ def postgres_dsn() -> str:
 ICEBERG_CATALOG = "novalake"
 MEDALLION_LAYERS = ("bronze", "silver", "gold")
 QUARANTINE_NAMESPACE = "quarantine"
+# The dimensional model (ADR-022): granular facts and dimensions built from Silver, beside Gold.
+MODEL_NAMESPACE = "model"
 
 STORAGE_BACKEND_LOCAL = "local_filesystem"
 STORAGE_BACKEND_S3 = "s3_compatible"

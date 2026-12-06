@@ -39,6 +39,8 @@ class DataCheck:
     description: str
     evaluate: Callable[[DataFrame], Evaluation]
     severity: str = ERROR
+    # Other tables (``layer.table``) the check reads: they must be built before the checked table.
+    reads: Tuple[str, ...] = ()
 
     def run(self, df: DataFrame) -> CheckResult:
         passed, metadata = self.evaluate(df)
@@ -69,6 +71,33 @@ def unique(*columns: str) -> DataCheck:
         return duplicated_keys == 0, {"duplicated_keys": duplicated_keys, "key": ", ".join(key)}
 
     return DataCheck(f"unique_{'_'.join(key)}", f"Each ({', '.join(key)}) appears once.", evaluate)
+
+
+def references(column: str, table: str, ref_column: str) -> DataCheck:
+    """Every non-NULL ``column`` value has a row in ``table`` (``layer.table``) with that ``ref_column``.
+
+    The dimensional model's relationships (ADR-022): a fact row whose key is missing from its dimension would
+    drop out of, or be miscounted by, every measure grouped by that dimension.
+    """
+    layer, name = table.split(".")
+
+    def evaluate(df: DataFrame) -> Evaluation:
+        from core.spark import table_identifier  # core.spark imports the contract; keep this module light
+
+        referenced = df.sparkSession.table(table_identifier(layer, name)).select(F.col(ref_column).alias("_referenced"))
+        values = df.select(column).filter(F.col(column).isNotNull()).distinct()
+        missing = values.join(referenced.distinct(), F.col(column) == F.col("_referenced"), "left_anti")
+        missing_count = missing.count()
+        sample = sorted(str(row[column]) for row in missing.limit(5).collect())
+        return missing_count == 0, {
+            "missing_values": missing_count,
+            "sample": ", ".join(sample),
+            "references": f"{table}.{ref_column}",
+        }
+
+    return DataCheck(
+        f"{column}_in_{name}", f"Every {column} has a row in {table} ({ref_column}).", evaluate, reads=(table,)
+    )
 
 
 def single_value(column: str, description: str = "") -> DataCheck:

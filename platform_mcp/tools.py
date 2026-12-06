@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional
 from core import cdc
 from core.catalog import RUN_BRANCH_PREFIX, NessieBranches, run_branch_name
 from core.config import DEFAULT_BRANCH, PROJECT_ROOT, QUARANTINE_NAMESPACE, resolve_raw_dir
-from core.contracts import DATA_PRODUCT, Contract, Dataset, load_contract
+from core.contracts import ENTITY, MODEL_TABLE, Contract, Dataset, load_contract
 from core.governance import change_policy
 from core.pipeline import JOBS, tables
 from platform_mcp.clients import RAW_NAMESPACE, DagsterClient, MarquezClient
@@ -88,9 +88,11 @@ class PlatformTools:
     # --- What should exist -------------------------------------------------------------------
 
     def list_datasets(self) -> Dict[str, Any]:
-        """Every dataset in the data contract with its tables, version, and owner."""
+        """Every dataset in the data contract with its tables, version, and owner: source entities, Gold data
+        products, and the dimensional model's facts and dimensions (kind ``model_table``, ADR-022)."""
         datasets = []
-        for dataset in [*self.contract.entities.values(), *self.contract.data_products.values()]:
+        sections = (self.contract.entities, self.contract.data_products, self.contract.model)
+        for dataset in [table for section in sections for table in section.values()]:
             datasets.append(
                 {
                     "name": dataset.name,
@@ -147,10 +149,17 @@ class PlatformTools:
             "owner": dataset.owner,
             "description": dataset.description,
             "source_file": dataset.file_path,
-            "key" if dataset.kind != DATA_PRODUCT else "grain": list(dataset.key),
+            "key" if dataset.kind == ENTITY else "grain": list(dataset.key),
             "unique_keys": [list(columns) for columns in dataset.unique_keys],
             "foreign_keys": [
-                {"column": fk.column, "references": f"{fk.entity}.{fk.ref_column}", "reference_rule": fk.rule_name}
+                {
+                    "column": fk.column,
+                    "references": f"{fk.entity}.{fk.ref_column}",
+                    # Entities enforce a key with a Silver rule; model relationships with a table check.
+                    "reference_rule" if dataset.kind != MODEL_TABLE else "reference_check": (
+                        fk.rule_name if dataset.kind != MODEL_TABLE else f"{fk.column}_in_{fk.entity}"
+                    ),
+                }
                 for fk in dataset.foreign_keys
             ],
             "freshness_hours": {

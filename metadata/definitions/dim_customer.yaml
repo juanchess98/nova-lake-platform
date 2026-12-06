@@ -1,0 +1,16 @@
+# Pinned meaning of a dimensional model table (ADR-021, ADR-022). Each case runs the table's builder on fixed
+# Silver inputs and compares every output row (tests/test_product_definitions.py). Changing or removing a case
+# changes what the table means, and every measure built on it: it needs a major version bump in
+# metadata/datasets.yaml (scripts/check_contract.py). Adding a case needs no bump. Values are written as text
+# and cast to the contract types; columns left out of an input row are NULL.
+product: dim_customer
+cases:
+  one_row_per_customer_with_its_attributes:
+    description: Every Silver customer, active or not, becomes one row with its attributes unchanged.
+    inputs:
+      customers:
+        - {customer_id: CUST000001, email: ana@example.test, first_name: Ana, last_name: Ruiz, country: CO, city: Bogota, signup_date: "2023-01-15", customer_segment: VIP, is_active: "true"}
+        - {customer_id: CUST000002, email: bo@example.test, first_name: Bo, last_name: Lee, country: US, city: Austin, signup_date: "2022-11-02", customer_segment: Standard, is_active: "false"}
+    expected:
+      - {customer_id: CUST000001, email: ana@example.test, first_name: Ana, last_name: Ruiz, country: CO, city: Bogota, signup_date: "2023-01-15", customer_segment: VIP, is_active: "true"}
+      - {customer_id: CUST000002, email: bo@example.test, first_name: Bo, last_name: Lee, country: US, city: Austin, signup_date: "2022-11-02", customer_segment: Standard, is_active: "false"}

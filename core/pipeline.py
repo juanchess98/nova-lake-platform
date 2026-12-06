@@ -8,6 +8,9 @@ It has no Dagster dependency, so CLI runs, tests, and agents can read it directl
 
 Module 6 (ADR-014): table descriptions, keys, schemas, owners, and freshness come from the data contract
 (``core/contracts.py``). Only the graph (which script reads what) and the Gold KPI checks are declared here.
+
+Module 10 (ADR-022): the dimensional model (``novalake.model``) is built from Silver beside Gold. Its tables
+get the same blocking checks as Gold plus one ``<column>_in_<table>`` check per contract relationship.
 """
 
 from dataclasses import dataclass
@@ -15,7 +18,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from core import quality
-from core.config import PROJECT_ROOT, QUARANTINE_NAMESPACE
+from core.config import MODEL_NAMESPACE, PROJECT_ROOT, QUARANTINE_NAMESPACE
 from core.contracts import Dataset, Freshness, load_contract
 
 ENTITIES: Tuple[str, ...] = tuple(load_contract().entities)
@@ -46,6 +49,12 @@ class JobSpec:
     @property
     def path(self) -> Path:
         return PROJECT_ROOT / self.script
+
+    @property
+    def dependencies(self) -> Tuple[str, ...]:
+        """Tables that must exist before the job runs: what it reads, plus what its checks read."""
+        checked = (reference for table in self.writes for check in table.checks for reference in check.reads)
+        return tuple(dict.fromkeys((*self.reads, *checked)))
 
 
 def _table(layer: str, dataset: Dataset, description: str, checks: Tuple[quality.DataCheck, ...]) -> TableSpec:
@@ -108,6 +117,29 @@ def _gold(name: str, *row_checks: quality.DataCheck) -> TableSpec:
         dataset.description,
         (quality.not_empty(), quality.unique(*dataset.key), quality.matches_schema(dataset.schema), *row_checks),
     )
+
+
+def _model(name: str, *row_checks: quality.DataCheck) -> TableSpec:
+    dataset = load_contract().model[name]
+    relationships = tuple(
+        quality.references(key.column, f"{MODEL_NAMESPACE}.{key.entity}", key.ref_column) for key in dataset.foreign_keys
+    )
+    return _table(
+        MODEL_NAMESPACE,
+        dataset,
+        dataset.description,
+        (
+            quality.not_empty(),
+            quality.unique(*dataset.key),
+            quality.matches_schema(dataset.schema),
+            *relationships,
+            *row_checks,
+        ),
+    )
+
+
+def _model_job(name: str, reads: Tuple[str, ...]) -> JobSpec:
+    return JobSpec(f"model_{name}", f"transformations/silver_to_model/{name}.py", (_model(name),), reads)
 
 
 def _bronze_job(entity: str) -> JobSpec:
@@ -203,7 +235,16 @@ def _build_jobs() -> Tuple[JobSpec, ...]:
             ("silver.shipments",),
         ),
     )
-    return bronze_jobs + silver_jobs + gold_jobs
+    model_jobs = (  # dimensions first: the facts' relationship checks read them
+        _model_job("dim_customer", ("silver.customers",)),
+        _model_job("dim_product", ("silver.products",)),
+        _model_job("dim_date", ("silver.orders", "silver.payments", "silver.shipments")),
+        _model_job("fct_orders", ("silver.orders",)),
+        _model_job("fct_order_items", ("silver.order_items", "silver.orders")),
+        _model_job("fct_payments", ("silver.payments",)),
+        _model_job("fct_shipments", ("silver.shipments",)),
+    )
+    return bronze_jobs + silver_jobs + gold_jobs + model_jobs
 
 
 JOBS: Tuple[JobSpec, ...] = _build_jobs()

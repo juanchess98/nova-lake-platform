@@ -38,7 +38,7 @@ def test_registry_matches_job_script(job):
 def test_every_read_is_a_raw_source_or_an_upstream_table():
     produced = set()
     for job in JOBS:  # JOBS is in execution order, so dependencies must already be produced
-        for reference in job.reads:
+        for reference in job.dependencies:
             assert reference.startswith("raw.") or reference in produced, f"{job.name} reads {reference} too early"
         produced |= {table.key for table in job.writes}
 
@@ -71,6 +71,24 @@ def test_every_data_product_has_a_gold_job_with_its_grain_and_schema():
     for name, product in products.items():
         check_names = {check.name for check in table_spec("gold", name).checks}
         assert {f"unique_{'_'.join(product.key)}", "matches_contract_schema"} <= check_names
+
+
+def test_every_model_table_has_a_job_with_its_grain_schema_and_relationships():
+    model = load_contract().model
+    assert {table.name for table in tables() if table.layer == "model"} == set(model)
+    for name, dataset in model.items():
+        checks = {check.name: check for check in table_spec("model", name).checks}
+        assert {f"unique_{'_'.join(dataset.key)}", "matches_contract_schema"} <= set(checks)
+        for key in dataset.foreign_keys:
+            check = checks[f"{key.column}_in_{key.entity}"]
+            assert check.severity == ERROR and check.reads == (f"model.{key.entity}",), (name, key)
+
+
+def test_model_jobs_build_from_the_silver_table_of_their_entity():
+    for name, dataset in load_contract().model.items():
+        job = next(job for job in JOBS if job.name == f"model_{name}")
+        if dataset.built_from != "generated":
+            assert f"silver.{dataset.built_from}" in job.reads, name
 
 
 def test_tables_carry_contract_owner_freshness_and_version():

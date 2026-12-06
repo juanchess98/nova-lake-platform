@@ -18,9 +18,10 @@ PIPELINE_JOB_NAME = "novalake_pipeline"
 
 novalake_pipeline = define_asset_job(
     PIPELINE_JOB_NAME,
-    selection=AssetSelection.groups("bronze", "silver", "quarantine", "gold", PUBLISH_GROUP),
+    selection=AssetSelection.groups("bronze", "silver", "quarantine", "gold", "model", PUBLISH_GROUP),
     description=(
-        "Full refresh on a Nessie branch: raw CSV -> Bronze -> Silver (+ quarantine) -> Gold with table checks, "
+        "Full refresh on a Nessie branch: raw CSV -> Bronze -> Silver (+ quarantine) -> Gold and the dimensional "
+        "model with table checks, "
         "then publish to main if every blocking check passed."
     ),
 )
@@ -31,7 +32,7 @@ EVAL_JOB_NAME = "novalake_eval"
 
 novalake_eval = define_asset_job(
     EVAL_JOB_NAME,
-    selection=AssetSelection.groups("bronze", "silver", "quarantine", "gold"),
+    selection=AssetSelection.groups("bronze", "silver", "quarantine", "gold", "model"),
     description=(
         "Evaluation run: the pipeline steps and checks on a Nessie branch, without publishing to main. "
         "The run tag novalake/raw_dir points the jobs at a modified copy of the raw files."

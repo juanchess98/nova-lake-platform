@@ -1,0 +1,18 @@
+# Pinned meaning of a dimensional model table (ADR-021, ADR-022). Each case runs the table's builder on fixed
+# Silver inputs and compares every output row (tests/test_product_definitions.py). Changing or removing a case
+# changes what the table means, and every measure built on it: it needs a major version bump in
+# metadata/datasets.yaml (scripts/check_contract.py). Adding a case needs no bump. Values are written as text
+# and cast to the contract types; columns left out of an input row are NULL.
+product: fct_orders
+cases:
+  every_order_in_every_status_with_its_order_date:
+    description: >-
+      Every Silver order is one row, whatever its status, with its amounts unchanged and order_date the date of
+      order_timestamp. The fact filters nothing: measures decide which statuses count.
+    inputs:
+      orders:
+        - {order_id: ORD00000001, customer_id: CUST000001, order_timestamp: "2023-06-01 23:30:00", order_status: completed, currency: USD, subtotal_amount: "18.00", tax_amount: "1.50", shipping_amount: "0.50", total_amount: "20.00", payment_method: paypal}
+        - {order_id: ORD00000002, customer_id: CUST000002, order_timestamp: "2023-06-02 00:10:00", order_status: cancelled, currency: USD, subtotal_amount: "90.00", tax_amount: "9.00", shipping_amount: "1.00", total_amount: "100.00", payment_method: credit_card}
+    expected:
+      - {order_id: ORD00000001, customer_id: CUST000001, order_date: "2023-06-01", order_timestamp: "2023-06-01 23:30:00", order_status: completed, currency: USD, payment_method: paypal, subtotal_amount: "18.00", tax_amount: "1.50", shipping_amount: "0.50", total_amount: "20.00"}
+      - {order_id: ORD00000002, customer_id: CUST000002, order_date: "2023-06-02", order_timestamp: "2023-06-02 00:10:00", order_status: cancelled, currency: USD, payment_method: credit_card, subtotal_amount: "90.00", tax_amount: "9.00", shipping_amount: "1.00", total_amount: "100.00"}

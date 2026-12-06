@@ -1,0 +1,32 @@
+# Pinned meaning of a dimensional model table (ADR-021, ADR-022). Each case runs the table's builder on fixed
+# Silver inputs and compares every output row (tests/test_product_definitions.py). Changing or removing a case
+# changes what the table means, and every measure built on it: it needs a major version bump in
+# metadata/datasets.yaml (scripts/check_contract.py). Adding a case needs no bump. Values are written as text
+# and cast to the contract types; columns left out of an input row are NULL.
+product: dim_date
+cases:
+  every_day_from_the_first_to_the_last_fact_date:
+    description: >-
+      The calendar covers every day from the earliest to the latest order, payment, or shipment date, including
+      days without any fact. day_of_week is ISO (1 Monday, 7 Sunday) and the weekend is Saturday and Sunday.
+    inputs:
+      orders:
+        - {order_id: ORD00000001, order_timestamp: "2023-06-02 23:30:00"}
+      payments:
+        - {payment_id: PAY00000001, payment_timestamp: "2023-06-03 08:00:00"}
+      shipments:
+        - {shipment_id: SHP00000001, shipment_timestamp: "2023-06-05 10:00:00"}
+    expected:
+      - {calendar_date: "2023-06-02", year: 2023, quarter: 2, month: 6, month_name: June, day_of_month: 2, day_of_week: 5, day_name: Friday, week_of_year: 22, is_weekend: "false"}
+      - {calendar_date: "2023-06-03", year: 2023, quarter: 2, month: 6, month_name: June, day_of_month: 3, day_of_week: 6, day_name: Saturday, week_of_year: 22, is_weekend: "true"}
+      - {calendar_date: "2023-06-04", year: 2023, quarter: 2, month: 6, month_name: June, day_of_month: 4, day_of_week: 7, day_name: Sunday, week_of_year: 22, is_weekend: "true"}
+      - {calendar_date: "2023-06-05", year: 2023, quarter: 2, month: 6, month_name: June, day_of_month: 5, day_of_week: 1, day_name: Monday, week_of_year: 23, is_weekend: "false"}
+  iso_weeks_cross_the_year_boundary:
+    description: week_of_year is the ISO week, so the first days of a year can belong to week 53 of the previous one.
+    inputs:
+      orders:
+        - {order_id: ORD00000001, order_timestamp: "2020-12-31 12:00:00"}
+        - {order_id: ORD00000002, order_timestamp: "2021-01-01 12:00:00"}
+    expected:
+      - {calendar_date: "2020-12-31", year: 2020, quarter: 4, month: 12, month_name: December, day_of_month: 31, day_of_week: 4, day_name: Thursday, week_of_year: 53, is_weekend: "false"}
+      - {calendar_date: "2021-01-01", year: 2021, quarter: 1, month: 1, month_name: January, day_of_month: 1, day_of_week: 5, day_name: Friday, week_of_year: 53, is_weekend: "false"}

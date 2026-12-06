@@ -1,0 +1,23 @@
+# Pinned meaning of a dimensional model table (ADR-021, ADR-022). Each case runs the table's builder on fixed
+# Silver inputs and compares every output row (tests/test_product_definitions.py). Changing or removing a case
+# changes what the table means, and every measure built on it: it needs a major version bump in
+# metadata/datasets.yaml (scripts/check_contract.py). Adding a case needs no bump. Values are written as text
+# and cast to the contract types; columns left out of an input row are NULL.
+product: fct_order_items
+cases:
+  every_line_with_its_order_context:
+    description: >-
+      Every Silver order line is one row with its amounts unchanged, plus its order's customer, order date,
+      status, and currency. Lines of cancelled orders stay: measures filter by order_status.
+    inputs:
+      order_items:
+        - {order_item_id: ITEM00000001, order_id: ORD00000001, product_id: PROD000001, quantity: 2, unit_price: "10.00", discount_amount: "1.00", line_total: "19.00"}
+        - {order_item_id: ITEM00000002, order_id: ORD00000001, product_id: PROD000002, quantity: 1, unit_price: "5.00", discount_amount: "0.00", line_total: "5.00"}
+        - {order_item_id: ITEM00000003, order_id: ORD00000002, product_id: PROD000001, quantity: 3, unit_price: "10.00", discount_amount: "0.00", line_total: "30.00"}
+      orders:
+        - {order_id: ORD00000001, customer_id: CUST000001, order_timestamp: "2023-06-01 23:30:00", order_status: completed, currency: USD}
+        - {order_id: ORD00000002, customer_id: CUST000002, order_timestamp: "2023-06-02 09:00:00", order_status: cancelled, currency: USD}
+    expected:
+      - {order_item_id: ITEM00000001, order_id: ORD00000001, product_id: PROD000001, customer_id: CUST000001, order_date: "2023-06-01", order_status: completed, currency: USD, quantity: 2, unit_price: "10.00", discount_amount: "1.00", line_total: "19.00"}
+      - {order_item_id: ITEM00000002, order_id: ORD00000001, product_id: PROD000002, customer_id: CUST000001, order_date: "2023-06-01", order_status: completed, currency: USD, quantity: 1, unit_price: "5.00", discount_amount: "0.00", line_total: "5.00"}
+      - {order_item_id: ITEM00000003, order_id: ORD00000002, product_id: PROD000001, customer_id: CUST000002, order_date: "2023-06-02", order_status: cancelled, currency: USD, quantity: 3, unit_price: "10.00", discount_amount: "0.00", line_total: "30.00"}

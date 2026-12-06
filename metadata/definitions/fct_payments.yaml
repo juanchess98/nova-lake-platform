@@ -1,0 +1,16 @@
+# Pinned meaning of a dimensional model table (ADR-021, ADR-022). Each case runs the table's builder on fixed
+# Silver inputs and compares every output row (tests/test_product_definitions.py). Changing or removing a case
+# changes what the table means, and every measure built on it: it needs a major version bump in
+# metadata/datasets.yaml (scripts/check_contract.py). Adding a case needs no bump. Values are written as text
+# and cast to the contract types; columns left out of an input row are NULL.
+product: fct_payments
+cases:
+  every_payment_attempt_with_its_payment_date:
+    description: Every Silver payment attempt is one row, paid, pending, or failed, with payment_date the date of payment_timestamp.
+    inputs:
+      payments:
+        - {payment_id: PAY00000001, order_id: ORD00000001, payment_timestamp: "2023-06-01 23:59:00", payment_method: paypal, payment_status: paid, payment_amount: "20.00", currency: USD}
+        - {payment_id: PAY00000002, order_id: ORD00000002, payment_timestamp: "2023-06-02 08:00:00", payment_method: credit_card, payment_status: failed, payment_amount: "100.00", currency: USD}
+    expected:
+      - {payment_id: PAY00000001, order_id: ORD00000001, payment_date: "2023-06-01", payment_timestamp: "2023-06-01 23:59:00", payment_method: paypal, payment_status: paid, currency: USD, payment_amount: "20.00"}
+      - {payment_id: PAY00000002, order_id: ORD00000002, payment_date: "2023-06-02", payment_timestamp: "2023-06-02 08:00:00", payment_method: credit_card, payment_status: failed, currency: USD, payment_amount: "100.00"}

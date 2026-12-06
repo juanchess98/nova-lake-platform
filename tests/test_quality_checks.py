@@ -69,6 +69,27 @@ def test_single_value_fails_when_rows_mix_values(spark):
     assert check.run(mixed.limit(0)).passed
 
 
+def test_references_fails_when_a_key_has_no_row_in_the_referenced_table(spark, monkeypatch):
+    # Model relationships (ADR-022): the check reads the referenced table on the job's catalog ref.
+    import core.spark
+
+    spark.createDataFrame([("CUST000001",), ("CUST000002",)], "customer_id string").createOrReplaceTempView(
+        "dim_customer_view"
+    )
+    monkeypatch.setattr(core.spark, "table_identifier", lambda layer, name: f"{name}_view")
+    orders = spark.createDataFrame(
+        [("O1", "CUST000001"), ("O2", "CUST000009"), ("O3", "CUST000009"), ("O4", None)], "order_id string, customer_id string"
+    )
+    check = quality.references("customer_id", "model.dim_customer", "customer_id")
+
+    result = check.run(orders)
+
+    assert check.name == "customer_id_in_dim_customer" and check.severity == quality.ERROR
+    assert check.reads == ("model.dim_customer",)
+    assert not result.passed and result.metadata["missing_values"] == 1 and result.metadata["sample"] == "CUST000009"
+    assert check.run(orders.filter("order_id = 'O1' OR order_id = 'O4'")).passed  # NULL is not a broken reference
+
+
 def test_has_columns_lists_missing_columns(spark):
     df = spark.createDataFrame([("a",)], "customer_id string")
 

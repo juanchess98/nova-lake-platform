@@ -1,6 +1,6 @@
 # Module 10 - Semantic Layer and BI (Plan)
 
-Status: planned; phase 0 (spike) done. Rationale and alternatives: ADR-022 in `docs/decisions.md` (accepted), with the spike results in its addendum.
+Status: in progress; phase 0 (spike) and phase 1 (dimensional model) done. Rationale and alternatives: ADR-022 in `docs/decisions.md` (accepted), with the spike results in its addendum.
 
 Module 10 gives the platform what Microsoft Fabric, Databricks, and Snowflake call a semantic model: measures defined once, over a dimensional model, served to BI tools and agents alike. Three tiers keep the model separate from the tools that serve it:
 
@@ -76,10 +76,11 @@ Result (2026-12-05): Cube reads Iceberg on `main` directly through DuckDB (no sn
 
 ### Phase 1 - Dimensional model
 
-- Contract: the `model` section (seven tables, roles, relationships, versions, owners), and the `novalake.model` namespace.
-- Jobs: `transformations/silver_to_model/<table>.py` with pure builders, and registry entries with checks: not empty, unique key, schema, and every foreign key found in its dimension.
-- Definitions: pinned cases for each fact (`metadata/definitions/`), like Gold products.
-- Dagster: the model assets in `novalake_pipeline`, published with Silver and Gold by `catalog/main`.
+- Contract: the `model` section (seven tables, roles, `built_from`, relationships, versions, owners), and the `novalake.model` namespace.
+- Jobs: `transformations/silver_to_model/<table>.py` with pure builders, and registry entries with checks: not empty, unique key, schema, and one blocking `<column>_in_<table>` check per relationship (`quality.references`). A check's `reads` become Dagster dependencies, so dimensions are built before the facts that reference them.
+- Definitions: pinned cases for every model table (`metadata/definitions/`), like Gold products, versioned by `check_contract.py`.
+- Dagster: the model assets (group `model`) in `novalake_pipeline` and `novalake_eval`, published with Silver and Gold by `catalog/main`.
+- Framework: item type `dimensional_model` (L3) and change type `new_model_table` (L3); the MCP tools `list_datasets` and `describe_dataset` include the model.
 
 Done when: the pipeline publishes the model on `main`, and the tests and checks pass.
 

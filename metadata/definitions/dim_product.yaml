@@ -1,0 +1,16 @@
+# Pinned meaning of a dimensional model table (ADR-021, ADR-022). Each case runs the table's builder on fixed
+# Silver inputs and compares every output row (tests/test_product_definitions.py). Changing or removing a case
+# changes what the table means, and every measure built on it: it needs a major version bump in
+# metadata/datasets.yaml (scripts/check_contract.py). Adding a case needs no bump. Values are written as text
+# and cast to the contract types; columns left out of an input row are NULL.
+product: dim_product
+cases:
+  one_row_per_product_with_price_and_cost:
+    description: Every Silver product, active or not, becomes one row with its classification, list price, and cost.
+    inputs:
+      products:
+        - {product_id: PROD000001, product_name: Lamp, category: Home, subcategory: Lighting, brand: Lumo, unit_price: "25.50", cost: "10.00", created_at: "2022-03-01 08:00:00", is_active: "true"}
+        - {product_id: PROD000002, product_name: Ball, category: Sports, subcategory: Soccer, brand: Kick, unit_price: "19.99", cost: "7.25", created_at: "2021-07-10 12:30:00", is_active: "false"}
+    expected:
+      - {product_id: PROD000001, product_name: Lamp, category: Home, subcategory: Lighting, brand: Lumo, unit_price: "25.50", cost: "10.00", created_at: "2022-03-01 08:00:00", is_active: "true"}
+      - {product_id: PROD000002, product_name: Ball, category: Sports, subcategory: Soccer, brand: Kick, unit_price: "19.99", cost: "7.25", created_at: "2021-07-10 12:30:00", is_active: "false"}

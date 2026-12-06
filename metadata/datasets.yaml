@@ -2,6 +2,7 @@
 # - entities: Bronze ingestion (source file, expected columns), Silver schema checks, and the baseline
 #   Silver quality rules generated from column constraints (see core/contracts.py for the rule names);
 # - data_products: Gold schemas, grain (uniqueness check), descriptions;
+# - model: the dimensional model tables (Module 10, ADR-022): schemas, grain, roles, and relationships;
 # - owner and freshness: Dagster asset owners and freshness policies.
 # Versioning: each entity and data product has a semantic version. scripts/check_contract.py (run in CI)
 # fails when a breaking change (removed column, changed type or nullability, changed key or grain) does
@@ -354,3 +355,155 @@ data_products:
       - {name: delayed_count, type: bigint, nullable: false}
       - {name: avg_delivery_hours, type: double, nullable: true}
       - {name: delivery_rate, type: double, nullable: false}
+
+# Dimensional model (ADR-022, Module 10): granular facts and conformed dimensions in novalake.model, built from
+# Silver by transformations/silver_to_model and read by the semantic layer. Same fields as data_products, plus:
+# - role: fact or dimension;
+# - built_from: the entity whose rows the table keeps (one row per entity row), or "generated" (dim_date);
+# - relationships: "column -> table.column" to another model table. Each entity foreign key appears as a
+#   relationship between the tables built from the two entities (tests/test_contract_model.py), and the
+#   table check <column>_in_<table> blocks the run when a value has no row in the referenced table.
+# Facts keep every status and the source currency: measures (the semantic layer) decide what they count.
+model:
+  dim_customer:
+    version: 1.0.0
+    role: dimension
+    built_from: customers
+    description: One row per customer, with the attributes reports group and filter by.
+    grain: [customer_id]
+    columns:
+      - {name: customer_id, type: string, nullable: false}
+      - {name: email, type: string, nullable: false}
+      - {name: first_name, type: string, nullable: false}
+      - {name: last_name, type: string, nullable: false}
+      - {name: country, type: string, nullable: false}
+      - {name: city, type: string, nullable: false}
+      - {name: signup_date, type: date, nullable: false}
+      - {name: customer_segment, type: string, nullable: false}
+      - {name: is_active, type: boolean, nullable: false}
+
+  dim_product:
+    version: 1.0.0
+    role: dimension
+    built_from: products
+    description: One row per product, with its classification, list price, and cost.
+    grain: [product_id]
+    columns:
+      - {name: product_id, type: string, nullable: false}
+      - {name: product_name, type: string, nullable: false}
+      - {name: category, type: string, nullable: false}
+      - {name: subcategory, type: string, nullable: false}
+      - {name: brand, type: string, nullable: false}
+      - {name: unit_price, type: "decimal(12,2)", nullable: false}
+      - {name: cost, type: "decimal(12,2)", nullable: false}
+      - {name: created_at, type: timestamp, nullable: false}
+      - {name: is_active, type: boolean, nullable: false}
+
+  dim_date:
+    version: 1.0.0
+    role: dimension
+    built_from: generated
+    description: >-
+      One row per calendar day, from the earliest to the latest order, payment, or shipment date. Days are
+      ISO weeks: day_of_week 1 is Monday, and weekends are Saturday and Sunday.
+    grain: [calendar_date]
+    columns:
+      - {name: calendar_date, type: date, nullable: false}
+      - {name: year, type: int, nullable: false}
+      - {name: quarter, type: int, nullable: false}
+      - {name: month, type: int, nullable: false}
+      - {name: month_name, type: string, nullable: false}
+      - {name: day_of_month, type: int, nullable: false}
+      - {name: day_of_week, type: int, nullable: false}
+      - {name: day_name, type: string, nullable: false}
+      - {name: week_of_year, type: int, nullable: false}
+      - {name: is_weekend, type: boolean, nullable: false}
+
+  fct_orders:
+    version: 1.0.0
+    role: fact
+    built_from: orders
+    description: One row per order, in every status, with its amounts and order date.
+    grain: [order_id]
+    relationships:
+      - customer_id -> dim_customer.customer_id
+      - order_date -> dim_date.calendar_date
+    columns:
+      - {name: order_id, type: string, nullable: false}
+      - {name: customer_id, type: string, nullable: false}
+      - {name: order_date, type: date, nullable: false}
+      - {name: order_timestamp, type: timestamp, nullable: false}
+      - {name: order_status, type: string, nullable: false}
+      - {name: currency, type: string, nullable: false}
+      - {name: payment_method, type: string, nullable: false}
+      - {name: subtotal_amount, type: "decimal(12,2)", nullable: false}
+      - {name: tax_amount, type: "decimal(12,2)", nullable: false}
+      - {name: shipping_amount, type: "decimal(12,2)", nullable: false}
+      - {name: total_amount, type: "decimal(12,2)", nullable: false}
+
+  fct_order_items:
+    version: 1.0.0
+    role: fact
+    built_from: order_items
+    description: >-
+      One row per order line, with the order's customer, date, status, and currency, so line measures can
+      count completed orders only without a join.
+    grain: [order_item_id]
+    relationships:
+      - order_id -> fct_orders.order_id
+      - product_id -> dim_product.product_id
+      - customer_id -> dim_customer.customer_id
+      - order_date -> dim_date.calendar_date
+    columns:
+      - {name: order_item_id, type: string, nullable: false}
+      - {name: order_id, type: string, nullable: false}
+      - {name: product_id, type: string, nullable: false}
+      - {name: customer_id, type: string, nullable: false}
+      - {name: order_date, type: date, nullable: false}
+      - {name: order_status, type: string, nullable: false}
+      - {name: currency, type: string, nullable: false}
+      - {name: quantity, type: int, nullable: false}
+      - {name: unit_price, type: "decimal(12,2)", nullable: false}
+      - {name: discount_amount, type: "decimal(12,2)", nullable: false}
+      - {name: line_total, type: "decimal(12,2)", nullable: false}
+
+  fct_payments:
+    version: 1.0.0
+    role: fact
+    built_from: payments
+    description: One row per payment attempt, in every status, with its payment date.
+    grain: [payment_id]
+    relationships:
+      - order_id -> fct_orders.order_id
+      - payment_date -> dim_date.calendar_date
+    columns:
+      - {name: payment_id, type: string, nullable: false}
+      - {name: order_id, type: string, nullable: false}
+      - {name: payment_date, type: date, nullable: false}
+      - {name: payment_timestamp, type: timestamp, nullable: false}
+      - {name: payment_method, type: string, nullable: false}
+      - {name: payment_status, type: string, nullable: false}
+      - {name: currency, type: string, nullable: false}
+      - {name: payment_amount, type: "decimal(12,2)", nullable: false}
+
+  fct_shipments:
+    version: 1.0.0
+    role: fact
+    built_from: shipments
+    description: >-
+      One row per shipment, with its shipment date and, once delivered, the hours from shipment to delivery
+      (delivery_hours, NULL without a delivery time).
+    grain: [shipment_id]
+    relationships:
+      - order_id -> fct_orders.order_id
+      - shipment_date -> dim_date.calendar_date
+    columns:
+      - {name: shipment_id, type: string, nullable: false}
+      - {name: order_id, type: string, nullable: false}
+      - {name: shipment_date, type: date, nullable: false}
+      - {name: shipment_timestamp, type: timestamp, nullable: false}
+      - {name: delivery_timestamp, type: timestamp, nullable: true}
+      - {name: delivery_hours, type: double, nullable: true}
+      - {name: shipment_status, type: string, nullable: false}
+      - {name: carrier, type: string, nullable: false}
+      - {name: shipping_country, type: string, nullable: false}

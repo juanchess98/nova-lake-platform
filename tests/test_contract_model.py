@@ -198,3 +198,55 @@ def test_added_cases_and_reworded_descriptions_need_no_bump():
     case["description"] = "Reworded."
     case["expected"].reverse()
     assert parse_definition(document)[1] == DEFINITIONS["daily_revenue"]
+
+
+# ADR-022: the dimensional model in the contract.
+
+
+def test_model_relationships_follow_the_entity_foreign_keys():
+    # Each entity foreign key appears between the model tables built from the two entities.
+    contract = load_contract()
+    for entity, dataset in contract.entities.items():
+        table = contract.model_table_built_from(entity)
+        assert table is not None, f"no model table is built from {entity}"
+        relationships = {(key.column, key.entity, key.ref_column) for key in table.foreign_keys}
+        for key in dataset.foreign_keys:
+            referenced = contract.model_table_built_from(key.entity)
+            assert (key.column, referenced.name, key.ref_column) in relationships, (table.name, key)
+
+
+def test_model_relationships_point_at_model_keys_and_facts_reach_the_calendar():
+    model = load_contract().model
+    for name, table in model.items():
+        assert table.role in ("fact", "dimension")
+        for key in table.foreign_keys:
+            assert key.entity in model and model[key.entity].key == (key.ref_column,), (name, key)
+            assert key.column in table.schema, (name, key)
+        if table.role == "fact":
+            assert any(key.entity == "dim_date" for key in table.foreign_keys), name
+        else:
+            assert table.foreign_keys == (), f"{name}: dimensions reference nothing (a star, not a snowflake)"
+
+
+def test_model_changes_are_versioned_like_products():
+    dropped = contract_with(lambda d: d["model"]["fct_orders"]["columns"].pop())
+    assert any(v.startswith("fct_orders: breaking change") for v in version_violations(load_contract(), dropped))
+    unlinked = contract_with(lambda d: d["model"]["fct_payments"]["relationships"].pop())
+    assert any(v.startswith("fct_payments: additive change") for v in version_violations(load_contract(), unlinked))
+    regrouped = contract_with(lambda d: d["model"]["dim_date"].update(role="fact"))
+    assert any(v.startswith("dim_date: breaking change") for v in version_violations(load_contract(), regrouped))
+
+
+def test_model_definitions_change_only_with_a_major_bump():
+    case = "delivery_hours_only_once_delivered"
+    changed = definitions_with(lambda d: d["fct_shipments"][case]["expected"][0].update(delivery_hours="26"))
+
+    violations = definition_violations(load_contract(), load_contract(), DEFINITIONS, changed)
+    assert len(violations) == 1 and violations[0].startswith("fct_shipments: pinned meaning changed")
+    major = contract_with(lambda d: d["model"]["fct_shipments"].update(version="2.0.0"))
+    assert definition_violations(load_contract(), major, DEFINITIONS, changed) == []
+
+
+def test_a_model_table_needs_a_valid_role():
+    with pytest.raises(ValueError, match="role"):
+        contract_with(lambda d: d["model"]["dim_date"].update(role="bridge"))

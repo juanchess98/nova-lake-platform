@@ -9,6 +9,7 @@ from pyspark.sql import functions as F
 from core.config import (
     ICEBERG_CATALOG,
     MEDALLION_LAYERS,
+    MODEL_NAMESPACE,
     QUARANTINE_NAMESPACE,
     raw_file_path,
     spark_runtime_config,
@@ -17,7 +18,7 @@ from core.contracts import load_contract
 
 LOGGER_NAME = "novalake.jobs"
 ICEBERG_FORMAT_VERSION = "2"
-NAMESPACES = (*MEDALLION_LAYERS, QUARANTINE_NAMESPACE)
+NAMESPACES = (*MEDALLION_LAYERS, QUARANTINE_NAMESPACE, MODEL_NAMESPACE)
 
 
 def get_logger(name: str = LOGGER_NAME) -> logging.Logger:
