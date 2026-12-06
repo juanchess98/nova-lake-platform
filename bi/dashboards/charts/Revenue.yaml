@@ -1,0 +1,24 @@
+slice_name: Revenue
+description: null
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  datasource: 3__table
+  adhoc_filters: []
+  time_range: No filter
+  metric: revenue
+  header_font_size: 0.4
+  subheader_font_size: 0.15
+  annotation_layers: []
+query_context: '{"datasource": {"id": 3, "type": "table"}, "force": false, "form_data":
+  {"viz_type": "big_number_total", "datasource": "3__table", "adhoc_filters": [],
+  "time_range": "No filter", "metric": "revenue", "header_font_size": 0.4, "subheader_font_size":
+  0.15}, "queries": [{"filters": [], "extras": {"having": "", "where": ""}, "time_range":
+  "No filter", "columns": [], "metrics": ["revenue"], "row_limit": 1}], "result_format":
+  "json", "result_type": "full"}'
+cache_timeout: null
+uuid: eafaa51f-51c2-4e47-bf71-637f33905c40
+version: 1.0.0
+dataset_uuid: bb4d1522-b1d0-4cfa-95df-08b9b78f39b8

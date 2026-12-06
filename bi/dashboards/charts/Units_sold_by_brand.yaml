@@ -1,0 +1,33 @@
+slice_name: Units sold by brand
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  datasource: 2__table
+  adhoc_filters: []
+  time_range: No filter
+  x_axis: brand
+  metrics:
+  - units_sold
+  groupby: []
+  row_limit: 15
+  x_axis_sort: units_sold
+  x_axis_sort_asc: false
+  show_legend: false
+  y_axis_format: SMART_NUMBER
+  orientation: vertical
+  annotation_layers: []
+query_context: '{"datasource": {"id": 2, "type": "table"}, "force": false, "form_data":
+  {"viz_type": "echarts_timeseries_bar", "datasource": "2__table", "adhoc_filters":
+  [], "time_range": "No filter", "x_axis": "brand", "metrics": ["units_sold"], "groupby":
+  [], "row_limit": 15, "x_axis_sort": "units_sold", "x_axis_sort_asc": false, "show_legend":
+  false, "y_axis_format": "SMART_NUMBER", "orientation": "vertical"}, "queries": [{"filters":
+  [], "extras": {"having": "", "where": ""}, "time_range": "No filter", "columns":
+  ["brand"], "metrics": ["units_sold"], "orderby": [["units_sold", false]], "row_limit":
+  15}], "result_format": "json", "result_type": "full"}'
+cache_timeout: null
+uuid: 4422cabd-3c88-4ad7-bc76-9de0836976a6
+version: 1.0.0
+dataset_uuid: 7dca9fdd-4d12-43fd-a166-dd9b18041c3a

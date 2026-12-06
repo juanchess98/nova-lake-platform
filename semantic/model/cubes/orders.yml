@@ -1,0 +1,54 @@
+# Semantic model (ADR-022): one cube per dimensional model table, its joins from the contract relationships,
+# and the governed measures. A measure's meaning is the data owner's (L3): changing what it computes needs a
+# major version bump in its meta. semantic/reconciliation.yaml compares the measures with the Gold products.
+cubes:
+  - name: orders
+    sql_table: novalake.model.fct_orders
+    description: Orders in every status (fct_orders). Revenue measures count completed orders only.
+    refresh_key:
+      sql: SELECT max(_processed_timestamp) FROM novalake.model.fct_orders
+
+    joins:
+      - name: customers
+        relationship: many_to_one
+        sql: "{CUBE}.customer_id = {customers}.customer_id"
+      - name: dates
+        relationship: many_to_one
+        sql: "{CUBE}.order_date = {dates}.calendar_date"
+
+    measures:
+      - name: revenue
+        type: sum
+        sql: total_amount
+        description: Sum of total_amount of completed orders, in the order currency (never converted).
+        filters:
+          - sql: "{CUBE}.order_status = 'completed'"
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+      - name: order_count
+        type: count
+        description: Number of completed orders.
+        filters:
+          - sql: "{CUBE}.order_status = 'completed'"
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+      - name: avg_order_value
+        type: avg
+        sql: total_amount
+        description: Average total_amount of completed orders (not revenue divided by all orders).
+        filters:
+          - sql: "{CUBE}.order_status = 'completed'"
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+    dimensions:
+      - {name: order_id, sql: order_id, type: string, primary_key: true, public: true}
+      - {name: customer_id, sql: customer_id, type: string}
+      - {name: order_date, sql: order_date, type: time}
+      - {name: order_timestamp, sql: order_timestamp, type: time}
+      - {name: order_status, sql: order_status, type: string}
+      - {name: currency, sql: currency, type: string}
+      - {name: payment_method, sql: payment_method, type: string}
+      - {name: subtotal_amount, sql: subtotal_amount, type: number}
+      - {name: tax_amount, sql: tax_amount, type: number}
+      - {name: shipping_amount, sql: shipping_amount, type: number}
+      - {name: total_amount, sql: total_amount, type: number}

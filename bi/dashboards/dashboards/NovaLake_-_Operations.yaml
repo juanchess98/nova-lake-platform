@@ -1,0 +1,195 @@
+dashboard_title: NovaLake - Operations
+description: null
+css: null
+slug: novalake-operations
+certified_by: null
+certification_details: null
+published: true
+uuid: 6ca65170-c8ef-49f4-9658-daa70cd1686c
+position:
+  DASHBOARD_VERSION_KEY: v2
+  ROOT_ID:
+    type: ROOT
+    id: ROOT_ID
+    children:
+    - GRID_ID
+  GRID_ID:
+    type: GRID
+    id: GRID_ID
+    children:
+    - ROW-novalake-operations-1
+    - ROW-novalake-operations-2
+    - ROW-novalake-operations-3
+    parents:
+    - ROOT_ID
+  HEADER_ID:
+    id: HEADER_ID
+    type: HEADER
+    meta:
+      text: NovaLake - Operations
+  ROW-novalake-operations-1:
+    type: ROW
+    id: ROW-novalake-operations-1
+    children:
+    - CHART-novalake-operations-12
+    - CHART-novalake-operations-13
+    - CHART-novalake-operations-14
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-novalake-operations-12:
+    type: CHART
+    id: CHART-novalake-operations-12
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-operations-1
+    meta:
+      chartId: 8
+      width: 4
+      height: 25
+      sliceName: Payment success rate
+      uuid: b18907e4-f62c-487c-ab13-be12eb5031e8
+  CHART-novalake-operations-13:
+    type: CHART
+    id: CHART-novalake-operations-13
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-operations-1
+    meta:
+      chartId: 5
+      width: 4
+      height: 25
+      sliceName: Delivery rate
+      uuid: 7e5cedaa-1480-4238-ad72-bab4d63842df
+  CHART-novalake-operations-14:
+    type: CHART
+    id: CHART-novalake-operations-14
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-operations-1
+    meta:
+      chartId: 1
+      width: 4
+      height: 25
+      sliceName: Average delivery hours
+      uuid: 45210379-0ce0-48f6-a5f9-0adbabb8ab64
+  ROW-novalake-operations-2:
+    type: ROW
+    id: ROW-novalake-operations-2
+    children:
+    - CHART-novalake-operations-15
+    - CHART-novalake-operations-16
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-novalake-operations-15:
+    type: CHART
+    id: CHART-novalake-operations-15
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-operations-2
+    meta:
+      chartId: 9
+      width: 6
+      height: 50
+      sliceName: Payment success rate by method
+      uuid: 0a9336de-59b8-4777-a4ae-52db6dee7317
+  CHART-novalake-operations-16:
+    type: CHART
+    id: CHART-novalake-operations-16
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-operations-2
+    meta:
+      chartId: 10
+      width: 6
+      height: 50
+      sliceName: Payment success rate by month
+      uuid: 9b457fd6-b4b7-4dce-8c54-9b8d3c26bc4f
+  ROW-novalake-operations-3:
+    type: ROW
+    id: ROW-novalake-operations-3
+    children:
+    - CHART-novalake-operations-17
+    - CHART-novalake-operations-18
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-novalake-operations-17:
+    type: CHART
+    id: CHART-novalake-operations-17
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-operations-3
+    meta:
+      chartId: 6
+      width: 6
+      height: 50
+      sliceName: Delivery rate by carrier
+      uuid: 92d6b03d-8be6-4ad2-958b-a23efc9be33a
+  CHART-novalake-operations-18:
+    type: CHART
+    id: CHART-novalake-operations-18
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-novalake-operations-3
+    meta:
+      chartId: 2
+      width: 6
+      height: 50
+      sliceName: Average delivery hours by country
+      uuid: f41efb9d-b711-42b9-8d3a-608deb2e98e9
+metadata:
+  native_filter_configuration:
+  - id: NATIVE_FILTER-date
+    name: Date
+    filterType: filter_time
+    type: NATIVE_FILTER
+    controlValues:
+      enableEmptyFilter: false
+      multiSelect: true
+      searchAllOptions: false
+      inverseSelection: false
+    targets:
+    - {}
+    defaultDataMask:
+      extraFormData: {}
+      filterState: {}
+      ownState: {}
+    cascadeParentIds: []
+    scope:
+      rootPath:
+      - ROOT_ID
+      excluded: []
+    description: ''
+  color_scheme: supersetColors
+  refresh_frequency: 0
+  cross_filters_enabled: true
+  expanded_slices: {}
+  timed_refresh_immune_slices: []
+  label_colors: {}
+  shared_label_colors: []
+  map_label_colors: {}
+  color_scheme_domain: []
+theme_uuid: null
+version: 1.0.0

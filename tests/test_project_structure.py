@@ -47,6 +47,9 @@ def test_job_runner_scripts_exist() -> None:
     assert Path("scripts/sql_shell.ps1").exists(), "PowerShell SQL shell script is missing."
     assert Path("scripts/duck_query.sh").exists(), "Bash DuckDB query script is missing."
     assert Path("scripts/duck_query.ps1").exists(), "PowerShell DuckDB query script is missing."
+    for name in ("bi_health", "export_dashboards"):
+        assert Path(f"scripts/{name}.sh").exists(), f"Bash {name} script is missing."
+        assert Path(f"scripts/{name}.ps1").exists(), f"PowerShell {name} script is missing."
     assert Path("scripts/start_notebook_lab.sh").exists(), "Notebook lab startup script is missing."
 
 

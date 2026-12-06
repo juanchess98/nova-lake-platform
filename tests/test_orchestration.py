@@ -22,6 +22,7 @@ from core.pipeline import ENTITIES, JOBS, tables  # noqa: E402
 from core.quality import ERROR  # noqa: E402
 from orchestration.assets import (  # noqa: E402
     PUBLISH_KEY,
+    SEMANTIC_RECONCILIATION_KEY,
     WORKSPACE_TAG,
     ensure_publishable,
     run_env,
@@ -39,7 +40,7 @@ def asset_graph():
 def test_assets_cover_registry_tables_and_raw_sources(asset_graph):
     expected = {AssetKey([table.layer, table.name]) for table in tables()}
     expected |= {AssetKey(["raw", entity]) for entity in ENTITIES}
-    expected.add(PUBLISH_KEY)
+    expected |= {PUBLISH_KEY, SEMANTIC_RECONCILIATION_KEY}
 
     assert set(asset_graph.get_all_asset_keys()) == expected
 
@@ -67,7 +68,9 @@ def test_checks_are_declared_and_error_checks_block(asset_graph):
 def test_pipeline_job_builds_every_registry_job():
     job = defs.resolve_job_def(PIPELINE_JOB_NAME)
 
-    assert {node.name for node in job.graph.node_defs} == {spec.name for spec in JOBS} | {"catalog__main"}
+    assert {node.name for node in job.graph.node_defs} == (
+        {spec.name for spec in JOBS} | {"catalog__main", "semantic__reconciliation"}
+    )
 
 
 def test_publish_waits_for_every_table(asset_graph):
@@ -75,7 +78,8 @@ def test_publish_waits_for_every_table(asset_graph):
     publish = asset_graph.get(PUBLISH_KEY)
 
     assert set(publish.parent_keys) == {AssetKey([table.layer, table.name]) for table in tables()}
-    assert not publish.child_keys
+    # Module 10: only the semantic reconciliation follows the publish; it reads main and changes nothing.
+    assert set(publish.child_keys) == {SEMANTIC_RECONCILIATION_KEY}
 
 
 def test_run_jobs_write_to_the_run_branch_not_main():

@@ -1,0 +1,27 @@
+slice_name: Orders by customer segment
+description: null
+certified_by: null
+certification_details: null
+viz_type: pie
+params:
+  viz_type: pie
+  datasource: 3__table
+  adhoc_filters: []
+  time_range: No filter
+  groupby:
+  - customer_segment
+  metric: order_count
+  show_labels: true
+  label_type: key_percent
+  annotation_layers: []
+query_context: '{"datasource": {"id": 3, "type": "table"}, "force": false, "form_data":
+  {"viz_type": "pie", "datasource": "3__table", "adhoc_filters": [], "time_range":
+  "No filter", "groupby": ["customer_segment"], "metric": "order_count", "show_labels":
+  true, "label_type": "key_percent"}, "queries": [{"filters": [], "extras": {"having":
+  "", "where": ""}, "time_range": "No filter", "columns": ["customer_segment"], "metrics":
+  ["order_count"], "orderby": [["order_count", false]], "row_limit": 100}], "result_format":
+  "json", "result_type": "full"}'
+cache_timeout: null
+uuid: 90e5f10c-894d-4e41-bf4c-b254869c6cc9
+version: 1.0.0
+dataset_uuid: bb4d1522-b1d0-4cfa-95df-08b9b78f39b8

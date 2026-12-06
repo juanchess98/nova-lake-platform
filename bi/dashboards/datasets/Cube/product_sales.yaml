@@ -1,0 +1,259 @@
+table_name: product_sales
+main_dttm_col: order_date
+currency_code_column: null
+description: Cube view product_sales (semantic/model/views/bi.yml). Metrics are the
+  governed measures.
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: db
+schema: public
+sql: null
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+folders: null
+uuid: 7dca9fdd-4d12-43fd-a166-dd9b18041c3a
+metrics:
+- metric_name: order_count
+  verbose_name: Orders
+  metric_type: null
+  expression: MEASURE(order_count)
+  description: Distinct completed orders with at least one of the lines counted.
+  d3format: null
+  currency: null
+  extra:
+    certification:
+      certified_by: team:novalake-platform
+      details: 'Governed measure from semantic/model (ADR-022): always MEASURE(),
+        never another aggregate.'
+  warning_text: null
+- metric_name: product_revenue
+  verbose_name: Product revenue
+  metric_type: null
+  expression: MEASURE(product_revenue)
+  description: Sum of line_total on lines of completed orders.
+  d3format: null
+  currency: null
+  extra:
+    certification:
+      certified_by: team:novalake-platform
+      details: 'Governed measure from semantic/model (ADR-022): always MEASURE(),
+        never another aggregate.'
+  warning_text: null
+- metric_name: units_sold
+  verbose_name: Units sold
+  metric_type: null
+  expression: MEASURE(units_sold)
+  description: Units on lines of completed orders.
+  d3format: null
+  currency: null
+  extra:
+    certification:
+      certified_by: team:novalake-platform
+      details: 'Governed measure from semantic/model (ADR-022): always MEASURE(),
+        never another aggregate.'
+  warning_text: null
+columns:
+- column_name: order_count
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: BIGINT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: Number of distinct completed orders with at least one of the lines
+    counted.
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: product_revenue
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: Sum of line_total on lines of completed orders, in the order currency.
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: units_sold
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: Units on lines of completed orders.
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: __user
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Virtual column for security context switching
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: __cubeJoinField
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: Virtual column for joining cubes
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: order_date
+  verbose_name: null
+  is_dttm: true
+  is_active: true
+  type: TIMESTAMP WITHOUT TIME ZONE
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: '%Y-%m-%d'
+  extra: null
+- column_name: quarter
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: year
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NUMERIC
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: product_name
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: month_name
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: product_id
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: subcategory
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: brand
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: category
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+- column_name: currency
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: TEXT
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: null
+version: 1.0.0
+database_uuid: c8e01502-3f84-468b-bd01-24335685e1c2

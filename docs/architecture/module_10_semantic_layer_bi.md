@@ -1,6 +1,6 @@
 # Module 10 - Semantic Layer and BI (Plan)
 
-Status: in progress; phase 0 (spike) and phase 1 (dimensional model) done. Rationale and alternatives: ADR-022 in `docs/decisions.md` (accepted), with the spike results in its addendum.
+Status: in progress; phases 0 (spike), 1 (dimensional model), and 2 (semantic layer) done. Rationale and alternatives: ADR-022 in `docs/decisions.md` (accepted), with the spike results in its addendum.
 
 Module 10 gives the platform what Microsoft Fabric, Databricks, and Snowflake call a semantic model: measures defined once, over a dimensional model, served to BI tools and agents alike. Three tiers keep the model separate from the tools that serve it:
 
@@ -95,6 +95,12 @@ Done when: the pipeline publishes the model on `main`, and the tests and checks 
 
 Done when: every measure reconciles with Gold on `main`.
 
+Result:
+- `infra/cube/Dockerfile` (Cube 1.8.37 with the DuckDB extensions installed at build time) and the `cube` service: production mode, cache and queue in memory, `semantic/` mounted read-only, REST on 127.0.0.1:4000 and the SQL API on 127.0.0.1:15432.
+- `semantic/model/cubes/*.yml`: seven cubes (`orders`, `order_items`, `payments`, `shipments`, `customers`, `products`, `dates`) and the measures of the table above, plus the counts that rates are made of (`attempt_count`, `success_count`, `shipment_count`, `delivered_count`, `order_items.order_count`, `customer_count`, `product_count`).
+- `semantic/reconciliation.yaml` and the `semantic/reconciliation` asset (group `semantic`, in `novalake_pipeline` only, after `catalog/main`). It reconciles all six Gold products on their grain: every Gold row, every value (exact, or within half of Gold's last rounded decimal).
+- No pre-aggregations yet: every query reads `main` through DuckDB in well under a second at this volume, so there is no Cube Store and nothing to refresh. Each cube's refresh key is the max `_processed_timestamp` of its table, which changes with every publish, so Cube's cache never serves data from before it. Pre-aggregations, and Cube Store with them, come when dashboards need them.
+
 ### Phase 3 - BI with Superset
 
 - Compose: `superset` (and its worker if needed), with its metadata in a `superset` database in the existing Postgres. Its only database connection is Cube's SQL API.
@@ -105,6 +111,13 @@ Done when: every measure reconciles with Gold on `main`.
 - A health check in `lab_health` (or its successor) for Cube and Superset.
 
 Done when: the dashboards load from a fresh stack and show the published data.
+
+Result:
+- `semantic/model/views/bi.yml`: four Cube views, one table of the SQL API each, because a Superset dataset is one table. `sales` (orders with customer and calendar attributes), `product_sales` (order lines with product and calendar attributes), `payment_attempts`, and `shipment_operations`. Views add no measures; `core.semantic.load_views` checks their join paths and members against the cubes.
+- `infra/superset/` (Superset 6.1.0 plus `psycopg2-binary`) and the `superset` service on 127.0.0.1:8088: one web process, no worker or Redis (charts query Cube synchronously, and Cube caches), metadata in the `superset` Postgres database, created at start like Dagster's and Marquez's.
+- `bi/dashboards/`: the exported bundle (one database "Cube", four datasets on the views, 18 charts, three dashboards with native filters). Every dataset metric is a certified `MEASURE(<measure>)`; there are no ad hoc metrics, calculated columns, or custom SQL datasets (`tests/test_bi_dashboards.py`). At every start the bootstrap imports the bundle and overwrites what an earlier import created, so the repository is the source of truth: a dashboard changed in the UI is kept by exporting it (`scripts/export_dashboards`) and reviewing the diff. The Cube password is not in the bundle; the import takes it from `.env`.
+- `scripts/bi_health`: Cube ready, Superset healthy, and every chart of every dashboard returns rows. It replaces the planned `lab_health` extension, since the lab profile is optional.
+- Verified from a fresh `superset` database: the import at start, the health check (18 of 18 charts), and an export that reproduces the bundle without a diff.
 
 ### Phase 4 - Agents
 

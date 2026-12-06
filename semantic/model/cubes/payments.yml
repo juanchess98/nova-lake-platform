@@ -1,0 +1,43 @@
+cubes:
+  - name: payments
+    sql_table: novalake.model.fct_payments
+    description: Payment attempts in every status (fct_payments).
+    refresh_key:
+      sql: SELECT max(_processed_timestamp) FROM novalake.model.fct_payments
+
+    joins:
+      - name: orders
+        relationship: many_to_one
+        sql: "{CUBE}.order_id = {orders}.order_id"
+      - name: dates
+        relationship: many_to_one
+        sql: "{CUBE}.payment_date = {dates}.calendar_date"
+
+    measures:
+      - name: attempt_count
+        type: count
+        description: Number of payment attempts, paid, pending, or failed.
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+      - name: success_count
+        type: count
+        description: Number of paid payment attempts.
+        filters:
+          - sql: "{CUBE}.payment_status = 'paid'"
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+      - name: payment_success_rate
+        type: number
+        sql: "1.0 * {success_count} / NULLIF({attempt_count}, 0)"
+        description: Paid attempts divided by all attempts (0 to 1).
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+    dimensions:
+      - {name: payment_id, sql: payment_id, type: string, primary_key: true, public: true}
+      - {name: order_id, sql: order_id, type: string}
+      - {name: payment_date, sql: payment_date, type: time}
+      - {name: payment_timestamp, sql: payment_timestamp, type: time}
+      - {name: payment_method, sql: payment_method, type: string}
+      - {name: payment_status, sql: payment_status, type: string}
+      - {name: currency, sql: currency, type: string}
+      - {name: payment_amount, sql: payment_amount, type: number}

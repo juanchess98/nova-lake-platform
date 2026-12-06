@@ -277,6 +277,57 @@ services:
       - ../:/opt/novalake:ro
     working_dir: /opt/novalake
 
+  # Module 10 (ADR-022): Cube, the semantic layer. Measures are defined once in semantic/model and served over
+  # REST (:4000, agents and the reconciliation asset) and the Postgres protocol (:15432, BI tools). It reads
+  # the Iceberg tables of main through DuckDB, read-only. No pre-aggregations yet, so no Cube Store: the cache
+  # and queue live in memory, and each cube's refresh key follows the published state.
+  cube:
+    build:
+      context: ./cube
+    image: novalake/cube:1.8.37
+    container_name: novalake-cube
+    env_file:
+      - ../.env
+    depends_on:
+      - nessie
+      - minio-init
+    environment:
+      CUBEJS_DB_TYPE: duckdb
+      CUBEJS_DB_DUCKDB_EXTENSIONS: avro,httpfs,iceberg
+      CUBEJS_DEV_MODE: "false"
+      CUBEJS_CACHE_AND_QUEUE_DRIVER: memory
+      CUBEJS_API_SECRET: ${NOVALAKE_CUBE_API_SECRET:-novalake-local-cube-secret}
+      CUBEJS_PG_SQL_PORT: "15432"
+      CUBEJS_SQL_USER: ${NOVALAKE_CUBE_SQL_USER:-novalake}
+      CUBEJS_SQL_PASSWORD: ${NOVALAKE_CUBE_SQL_PASSWORD:-novalake_local_cube_password}
+      CUBEJS_TELEMETRY: "false"
+    ports:
+      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:15432:15432"
+    volumes:
+      # Read-only: the data model and its configuration are code, reviewed like the contract.
+      - ../semantic:/cube/conf:ro
+
+  # Module 10 (ADR-022): Apache Superset, the BI layer (http://localhost:8088). Its only data connection is Cube's
+  # SQL API, so every chart uses the governed measures. Its metadata lives in the superset database of the
+  # NovaLake Postgres; the reference dashboards are imported from bi/dashboards at every start.
+  superset:
+    build:
+      context: ./superset
+    image: novalake/superset:6.1.0
+    container_name: novalake-superset
+    env_file:
+      - ../.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cube:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8088:8088"
+    volumes:
+      - ../bi:/opt/novalake-bi:ro
+
   # Module 8 (ADR-019): change data capture. Kafka in KRaft mode (no ZooKeeper), Debezium on Kafka Connect
   # reading the ops schema's WAL, one compacted topic per table (novalake.ops.<entity>).
   kafka:

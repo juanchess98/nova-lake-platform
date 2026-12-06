@@ -1,0 +1,84 @@
+# Reconciliation of the semantic layer with the Gold data products (ADR-022, Module 10).
+#
+# After every publish, the semantic/reconciliation Dagster asset asks Cube for each check's query on main and
+# compares the answer with the Gold product, row by row on the product's grain. A missing row on either side,
+# or a value that differs, fails the asset: a measure cannot drift from the product it reconciles with.
+#
+# - columns: Gold column -> Cube member. Key columns are dimensions (".day" makes a daily time dimension);
+#   the others are measures.
+# - keys: the Gold columns that identify a row (the product's grain).
+# - filters: Cube filters that keep the same groups as the product (Gold drops groups without a completed order).
+# - tolerance: the largest accepted difference for a column Gold rounds (half of its last decimal); others are exact.
+# - gold_rows_only: compare only the rows Gold has (top_products keeps the top 100 products).
+checks:
+  - product: daily_revenue
+    columns:
+      order_date: orders.order_date.day
+      currency: orders.currency
+      daily_revenue: orders.revenue
+      order_count: orders.order_count
+      avg_order_value: orders.avg_order_value
+    keys: [order_date, currency]
+    filters:
+      - {member: orders.order_status, operator: equals, values: [completed]}
+    tolerance: {avg_order_value: 0.005}
+
+  - product: sales_by_country
+    columns:
+      order_date: orders.order_date.day
+      country: customers.country
+      currency: orders.currency
+      gross_revenue: orders.revenue
+      order_count: orders.order_count
+      avg_order_value: orders.avg_order_value
+    keys: [order_date, country, currency]
+    filters:
+      - {member: orders.order_status, operator: equals, values: [completed]}
+    tolerance: {avg_order_value: 0.005}
+
+  - product: customer_revenue
+    columns:
+      customer_id: orders.customer_id
+      currency: orders.currency
+      lifetime_revenue: orders.revenue
+      completed_orders: orders.order_count
+      avg_order_value: orders.avg_order_value
+    keys: [customer_id, currency]
+    filters:
+      - {member: orders.order_status, operator: equals, values: [completed]}
+    tolerance: {avg_order_value: 0.005}
+
+  - product: top_products
+    columns:
+      product_id: order_items.product_id
+      currency: order_items.currency
+      units_sold: order_items.units_sold
+      product_revenue: order_items.product_revenue
+      orders_count: order_items.order_count
+    keys: [product_id, currency]
+    filters:
+      - {member: order_items.order_status, operator: equals, values: [completed]}
+    gold_rows_only: true
+
+  - product: payment_success_rate
+    columns:
+      payment_date: payments.payment_date.day
+      payment_method: payments.payment_method
+      currency: payments.currency
+      attempt_count: payments.attempt_count
+      success_count: payments.success_count
+      success_rate: payments.payment_success_rate
+    keys: [payment_date, payment_method, currency]
+    tolerance: {success_rate: 0.00005}
+
+  - product: shipment_delivery_summary
+    columns:
+      shipment_date: shipments.shipment_date.day
+      shipping_country: shipments.shipping_country
+      carrier: shipments.carrier
+      shipment_count: shipments.shipment_count
+      delivered_count: shipments.delivered_count
+      delivery_rate: shipments.delivery_rate
+      avg_delivery_hours: shipments.avg_delivery_hours
+    keys: [shipment_date, shipping_country, carrier]
+    tolerance: {delivery_rate: 0.00005, avg_delivery_hours: 0.005}
