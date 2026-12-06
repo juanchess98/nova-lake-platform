@@ -878,9 +878,8 @@ After Module 9, developers and agents both change the platform. The rules they f
 
 ## ADR-022: A Semantic Layer and BI: a Dimensional Model, Cube, and Apache Superset
 
-- Status: Proposed
+- Status: Accepted (2026-12-05, after the Module 10 spike; see "Addendum: Spike Results")
 - Date: 2026-12-04
-- Becomes Accepted after the Module 10 spike (see "Open Questions"), with the results recorded in an addendum.
 
 ### Context
 
@@ -964,3 +963,25 @@ Add a semantic layer and a BI layer in Module 10, in three tiers that keep the m
   - Two more definition formats to learn: Cube's data model, and Superset's dashboard exports.
   - Measures in Cube and logic in Spark jobs can drift. The reconciliation checks against Gold, and the tests that compare Cube's joins with the contract's relationships, are what keep them aligned.
   - The data source depends on the spike: a snapshot copy if Cube cannot read Iceberg through DuckDB.
+
+### Addendum: Spike Results (Module 10, Phase 0)
+
+Date: 2026-12-05. A throwaway setup on the running stack: `cubejs/cube:latest` (Cube 1.8.37, DuckDB 1.5.6 through `@duckdb/node-api`) and `apache/superset:latest` (Superset 6.1.0), on the Compose network, with one cube over `silver.orders` and one over `gold.daily_revenue`. Nothing was committed except this addendum.
+
+1. **Cube reads the Iceberg tables of `main` through DuckDB: yes, with no snapshot.**
+   - The DuckDB driver has no init SQL variable, but `cube.js` can return driver options: `driverFactory: () => ({ type: "duckdb", initSql })`. `initSql` holds the two statements of `core/duck.py`: the MinIO secret and the read-only `ATTACH`. Both apply to the whole DuckDB instance, so every connection the driver opens sees the catalog.
+   - The extensions come from `CUBEJS_DB_DUCKDB_EXTENSIONS=avro,httpfs,iceberg`. `avro` must be listed: the iceberg extension otherwise auto-installs it after `httpfs` is loaded, and that download fails on the image's CA certificates. Cube downloads the extensions at start, so the phase 2 image installs them at build time (like `infra/spark/Dockerfile` does for Python).
+   - The `ATTACH` endpoint is the catalog root (`http://nessie:19120/iceberg`), not `<root>/main` as in `core/duck.py`. DuckDB 1.5.6 appends the prefix from Nessie's config (`main|novalake`) to the endpoint, so a ref in the path is doubled and every table lookup returns 404, surfacing as an empty `Invalid Configuration Error`. With the root endpoint it reads the default branch, `main`, and cannot be pointed at a run branch: the "main only" rule holds by construction. The Python path (DuckDB 2.0.1) keeps its endpoint.
+   - The answers match the Python path and Gold: 15100 Silver orders, 1156 `daily_revenue` rows, and `revenue` computed from `silver.orders` (22334347.96 USD, 11806 completed orders) equals the sum of `gold.daily_revenue`.
+2. **Superset builds charts through Cube's SQL API: yes.**
+   - The `apache/superset` image has no Postgres driver: `psycopg2-binary` is added (a derived image in phase 3). With it, Superset lists the cubes as tables of schema `public` and creates datasets from them.
+   - Every chart query ran: grouped bars, a big number, a monthly time series with a time range filter (`DATE_TRUNC`, `TO_TIMESTAMP`), a drill-down with `==` and `IN` filters ordered by a measure, and a table of rows. Metrics written as `MEASURE(<measure>)` return the governed measure; filtering `order_status IN ('completed', 'pending')` still returns only completed revenue, because the measure's own filter applies.
+   - **Finding:** Cube's SQL API also accepts any aggregate over a measure and applies it to the measure's column, not to the measure. `SUM(avg_order_value)` returns 22334347.96 (revenue) and `AVG(revenue)` returns the average order value. A chart built with the wrong aggregate shows a plausible, wrong number. Phase 3 therefore defines each dataset's metrics as `MEASURE(<measure>)`, certified, and the reference dashboards use only those; phase 2 adds a test that every measure in the reconciliation checks is queried with `MEASURE`.
+3. **Footprint: small.** Idle after the queries: Cube (API and its embedded Cube Store) 203 MiB, Superset (one web process, no worker, no cache) 256 MiB, next to about 3.3 GiB for the running stack. Cube starts in under 10 seconds. Images: 1.5 GB (Cube) and 1.3 GB (Superset). No optional profile is needed for memory; the BI services may still get one for start time. Pre-aggregations and a Superset worker were not measured: phase 2 and phase 3.
+4. **Licenses.**
+   - Cube: the repository's default license is Apache 2.0, with some packages under MIT; the DuckDB driver and Cube Store declare Apache 2.0.
+   - Apache Superset: Apache 2.0.
+
+Changes to the decision:
+- "Official images" becomes thin images derived from the official ones: Cube with the DuckDB extensions installed at build time, and Superset with `psycopg2-binary`. They run no platform Python code, so they stay outside `infra/spark/Dockerfile`.
+- The snapshot fallback is not needed.

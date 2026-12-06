@@ -1,6 +1,6 @@
 # Module 10 - Semantic Layer and BI (Plan)
 
-Status: planned. Rationale and alternatives: ADR-022 in `docs/decisions.md` (proposed; accepted after the spike in phase 0).
+Status: planned; phase 0 (spike) done. Rationale and alternatives: ADR-022 in `docs/decisions.md` (accepted), with the spike results in its addendum.
 
 Module 10 gives the platform what Microsoft Fabric, Databricks, and Snowflake call a semantic model: measures defined once, over a dimensional model, served to BI tools and agents alike. Three tiers keep the model separate from the tools that serve it:
 
@@ -72,6 +72,8 @@ Answer the ADR's open questions with a throwaway setup (Cube and Superset in Com
 
 Done when: the answers and the chosen data source path are recorded as an addendum to ADR-022, and it is accepted or rejected.
 
+Result (2026-12-05): Cube reads Iceberg on `main` directly through DuckDB (no snapshot), with the catalog root as the `ATTACH` endpoint; Superset runs every reference chart type through Cube's SQL API; Cube and Superset add about 0.5 GiB idle; both are Apache 2.0. Phases 2 and 3 use thin derived images (DuckDB extensions baked into Cube, `psycopg2-binary` in Superset), and dataset metrics are `MEASURE(...)` only, because Cube's SQL API applies other aggregates to a measure's column. Details: the ADR-022 addendum.
+
 ### Phase 1 - Dimensional model
 
 - Contract: the `model` section (seven tables, roles, relationships, versions, owners), and the `novalake.model` namespace.
@@ -130,7 +132,8 @@ Done when: the baseline (oracle) agent answers every question, and the MCP serve
 
 ## Risks
 
-- **Cube cannot read Iceberg through DuckDB.** Mitigation: the serving snapshot fallback, decided in phase 0.
-- **Superset's generated SQL is not supported by Cube's SQL API.** Mitigation: tested in phase 0 on the reference dashboards; limit them to what works, or use Cube's REST-based BI integrations.
-- **Footprint.** Mitigation: an optional Compose profile for the BI services.
+- **Cube cannot read Iceberg through DuckDB.** Resolved in phase 0: it can, with the catalog root as endpoint. A DuckDB upgrade in the Cube image can change how the endpoint and prefix combine: the phase 2 health check reads one table of `main` at start.
+- **Superset's generated SQL is not supported by Cube's SQL API.** Resolved in phase 0 for bars, big numbers, time series with grains and ranges, filters, and tables.
+- **A chart aggregates a measure with the wrong function** (`SUM` of an average): Cube's SQL API accepts it and returns a plausible, wrong number. Mitigation: certified dataset metrics written as `MEASURE(...)`, used by the reference dashboards.
+- **Footprint.** Measured in phase 0: about 0.5 GiB idle for Cube and Superset. Mitigation if pre-aggregations or the Superset worker grow it: an optional Compose profile for the BI services.
 - **Drift between Spark logic and Cube measures.** Mitigation: reconciliation checks against Gold, and the contract relationship tests.
