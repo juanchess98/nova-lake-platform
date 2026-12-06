@@ -519,7 +519,7 @@ If you want the shortest safe sequence:
 - Module 7: Platform MCP Server and Read-Only Agent Operator (read-only MCP tools, fault-injection evaluations)
 - Module 8: CDC Ingestion (Debezium, Kafka, incremental Bronze and Silver)
 - Module 9: Agent Builder and Operator (branch-write tools, code-fix and data product build evaluations) (current baseline)
-- Module 10: Semantic Layer and BI (dimensional model, Cube, Apache Superset) (planned, ADR-022 proposed)
+- Module 10: Semantic Layer and BI (dimensional model, Cube, Apache Superset) (planned, ADR-022 accepted)
 - Module 11: Streaming Analytics (optional)
 
 Details and rationale: `docs/roadmap.md` and ADR-010 in `docs/decisions.md`.
