@@ -4,7 +4,7 @@ The contract drives the pipeline instead of only documenting it:
 
 - Bronze ingestion reads each entity's ``file_path`` and checks its columns;
 - Silver baseline quality rules are generated from column constraints (``Column.rules``);
-- Silver and Gold tables are checked against the contract schema after every write;
+- Silver, Gold, and dimensional model tables are checked against the contract schema after every write;
 - Dagster takes asset owners and freshness policies from it;
 - ``compare`` classifies contract changes, and CI rejects breaking changes without a major version bump.
 
@@ -25,6 +25,13 @@ CONTRACT_PATH = PROJECT_ROOT / "metadata" / "datasets.yaml"
 
 ENTITY = "entity"
 DATA_PRODUCT = "data_product"
+MODEL_TABLE = "model_table"
+
+# Dimensional model roles (ADR-022). A table "built_from" GENERATED has no source entity (dim_date).
+FACT = "fact"
+DIMENSION = "dimension"
+ROLES = (FACT, DIMENSION)
+GENERATED = "generated"
 
 # Rule kinds a Silver job turns into Spark conditions (transformations/bronze_to_silver/common.py).
 PATTERN = "pattern"
@@ -122,6 +129,8 @@ class Dataset:
     unique_keys: Tuple[Tuple[str, ...], ...] = ()
     foreign_keys: Tuple[ForeignKey, ...] = ()
     file_path: Optional[str] = None
+    role: Optional[str] = None
+    built_from: Optional[str] = None
 
     @property
     def column_names(self) -> List[str]:
@@ -141,13 +150,17 @@ class Contract:
     format_version: int
     entities: Dict[str, Dataset]
     data_products: Dict[str, Dataset]
+    model: Dict[str, Dataset] = field(default_factory=dict)
 
     def dataset(self, name: str) -> Dataset:
-        if name in self.entities:
-            return self.entities[name]
-        if name in self.data_products:
-            return self.data_products[name]
+        for section in (self.entities, self.data_products, self.model):
+            if name in section:
+                return section[name]
         raise KeyError(f"{name} is not declared in metadata/datasets.yaml")
+
+    def model_table_built_from(self, entity: str) -> Optional[Dataset]:
+        """The model table that keeps one row per ``entity`` row, if any."""
+        return next((table for table in self.model.values() if table.built_from == entity), None)
 
 
 def _column(raw: Dict[str, Any]) -> Column:
@@ -172,7 +185,11 @@ def _foreign_key(text: str) -> ForeignKey:
 
 def _dataset(name: str, kind: str, raw: Dict[str, Any], document: Dict[str, Any]) -> Dataset:
     freshness = {**document.get("defaults", {}).get("freshness", {}), **raw.get("freshness", {})}
-    key = raw.get("grain") if kind == DATA_PRODUCT else [raw["primary_key"]]
+    key = [raw["primary_key"]] if kind == ENTITY else raw.get("grain")
+    # Model relationships ("column -> table.column") parse like entity foreign keys; ForeignKey.entity is the table.
+    references = raw.get("relationships", []) if kind == MODEL_TABLE else raw.get("foreign_keys", [])
+    if kind == MODEL_TABLE and raw.get("role") not in ROLES:
+        raise ValueError(f"model table {name}: role must be one of {', '.join(ROLES)}")
     return Dataset(
         name=name,
         kind=kind,
@@ -183,8 +200,10 @@ def _dataset(name: str, kind: str, raw: Dict[str, Any], document: Dict[str, Any]
         columns=tuple(_column(column) for column in raw["columns"]),
         key=tuple(key),
         unique_keys=tuple(tuple(unique) for unique in raw.get("unique_keys", [])),
-        foreign_keys=tuple(_foreign_key(text) for text in raw.get("foreign_keys", [])),
+        foreign_keys=tuple(_foreign_key(text) for text in references),
         file_path=raw.get("file_path"),
+        role=raw.get("role"),
+        built_from=raw.get("built_from"),
     )
 
 
@@ -196,6 +215,7 @@ def parse_contract(document: Dict[str, Any]) -> Contract:
             name: _dataset(name, DATA_PRODUCT, raw, document)
             for name, raw in document.get("data_products", {}).items()
         },
+        model={name: _dataset(name, MODEL_TABLE, raw, document) for name, raw in (document.get("model") or {}).items()},
     )
 
 
@@ -256,6 +276,8 @@ def dataset_changes(old: Dataset, new: Dataset) -> List[Change]:
         changes.append(Change(new.name, ADDITIVE, f"column '{name}' added"))
     if old.key != new.key:
         changes.append(Change(new.name, BREAKING, f"key {list(old.key)} -> {list(new.key)}"))
+    if old.role != new.role or old.built_from != new.built_from:
+        changes.append(Change(new.name, BREAKING, f"role or source {old.role}/{old.built_from} -> {new.role}/{new.built_from}"))
     old_keys, new_keys = set(old.foreign_keys), set(new.foreign_keys)
     for key in sorted(new_keys - old_keys, key=str):
         changes.append(Change(new.name, BREAKING, f"foreign key {key.column} -> {key.entity}.{key.ref_column} added"))
@@ -304,7 +326,7 @@ def constraint_changes(old: Column, new: Column) -> List[Tuple[str, str]]:
 def version_violations(old: Contract, new: Contract) -> List[str]:
     """Contract changes whose version bump is missing or too small. Empty means the change is acceptable."""
     violations: List[str] = []
-    for section in ("entities", "data_products"):
+    for section in ("entities", "data_products", "model"):
         old_datasets: Dict[str, Dataset] = getattr(old, section)
         new_datasets: Dict[str, Dataset] = getattr(new, section)
         for name in old_datasets.keys() - new_datasets.keys():
@@ -336,7 +358,7 @@ def version_violations(old: Contract, new: Contract) -> List[str]:
 
 DEFINITIONS_DIR = PROJECT_ROOT / "metadata" / "definitions"
 
-# {product: {case name: {"inputs": {entity: [rows]}, "expected": [rows]}}}
+# {product or model table: {case name: {"inputs": {entity: [rows]}, "expected": [rows]}}}
 Definitions = Dict[str, Dict[str, Dict[str, Any]]]
 
 
@@ -370,21 +392,24 @@ def parse_definition_texts(texts: Any) -> Definitions:
 def definition_violations(
     old_contract: Contract, new_contract: Contract, old: Definitions, new: Definitions
 ) -> List[str]:
-    """Products whose pinned meaning changed without a major version bump.
+    """Products and model tables whose pinned meaning changed without a major version bump.
 
     A case whose inputs or expected rows changed, or that was removed, means the product computes something
     else for the same data. Consumers read the KPI by name, so that is breaking even with the same schema.
-    Added cases, and products without a definition before, need no bump.
+    Added cases, and products without a definition before, need no bump. Model tables (ADR-022) follow the
+    same rule: measures in the semantic layer are computed from them.
     """
     violations: List[str] = []
     for product, cases in old.items():
-        if product not in old_contract.data_products or product not in new_contract.data_products:
+        section = "data_products" if product in old_contract.data_products else "model"
+        old_section, new_section = getattr(old_contract, section), getattr(new_contract, section)
+        if product not in old_section or product not in new_section:
             continue
         current = new.get(product, {})
         changed = sorted(name for name, case in cases.items() if current.get(name) != case)
         if not changed:
             continue
-        previous, dataset = old_contract.data_products[product], new_contract.data_products[product]
+        previous, dataset = old_section[product], new_section[product]
         if _version(dataset.version)[0] <= _version(previous.version)[0]:
             violations.append(
                 f"{product}: pinned meaning changed (cases {', '.join(changed)} changed or removed in "

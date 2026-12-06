@@ -164,10 +164,23 @@ def test_describe_dataset_combines_contract_and_registry():
     assert status["rules"] == ["invalid_order_status"] and "allowed_values" in status
 
 
-def test_list_datasets_covers_entities_and_products():
+def test_list_datasets_covers_entities_products_and_the_model():
     names = {dataset["name"]: dataset for dataset in make_tools().list_datasets()["datasets"]}
-    assert len(names) == 12
+    assert len(names) == 19
     assert names["daily_revenue"]["tables"] == ["gold.daily_revenue"]
+    assert names["fct_orders"]["tables"] == ["model.fct_orders"] and names["fct_orders"]["kind"] == "model_table"
+
+
+def test_describe_dataset_names_the_check_of_each_model_relationship():
+    described = make_tools().describe_dataset("fct_order_items")
+    keys = {fk["column"]: fk for fk in described["foreign_keys"]}
+
+    assert described["grain"] == ["order_item_id"]
+    assert keys["product_id"] == {
+        "column": "product_id", "references": "dim_product.product_id", "reference_check": "product_id_in_dim_product"
+    }
+    checks = {check["name"] for check in described["tables"][0]["checks"]}
+    assert {fk["reference_check"] for fk in keys.values()} <= checks
 
 
 def test_quality_check_reports_type_drift_against_the_contract():

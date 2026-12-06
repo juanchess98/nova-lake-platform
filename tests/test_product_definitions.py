@@ -1,4 +1,5 @@
-"""The pinned meaning of every Gold data product (ADR-021): metadata/definitions/<product>.yaml.
+"""The pinned meaning of every Gold data product and dimensional model table (ADR-021, ADR-022):
+metadata/definitions/<product>.yaml.
 
 Each case runs the product's builder on fixed Silver inputs and compares every output row. A builder change that
 alters a case fails here; changing the case itself needs a major version bump (scripts/check_contract.py).
@@ -17,13 +18,13 @@ from core.contracts import DEFINITIONS_DIR, load_contract  # noqa: E402
 from core.pipeline import JOBS, JobSpec  # noqa: E402
 
 CONTRACT = load_contract()
-GOLD_JOBS: Dict[str, JobSpec] = {job.writes[0].name: job for job in JOBS if job.writes[0].layer == "gold"}
+GOLD_JOBS: Dict[str, JobSpec] = {job.writes[0].name: job for job in JOBS if job.writes[0].layer in ("gold", "model")}
 DOCUMENTS = {path.stem: yaml.safe_load(path.read_text(encoding="utf-8")) for path in sorted(DEFINITIONS_DIR.glob("*.yaml"))}
 CASES = [(product, name) for product, document in DOCUMENTS.items() for name in document["cases"]]
 
 
-def test_every_data_product_pins_its_meaning():
-    assert sorted(DOCUMENTS) == sorted(CONTRACT.data_products)
+def test_every_data_product_and_model_table_pins_its_meaning():
+    assert sorted(DOCUMENTS) == sorted([*CONTRACT.data_products, *CONTRACT.model])
     for product, document in DOCUMENTS.items():
         assert document["product"] == product, f"{product}.yaml names {document['product']}"
         assert document["cases"], f"{product} has no case"
@@ -38,7 +39,7 @@ def test_cases_use_contract_columns_and_the_job_inputs(product, case):
     for entity, rows in spec["inputs"].items():
         columns = set(CONTRACT.entities[entity].schema)
         assert all(set(row) <= columns for row in rows), f"{entity} rows use columns outside the contract"
-    product_columns = set(CONTRACT.data_products[product].schema)
+    product_columns = set(CONTRACT.dataset(product).schema)
     assert spec["expected"] and all(set(row) == product_columns for row in spec["expected"]), (
         "expected rows list every product column"
     )
@@ -70,7 +71,7 @@ def test_builder_keeps_its_pinned_meaning(spark, product, case):
         frame(spark, CONTRACT.entities[entity].schema, spec["inputs"].get(entity, []))
         for entity in (reference.split(".")[1] for reference in GOLD_JOBS[product].reads)
     ]
-    schema = CONTRACT.data_products[product].schema
+    schema = CONTRACT.dataset(product).schema
 
     result = builder(product)(*inputs).select(*[F.col(name).cast(kind).alias(name) for name, kind in schema.items()])
     expected = frame(spark, schema, spec["expected"])

@@ -98,7 +98,7 @@ def test_enforcement_points_at_something_real(owner, ref):
 def test_together_paths_exist(change):
     files = tracked_files()
     for path in change.together:
-        pattern = path.replace("<entity>", "*").replace("<product>", "*")
+        pattern = path.replace("<entity>", "*").replace("<product>", "*").replace("<table>", "*")
         if pattern.endswith("/"):
             assert (PROJECT_ROOT / pattern).is_dir(), f"{change.id}: {path} is not a directory"
         else:

@@ -1,0 +1,18 @@
+# Pinned meaning of a dimensional model table (ADR-021, ADR-022). Each case runs the table's builder on fixed
+# Silver inputs and compares every output row (tests/test_product_definitions.py). Changing or removing a case
+# changes what the table means, and every measure built on it: it needs a major version bump in
+# metadata/datasets.yaml (scripts/check_contract.py). Adding a case needs no bump. Values are written as text
+# and cast to the contract types; columns left out of an input row are NULL.
+product: fct_shipments
+cases:
+  delivery_hours_only_once_delivered:
+    description: >-
+      Every Silver shipment is one row with shipment_date the date of shipment_timestamp. delivery_hours is the
+      exact time from shipment to delivery in hours, unrounded, and NULL while there is no delivery time.
+    inputs:
+      shipments:
+        - {shipment_id: SHP00000001, order_id: ORD00000001, shipment_timestamp: "2023-06-01 10:00:00", delivery_timestamp: "2023-06-02 12:30:00", shipment_status: delivered, carrier: DHL, shipping_country: CO}
+        - {shipment_id: SHP00000002, order_id: ORD00000002, shipment_timestamp: "2023-06-02 09:00:00", shipment_status: shipped, carrier: UPS, shipping_country: US}
+    expected:
+      - {shipment_id: SHP00000001, order_id: ORD00000001, shipment_date: "2023-06-01", shipment_timestamp: "2023-06-01 10:00:00", delivery_timestamp: "2023-06-02 12:30:00", delivery_hours: "26.5", shipment_status: delivered, carrier: DHL, shipping_country: CO}
+      - {shipment_id: SHP00000002, order_id: ORD00000002, shipment_date: "2023-06-02", shipment_timestamp: "2023-06-02 09:00:00", delivery_timestamp: null, delivery_hours: null, shipment_status: shipped, carrier: UPS, shipping_country: US}

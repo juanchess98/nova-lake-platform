@@ -22,9 +22,10 @@ NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST +
 - `ingestion/cdc/`: `bronze.py` (Kafka events -> `MERGE INTO` Bronze, offsets on the branch), `setup.py` (the `cdc-setup` service: seed `ops`, register the connector), `simulate.py` (operational changes for demos).
 - `transformations/bronze_to_silver/`: Bronze -> `novalake.silver.*`, with rejects in `novalake.quarantine.*`. Incremental on CDC Bronze (`publish_silver_incremental`: changed keys since the watermark), full rebuild on CSV Bronze.
 - `transformations/silver_to_gold/`: Silver -> `novalake.gold.*` data products.
-- `metadata/datasets.yaml`: the data contract (format 2): six entities and six Gold data products. The pipeline reads it.
+- `transformations/silver_to_model/`: Silver -> `novalake.model.*`, the dimensional model (ADR-022): facts `fct_orders`, `fct_order_items`, `fct_payments`, `fct_shipments` and dimensions `dim_customer`, `dim_product`, `dim_date`, the input of the semantic layer (Module 10).
+- `metadata/datasets.yaml`: the data contract (format 2): six entities, six Gold data products, and the seven dimensional model tables (`model`: role, `built_from`, relationships). The pipeline reads it.
 - `governance/framework.yaml`: the operating framework as data (ADR-021): decision levels, boundaries, item types (which files belong to each), and change types (level, version bump, what changes together, what enforces it). `core/governance.py` loads it; the MCP tool `get_change_policy` serves it; `docs/framework.md` tables are generated from it.
-- `metadata/definitions/`: the pinned meaning of each Gold data product (ADR-021): named cases with fixed Silver inputs and every expected row. `tests/test_product_definitions.py` runs the builders on them.
+- `metadata/definitions/`: the pinned meaning of each Gold data product and model table (ADR-021): named cases with fixed Silver inputs and every expected row. `tests/test_product_definitions.py` runs the builders on them.
 - `sql/postgres_init/`: operational `ops` schema (must match the contract) and the `nessie` catalog database.
 - `infra/`: Docker Compose and images. `scripts/`: PowerShell and Bash wrappers.
 
@@ -57,7 +58,7 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 
 ## Conventions
 
-- Keep transformation logic in pure functions that take and return DataFrames (`transform_<entity>` in Silver, `build_<product>` in Gold). `main()` only opens `spark_job`, reads tables, calls the function, and publishes (`publish_silver` or `job.publish`). Tests call the pure functions with a local SparkSession.
+- Keep transformation logic in pure functions that take and return DataFrames (`transform_<entity>` in Silver, `build_<product>` in Gold, `build_<table>` in the model). `main()` only opens `spark_job`, reads tables, calls the function, and publishes (`publish_silver` or `job.publish`). Tests call the pure functions with a local SparkSession.
 - Never write tables with `write_iceberg_table` directly from a job: `job.publish` is what runs checks and reports to Dagster.
 - Jobs never choose a branch: they read and write `NOVALAKE_CATALOG_REF`, which Dagster sets to the run's branch. Only the `catalog/main` asset merges into `main`.
 - DuckDB is read-only. Spark jobs are the only writers.
@@ -72,7 +73,8 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 - Do not change Silver or Gold output schemas, table names, or the `novalake.bronze|silver|gold` namespaces without an ADR.
 - A change to an entity's columns updates `metadata/datasets.yaml`, `sql/postgres_init/001_init_ops_schema.sql`, the raw generator, and the Silver job together. `tests/test_contracts.py` fails if they drift.
 - A schema change to a dataset bumps its contract `version`: major for removed columns or changed types, nullability, keys, or grain; minor for added columns. Constraint changes too (ADR-021): major when they tighten (new pattern or allowed values, fewer values, higher minimum, lower maximum, new foreign key), minor when they relax. Gold output types must match the `data_products` schema (`matches_contract_schema` blocks the run otherwise).
-- A Gold product's meaning is pinned in `metadata/definitions/<product>.yaml`. Never edit a case to make a builder change pass: a changed or removed case is a change of meaning, decided by the data owner, with a major version bump of the product (`check_contract.py` enforces it). Adding a case needs no bump. A new product needs a definition with at least one case.
+- A Gold product's meaning is pinned in `metadata/definitions/<product>.yaml`. Never edit a case to make a builder change pass: a changed or removed case is a change of meaning, decided by the data owner, with a major version bump of the product (`check_contract.py` enforces it). Adding a case needs no bump. A new product needs a definition with at least one case. Model tables follow the same rule.
+- Model tables (ADR-022) keep one row per source row in every status and currency: measures, not facts, decide what counts. Each entity foreign key is a contract relationship between the model tables built from the two entities, checked by a blocking `<column>_in_<table>` table check (`tests/test_contract_model.py`).
 - New technology or contract changes need an ADR in `docs/decisions.md` and an update to the module architecture doc.
 - Each module updates `docs/evolution.md`: the current architecture and data flow, and why its new tools joined and what value they added.
 - Every file belongs to an item type in `governance/framework.yaml`: a new kind of file needs a pattern there (`tests/test_governance.py` fails otherwise). Never edit the generated tables of `docs/framework.md` by hand.

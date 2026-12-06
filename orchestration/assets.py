@@ -120,8 +120,8 @@ def freshness_policy(table: TableSpec) -> Optional[FreshnessPolicy]:
 
 
 def column_schema(table: TableSpec) -> Optional[TableSchema]:
-    """Contract columns for Silver and Gold (Bronze keeps every source column as a string)."""
-    if table.layer not in ("silver", "gold"):
+    """Contract columns for Silver, Gold, and the model (Bronze keeps every source column as a string)."""
+    if table.layer not in ("silver", "gold", "model"):
         return None
     dataset = load_contract().dataset(table.name)
     return TableSchema(
@@ -148,7 +148,7 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
     specs = [
         AssetSpec(
             table_key(table),
-            deps=[dependency_key(reference) for reference in job.reads],
+            deps=[dependency_key(reference) for reference in job.dependencies],
             description=table.description,
             group_name=table.layer,
             kinds={"spark", "iceberg"},

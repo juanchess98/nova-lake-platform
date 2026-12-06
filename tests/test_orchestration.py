@@ -45,8 +45,9 @@ def test_assets_cover_registry_tables_and_raw_sources(asset_graph):
 
 
 def test_asset_dependencies_follow_registry_reads(asset_graph):
+    # Reads plus the tables the job's checks read (a fact's relationship checks read its dimensions).
     for job in JOBS:
-        expected = {AssetKey(reference.split(".")) for reference in job.reads}
+        expected = {AssetKey(reference.split(".")) for reference in job.dependencies}
         for table in job.writes:
             node = asset_graph.get(AssetKey([table.layer, table.name]))
             assert set(node.parent_keys) == expected, table.key
