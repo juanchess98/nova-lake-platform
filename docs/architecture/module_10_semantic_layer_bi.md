@@ -1,6 +1,6 @@
 # Module 10 - Semantic Layer and BI (Plan)
 
-Status: in progress; phase 0 (spike) and phase 1 (dimensional model) done. Rationale and alternatives: ADR-022 in `docs/decisions.md` (accepted), with the spike results in its addendum.
+Status: in progress; phases 0 (spike), 1 (dimensional model), and 2 (semantic layer) done. Rationale and alternatives: ADR-022 in `docs/decisions.md` (accepted), with the spike results in its addendum.
 
 Module 10 gives the platform what Microsoft Fabric, Databricks, and Snowflake call a semantic model: measures defined once, over a dimensional model, served to BI tools and agents alike. Three tiers keep the model separate from the tools that serve it:
 
@@ -94,6 +94,12 @@ Done when: the pipeline publishes the model on `main`, and the tests and checks 
 - Reconciliation checks: a Dagster asset after `catalog/main` queries Cube and compares each measure with its Gold product; a difference fails the asset. The same asset refreshes the pre-aggregations.
 
 Done when: every measure reconciles with Gold on `main`.
+
+Result:
+- `infra/cube/Dockerfile` (Cube 1.8.37 with the DuckDB extensions installed at build time) and the `cube` service: production mode, cache and queue in memory, `semantic/` mounted read-only, REST on 127.0.0.1:4000 and the SQL API on 127.0.0.1:15432.
+- `semantic/model/cubes/*.yml`: seven cubes (`orders`, `order_items`, `payments`, `shipments`, `customers`, `products`, `dates`) and the measures of the table above, plus the counts that rates are made of (`attempt_count`, `success_count`, `shipment_count`, `delivered_count`, `order_items.order_count`, `customer_count`, `product_count`).
+- `semantic/reconciliation.yaml` and the `semantic/reconciliation` asset (group `semantic`, in `novalake_pipeline` only, after `catalog/main`). It reconciles all six Gold products on their grain: every Gold row, every value (exact, or within half of Gold's last rounded decimal).
+- No pre-aggregations yet: every query reads `main` through DuckDB in well under a second at this volume, so there is no Cube Store and nothing to refresh. Each cube's refresh key is the max `_processed_timestamp` of its table, which changes with every publish, so Cube's cache never serves data from before it. Pre-aggregations, and Cube Store with them, come when dashboards need them.
 
 ### Phase 3 - BI with Superset
 

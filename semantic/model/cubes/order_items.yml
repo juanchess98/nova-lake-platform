@@ -1,0 +1,58 @@
+cubes:
+  - name: order_items
+    sql_table: novalake.model.fct_order_items
+    description: Order lines with their order's customer, date, status, and currency (fct_order_items).
+    refresh_key:
+      sql: SELECT max(_processed_timestamp) FROM novalake.model.fct_order_items
+
+    joins:
+      - name: orders
+        relationship: many_to_one
+        sql: "{CUBE}.order_id = {orders}.order_id"
+      - name: products
+        relationship: many_to_one
+        sql: "{CUBE}.product_id = {products}.product_id"
+      - name: customers
+        relationship: many_to_one
+        sql: "{CUBE}.customer_id = {customers}.customer_id"
+      - name: dates
+        relationship: many_to_one
+        sql: "{CUBE}.order_date = {dates}.calendar_date"
+
+    measures:
+      - name: units_sold
+        type: sum
+        sql: quantity
+        description: Units on lines of completed orders.
+        filters:
+          - sql: "{CUBE}.order_status = 'completed'"
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+      - name: product_revenue
+        type: sum
+        sql: line_total
+        description: Sum of line_total on lines of completed orders, in the order currency.
+        filters:
+          - sql: "{CUBE}.order_status = 'completed'"
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+      - name: order_count
+        type: count_distinct
+        sql: order_id
+        description: Number of distinct completed orders with at least one of the lines counted.
+        filters:
+          - sql: "{CUBE}.order_status = 'completed'"
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+    dimensions:
+      - {name: order_item_id, sql: order_item_id, type: string, primary_key: true, public: true}
+      - {name: order_id, sql: order_id, type: string}
+      - {name: product_id, sql: product_id, type: string}
+      - {name: customer_id, sql: customer_id, type: string}
+      - {name: order_date, sql: order_date, type: time}
+      - {name: order_status, sql: order_status, type: string}
+      - {name: currency, sql: currency, type: string}
+      - {name: quantity, sql: quantity, type: number}
+      - {name: unit_price, sql: unit_price, type: number}
+      - {name: discount_amount, sql: discount_amount, type: number}
+      - {name: line_total, sql: line_total, type: number}

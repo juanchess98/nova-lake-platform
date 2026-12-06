@@ -1,0 +1,50 @@
+cubes:
+  - name: shipments
+    sql_table: novalake.model.fct_shipments
+    description: Shipments with their delivery time once delivered (fct_shipments).
+    refresh_key:
+      sql: SELECT max(_processed_timestamp) FROM novalake.model.fct_shipments
+
+    joins:
+      - name: orders
+        relationship: many_to_one
+        sql: "{CUBE}.order_id = {orders}.order_id"
+      - name: dates
+        relationship: many_to_one
+        sql: "{CUBE}.shipment_date = {dates}.calendar_date"
+
+    measures:
+      - name: shipment_count
+        type: count
+        description: Number of shipments in every status.
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+      - name: delivered_count
+        type: count
+        description: Number of delivered shipments.
+        filters:
+          - sql: "{CUBE}.shipment_status = 'delivered'"
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+      - name: delivery_rate
+        type: number
+        sql: "1.0 * {delivered_count} / NULLIF({shipment_count}, 0)"
+        description: Delivered shipments divided by all shipments (0 to 1).
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+      - name: avg_delivery_hours
+        type: avg
+        sql: delivery_hours
+        description: Average hours from shipment to delivery, over shipments with a delivery time.
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+    dimensions:
+      - {name: shipment_id, sql: shipment_id, type: string, primary_key: true, public: true}
+      - {name: order_id, sql: order_id, type: string}
+      - {name: shipment_date, sql: shipment_date, type: time}
+      - {name: shipment_timestamp, sql: shipment_timestamp, type: time}
+      - {name: delivery_timestamp, sql: delivery_timestamp, type: time}
+      - {name: delivery_hours, sql: delivery_hours, type: number}
+      - {name: shipment_status, sql: shipment_status, type: string}
+      - {name: carrier, sql: carrier, type: string}
+      - {name: shipping_country, sql: shipping_country, type: string}

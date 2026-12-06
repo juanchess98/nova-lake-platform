@@ -14,6 +14,7 @@ NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST +
 - `core/jobs.py`: job runtime. `spark_job(...)` owns the Spark session and sends OpenLineage events; `job.publish(layer, table, df)` writes, runs the table's checks, and reports to Dagster (Pipes) or the logs.
 - `core/cdc.py`: CDC without Spark (ADR-019): Debezium connector config, Kafka Connect client, topic offsets, offset and watermark table properties, replication slot. Used by jobs, the MCP server, `cdc-setup`, and evaluations.
 - `core/lineage.py`: OpenLineage event builders and the non-blocking emitter (Marquez).
+- `core/semantic.py`: the semantic layer without Spark (ADR-022): the Cube data model as data, a Cube REST client, and the reconciliation of the measures with the Gold products.
 - `orchestration/`: Dagster code location (assets, checks, the `catalog/main` publish asset, the `novalake_pipeline` and `novalake_eval` jobs, schedule) and instance config.
 - `platform_mcp/`: the NovaLake MCP server (ADR-018). `tools.py` holds the read-only tools as plain Python; `server.py` registers them; `readonly_sql.py` guards the `query` tool; `clients.py` talks to Dagster GraphQL and Marquez.
 - `platform_agent/`: agent workspaces and the branch-write tier (ADR-020). `workspace.py` (git worktrees on `agent/<id>`, outside the project), `tools.py` (run_tests, validate, propose, escalate), `server.py` (the `novalake_write` MCP server, one workspace per process, on the host), `cli.py` (human commands: create, list, diff, publish, remove).
@@ -23,6 +24,7 @@ NovaLake is a local-first lakehouse (Spark 3.5 + Iceberg + Nessie Iceberg REST +
 - `transformations/bronze_to_silver/`: Bronze -> `novalake.silver.*`, with rejects in `novalake.quarantine.*`. Incremental on CDC Bronze (`publish_silver_incremental`: changed keys since the watermark), full rebuild on CSV Bronze.
 - `transformations/silver_to_gold/`: Silver -> `novalake.gold.*` data products.
 - `transformations/silver_to_model/`: Silver -> `novalake.model.*`, the dimensional model (ADR-022): facts `fct_orders`, `fct_order_items`, `fct_payments`, `fct_shipments` and dimensions `dim_customer`, `dim_product`, `dim_date`, the input of the semantic layer (Module 10).
+- `semantic/`: Cube's configuration (`cube.js`: DuckDB reading `main` read-only), its data model (`model/cubes/*.yml`: one cube per model table, joins, governed measures), and `reconciliation.yaml` (which Cube query must reproduce which Gold product).
 - `metadata/datasets.yaml`: the data contract (format 2): six entities, six Gold data products, and the seven dimensional model tables (`model`: role, `built_from`, relationships). The pipeline reads it.
 - `governance/framework.yaml`: the operating framework as data (ADR-021): decision levels, boundaries, item types (which files belong to each), and change types (level, version bump, what changes together, what enforces it). `core/governance.py` loads it; the MCP tool `get_change_policy` serves it; `docs/framework.md` tables are generated from it.
 - `metadata/definitions/`: the pinned meaning of each Gold data product and model table (ADR-021): named cases with fixed Silver inputs and every expected row. `tests/test_product_definitions.py` runs the builders on them.
@@ -46,6 +48,7 @@ Windows hosts use the PowerShell wrappers; use the `.sh` equivalents elsewhere.
 - DuckDB (read-only, any branch, no Spark): `.\scripts\duck_query.ps1 -Query "SELECT ..." [-Ref <branch>]`
 - Health: `.\scripts\lab_health.ps1` (needs the `lab` profile)
 - Lineage: Marquez UI http://localhost:3001, API http://localhost:5000/api/v1
+- Semantic layer (Cube): REST http://localhost:4000/cubejs-api/v1 (JWT signed with `NOVALAKE_CUBE_API_SECRET`), SQL API on the Postgres protocol at localhost:15432. The pipeline's `semantic/reconciliation` asset compares every measure with Gold after each publish.
 - Contract change check: `python scripts/check_contract.py --base origin/main`
 - Framework tables: edit `governance/framework.yaml`, then `python scripts/render_framework.py` (`--check` to verify). Change policy for a path or change id: MCP tool `get_change_policy`.
 - MCP server (read-only tools): http://localhost:8765/mcp for clients inside Docker. On the host, `.mcp.json` registers it for Claude Code over stdio (`docker exec -i novalake-mcp python -m platform_mcp.server`), because host security software can break local MCP-over-HTTP responses.
@@ -78,6 +81,7 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 - New technology or contract changes need an ADR in `docs/decisions.md` and an update to the module architecture doc.
 - Each module updates `docs/evolution.md`: the current architecture and data flow, and why its new tools joined and what value they added.
 - Every file belongs to an item type in `governance/framework.yaml`: a new kind of file needs a pattern there (`tests/test_governance.py` fails otherwise). Never edit the generated tables of `docs/framework.md` by hand.
+- Measures live only in `semantic/model/cubes/*.yml`, with a description, an owner, and a version (`tests/test_semantic_model.py`). A change of what a measure computes is L3 with a major bump, like a Gold KPI. A new or changed measure that a Gold product also computes goes in `semantic/reconciliation.yaml`; the reconciliation must pass on `main`. Cube joins are the contract relationships of the model.
 - MCP tools live in `platform_mcp/tools.py` as plain methods with docstrings agents read; `server.py` only registers them. Every tool in this server is in the `read` tier (`readOnlyHint`). Write tools live in `platform_agent/` (`novalake_write`, tier `branch-write`), bound to one workspace; pushing, merging, and publishing are never tools.
 - Agent code runs only in `novalake_eval` (run tag `novalake/workspace`), which never publishes. `propose` commits only content whose latest validation passed (same fingerprint).
 - A new code-fix scenario goes in `evals/fix_scenarios.yaml` with a fault that matches the code exactly once and expected checks from the registry (`tests/test_fix_evals.py`); add a hidden test when deleting the rule or check would also make the run pass.
@@ -94,4 +98,4 @@ CI (`.github/workflows/ci.yml`) runs `ruff check`, the contract version check (p
 - Do not merge branches into `main` by hand or delete `main`. Delete a `run-*` branch only after its failure has been diagnosed or the user asked for it.
 - Do not edit `data/raw/*.csv` by hand; regenerate with `scripts/data_generator/generate_commerce_data.py`. Evaluations break a copy under `evals/.work/` (`NOVALAKE_RAW_DIR`), never the originals.
 - Notebooks in `notebooks/` are for exploration only. Pipeline logic lives in Python modules.
-- All runtime images are stages of `infra/spark/Dockerfile` so Spark drivers and workers share Python 3.11. Do not add a runtime image with a different Python.
+- Every image that runs Spark or the platform's Python code is a stage of `infra/spark/Dockerfile`, so Spark drivers and workers share Python 3.11. Do not add such an image with a different Python. Services that run no platform code (Cube, Kafka, Debezium, Marquez) use official images, or thin images derived from them (`infra/cube/Dockerfile`).

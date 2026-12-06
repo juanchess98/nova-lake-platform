@@ -9,6 +9,9 @@ Write-audit-publish (ADR-013): every step of a run writes to the run's Nessie br
 (``run-<run id>``). The ``catalog/main`` asset depends on every table, so it runs only when all
 blocking checks passed; it merges the branch into ``main`` and deletes it. A failed run leaves
 ``main`` untouched and keeps its branch for inspection.
+
+Module 10 (ADR-022): after the publish, ``semantic/reconciliation`` asks Cube (the semantic layer, reading
+``main``) for every governed measure and compares it with the Gold products. A drifting measure fails it.
 """
 
 import json
@@ -23,6 +26,7 @@ from dagster import (
     AssetKey,
     AssetsDefinition,
     AssetSpec,
+    Failure,
     FreshnessPolicy,
     MaterializeResult,
     MetadataValue,
@@ -34,7 +38,7 @@ from dagster import (
     multi_asset,
 )
 
-from core import cdc, lineage
+from core import cdc, lineage, semantic
 from core.catalog import NessieBranches, run_branch_name
 from core.config import (
     CATALOG_REF_ENV_VAR,
@@ -54,6 +58,8 @@ from core.quality import ERROR
 SPARK_SUBMIT = "/opt/spark/bin/spark-submit"
 PUBLISH_KEY = AssetKey(["catalog", DEFAULT_BRANCH])
 PUBLISH_GROUP = "publish"
+SEMANTIC_RECONCILIATION_KEY = AssetKey(["semantic", "reconciliation"])
+SEMANTIC_GROUP = "semantic"
 # Run tag naming a project directory with modified raw files (fault-injection evaluations, Module 7).
 RAW_DIR_TAG = "novalake/raw_dir"
 # Run tag choosing the Bronze source for one run (Module 8): "cdc" or "csv". Without it, the service's
@@ -282,3 +288,29 @@ def publish_main(context: AssetExecutionContext) -> MaterializeResult:
             "table_count": len(published),
         }
     )
+
+
+@asset(
+    key=SEMANTIC_RECONCILIATION_KEY,
+    deps=[PUBLISH_KEY],
+    group_name=SEMANTIC_GROUP,
+    kinds={"cube", "duckdb"},
+    description=(
+        "The semantic layer agrees with the published data: every check in semantic/reconciliation.yaml asks "
+        "Cube for its measures on main and compares them, row by row, with the Gold product. Fails on any "
+        "missing row or different value."
+    ),
+)
+def semantic_reconciliation(context: AssetExecutionContext) -> MaterializeResult:
+    results = semantic.reconcile_main()
+    summaries = [result.summary() for result in results]
+    failed = [result.product for result in results if not result.passed]
+    metadata = {
+        "products": len(results),
+        "failed_products": MetadataValue.json(failed),
+        "results": MetadataValue.json(summaries),
+    }
+    if failed:
+        raise Failure(description=f"Cube measures do not reconcile with Gold: {', '.join(failed)}", metadata=metadata)
+    context.log.info(f"Cube reconciles with {len(results)} Gold products on main")
+    return MaterializeResult(metadata=metadata)

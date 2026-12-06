@@ -148,6 +148,10 @@ S3_REGION = os.getenv("NOVALAKE_S3_REGION", "us-east-1")
 CATALOG_URI = os.getenv("NOVALAKE_CATALOG_URI", "http://nessie:19120/iceberg").rstrip("/")
 # Nessie's own REST API, used to create, merge, and delete branches.
 NESSIE_API_URI = os.getenv("NOVALAKE_NESSIE_API_URI", "http://nessie:19120/api/v2").rstrip("/")
+
+# Module 10 (ADR-022): Cube, the semantic layer. Its REST API signs requests with this secret (local-only default).
+CUBE_URL = os.getenv("NOVALAKE_CUBE_URL", "http://cube:4000").rstrip("/")
+CUBE_API_SECRET = os.getenv("NOVALAKE_CUBE_API_SECRET", "novalake-local-cube-secret")
 DEFAULT_BRANCH = "main"
 CATALOG_REF_ENV_VAR = "NOVALAKE_CATALOG_REF"
 

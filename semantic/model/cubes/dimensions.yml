@@ -1,0 +1,65 @@
+# Conformed dimensions (dim_customer, dim_product, dim_date). Facts join them; they join nothing (a star).
+cubes:
+  - name: customers
+    sql_table: novalake.model.dim_customer
+    description: Customers and the attributes reports group and filter by (dim_customer).
+    refresh_key:
+      sql: SELECT max(_processed_timestamp) FROM novalake.model.dim_customer
+
+    measures:
+      - name: customer_count
+        type: count
+        description: Number of customers.
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+    dimensions:
+      - {name: customer_id, sql: customer_id, type: string, primary_key: true, public: true}
+      - {name: email, sql: email, type: string}
+      - {name: first_name, sql: first_name, type: string}
+      - {name: last_name, sql: last_name, type: string}
+      - {name: country, sql: country, type: string}
+      - {name: city, sql: city, type: string}
+      - {name: signup_date, sql: signup_date, type: time}
+      - {name: customer_segment, sql: customer_segment, type: string}
+      - {name: is_active, sql: is_active, type: boolean}
+
+  - name: products
+    sql_table: novalake.model.dim_product
+    description: Products with their classification, list price, and cost (dim_product).
+    refresh_key:
+      sql: SELECT max(_processed_timestamp) FROM novalake.model.dim_product
+
+    measures:
+      - name: product_count
+        type: count
+        description: Number of products.
+        meta: {owner: "team:novalake-platform", version: 1.0.0}
+
+    dimensions:
+      - {name: product_id, sql: product_id, type: string, primary_key: true, public: true}
+      - {name: product_name, sql: product_name, type: string}
+      - {name: category, sql: category, type: string}
+      - {name: subcategory, sql: subcategory, type: string}
+      - {name: brand, sql: brand, type: string}
+      - {name: unit_price, sql: unit_price, type: number}
+      - {name: cost, sql: cost, type: number}
+      - {name: created_at, sql: created_at, type: time}
+      - {name: is_active, sql: is_active, type: boolean}
+
+  - name: dates
+    sql_table: novalake.model.dim_date
+    description: Calendar days with ISO weeks (dim_date).
+    refresh_key:
+      sql: SELECT max(_processed_timestamp) FROM novalake.model.dim_date
+
+    dimensions:
+      - {name: calendar_date, sql: calendar_date, type: time, primary_key: true, public: true}
+      - {name: year, sql: year, type: number}
+      - {name: quarter, sql: quarter, type: number}
+      - {name: month, sql: month, type: number}
+      - {name: month_name, sql: month_name, type: string}
+      - {name: day_of_month, sql: day_of_month, type: number}
+      - {name: day_of_week, sql: day_of_week, type: number}
+      - {name: day_name, sql: day_name, type: string}
+      - {name: week_of_year, sql: week_of_year, type: number}
+      - {name: is_weekend, sql: is_weekend, type: boolean}

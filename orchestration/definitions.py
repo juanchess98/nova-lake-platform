@@ -12,17 +12,24 @@ from dagster import (
     multiprocess_executor,
 )
 
-from orchestration.assets import PUBLISH_GROUP, job_assets, publish_main, raw_source_specs
+from orchestration.assets import (
+    PUBLISH_GROUP,
+    SEMANTIC_GROUP,
+    job_assets,
+    publish_main,
+    raw_source_specs,
+    semantic_reconciliation,
+)
 
 PIPELINE_JOB_NAME = "novalake_pipeline"
 
 novalake_pipeline = define_asset_job(
     PIPELINE_JOB_NAME,
-    selection=AssetSelection.groups("bronze", "silver", "quarantine", "gold", "model", PUBLISH_GROUP),
+    selection=AssetSelection.groups("bronze", "silver", "quarantine", "gold", "model", PUBLISH_GROUP, SEMANTIC_GROUP),
     description=(
         "Full refresh on a Nessie branch: raw CSV -> Bronze -> Silver (+ quarantine) -> Gold and the dimensional "
         "model with table checks, "
-        "then publish to main if every blocking check passed."
+        "then publish to main if every blocking check passed, and reconcile the semantic layer (Cube) with Gold."
     ),
 )
 
@@ -47,7 +54,7 @@ daily_refresh = ScheduleDefinition(
 )
 
 defs = Definitions(
-    assets=[*raw_source_specs(), *job_assets(), publish_main],
+    assets=[*raw_source_specs(), *job_assets(), publish_main, semantic_reconciliation],
     jobs=[novalake_pipeline, novalake_eval],
     schedules=[daily_refresh],
     resources={"pipes_subprocess_client": PipesSubprocessClient()},

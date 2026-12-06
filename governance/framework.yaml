@@ -101,6 +101,18 @@ item_types:
       - Every entity foreign key is a relationship between the model tables built from the two entities
     enforced_by: [tests/test_pipeline_registry.py, tests/test_product_definitions.py, tests/test_contract_model.py]
 
+  - id: semantic_model
+    name: Semantic model (Cube measures, dimensions, joins) and its reconciliation with Gold
+    level: L3
+    owner: data owner
+    source_of_truth: semantic/model/cubes/*.yml, semantic/reconciliation.yaml
+    paths: ["semantic/*"]
+    done:
+      - One cube per model table; joins are the contract relationships
+      - Every measure has a description, an owner, and a version; a change of what it computes bumps the major version
+      - Every Gold product is reconciled on its grain, and the reconciliation passes on main
+    enforced_by: [tests/test_semantic_model.py, orchestration/assets.py::semantic_reconciliation]
+
   - id: silver_job
     name: Silver job and its quality rules
     level: L2
@@ -202,7 +214,7 @@ item_types:
     paths: ["infra/*", requirements.txt, requirements-dev.txt, sql/postgres_init/000_create_nessie_database.sql, data/warehouse/.gitkeep]
     done:
       - An ADR, the module architecture doc, docs/evolution.md, and the diagrams
-      - Runtime images are stages of infra/spark/Dockerfile (Python 3.11)
+      - Images that run platform Python code are stages of infra/spark/Dockerfile (Python 3.11); other services (Cube, Kafka, Marquez) use official or thin derived images
     enforced_by: [tests/test_project_structure.py, review]
 
   - id: architecture_decision
