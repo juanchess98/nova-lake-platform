@@ -3,6 +3,24 @@
 # Rendered to docs/diagrams/evolution/m3.svg by scripts/render_diagrams.
 ...@platform
 
+# Module 10 (not built yet)
+control.spec.semantic.style.opacity: 0.1
+control.orchestration.recon.style.opacity: 0.1
+control.orchestration.(publish -> recon)[0].style.opacity: 0.1
+data.semantic.style.opacity: 0.1
+data.semantic.cube.style.opacity: 0.1
+data.serve.superset.style.opacity: 0.1
+data.serve.(people -> superset)[0].style.opacity: 0.1
+data.(lakehouse.storage -> semantic.cube)[0].style.opacity: 0.1
+data.(semantic.cube -> serve.superset)[0].style.opacity: 0.1
+(control.spec.semantic -> data.semantic.cube)[0].style.opacity: 0.1
+(control.orchestration.recon -> data.semantic.cube)[0].style.opacity: 0.1
+(services.mcp -> data.semantic.cube)[0].style.opacity: 0.1
+control.engineering.evals.label: "Agent evaluations\ndiagnoses · code fixes\nproduct builds"
+data.compute.spark.label: "Apache Spark 3.5\nbronze · silver · gold jobs\n(only writer)"
+services.postgres.label: "PostgreSQL\nops · nessie · dagster · marquez"
+services.mcp.label: "NovaLake MCP server :8765\n13 read-only tools\nDagster · Marquez · Nessie\nDuckDB · Kafka · Debezium"
+
 title: |md
   # Module 3 · Catalog and metadata foundation
   Added: Project Nessie as the Iceberg catalog · Value: metadata separate from storage, with Git-like history and branches

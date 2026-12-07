@@ -4,7 +4,7 @@ This document tells the story of the platform: what it looks like today, how it 
 
 It is a living document. Every module updates it (see "Keeping This Document Current").
 
-## Current Platform (Module 9)
+## Current Platform (Module 10)
 
 ### Components
 
@@ -16,18 +16,21 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 | --- | --- | --- | --- |
 | Specification | Data contract (`metadata/datasets.yaml`) | Schemas, keys, constraints, owners, freshness, and versions that the pipeline enforces | 1 (documentation), 6 (enforced) |
 | Specification | Pipeline registry (`core/pipeline.py`) | Which job reads and writes which tables, and their checks | 4 |
+| Specification | Semantic model (`semantic/model`) | Governed measures (description, owner, version), joins from the contract relationships, and flat views for BI | 10 |
 | Orchestration | Dagster | Asset graph, checks, run history, freshness, schedule | 4 |
-| Compute | Spark 3.5 | Batch transformations; the only writer | 1 |
+| Compute | Spark 3.5 | Batch transformations, including the dimensional model (`novalake.model`: facts and dimensions); the only writer | 1 (model in 10) |
 | Compute | DuckDB | Interactive, read-only queries on any branch | 5 |
 | Table format | Apache Iceberg | ACID tables, snapshots, schema evolution | 1 |
 | Catalog | Project Nessie (Iceberg REST) | Table metadata with Git-like branches | 3 (REST in 5) |
 | Storage | MinIO | S3-compatible object storage for table files | 2 |
-| Operational store | PostgreSQL | `ops` schema (the source of record since 8), Nessie, Dagster, and Marquez state | 3.5 |
+| Operational store | PostgreSQL | `ops` schema (the source of record since 8), Nessie, Dagster, Marquez, and Superset state | 3.5 |
 | Ingestion | Debezium + Kafka (KRaft) | Change data capture from `ops`: one compacted topic per table, merged incrementally into Bronze | 8 |
 | Observability | OpenLineage + Marquez | Open lineage events and graph | 6 |
-| Agent access | NovaLake MCP server | Thirteen read-only tools over the contract, runs, checks, lineage, branches, quarantine, DuckDB, the CDC feed, and the change policy | 7 (CDC in 8, policy with ADR-021) |
+| Semantic layer | Cube | Serves the governed measures over the model on `main` (read-only, through DuckDB) by REST and the Postgres protocol; `semantic/reconciliation` checks them against Gold after every publish | 10 |
+| BI | Apache Superset | Three reference dashboards on Cube's views, kept in `bi/dashboards` and imported at every start | 10 |
+| Agent access | NovaLake MCP server | Fifteen read-only tools over the contract, runs, checks, lineage, branches, quarantine, DuckDB, the CDC feed, the change policy, and the governed measures (`list_metrics`, `query_metric`) | 7 (CDC in 8, policy with ADR-021, measures in 10) |
 | Agent access | Branch-write MCP server (`novalake_write`) and agent workspaces | Agents change code in their own git worktree on `agent/<id>`; tools run its tests, validate it with a pipeline run that never publishes, and commit a validated proposal | 9 |
-| Agent access | Agent evaluations (`evals/`) | Scored diagnoses of injected faults (raw files or the live CDC feed), code fixes of injected bugs, and data product builds from the contract | 7 (fixes and builds in 9) |
+| Agent access | Agent evaluations (`evals/`) | Scored diagnoses of injected faults (raw files or the live CDC feed), code fixes of injected bugs, data product builds from the contract, escalations, and business questions answered with governed measures | 7 (fixes and builds in 9, questions in 10) |
 | Engineering | pytest, ruff, GitHub Actions, `CLAUDE.md` | Self-verification for humans and coding agents | 3.5 |
 
 ### Data Flow of One Run
@@ -40,22 +43,29 @@ flowchart LR
     bronze -->|"Silver: changed keys only,<br/>contract rules, references"| silver["novalake.silver.*"]
     bronze -->|"rejected rows + reasons"| quarantine["novalake.quarantine.*"]
     silver -->|"Gold: build data products"| gold["novalake.gold.*"]
+    silver -->|"Model: facts and dimensions"| model["novalake.model.*"]
     gold -->|"all blocking checks passed"| main["Nessie main<br/>(what readers see)"]
+    model --> main
+    main -->|"model tables, read-only"| cube["Cube<br/>governed measures"]
+    cube -->|"reconciliation:<br/>measures = Gold"| main
+    cube -->|"SQL API"| superset["Superset dashboards"]
+    cube -->|"query_metric"| agents["Agents (MCP)"]
 ```
 
 1. Dagster starts a run and creates the Nessie branch `run-<run id>`.
 2. Bronze jobs read the Kafka events that arrived since the offsets stored on the branch and `MERGE` them into Bronze by key (deletes are kept as marked rows), then store the new offsets on the branch. Evaluation and CLI runs load the raw CSV files instead. Every Bronze table checks its columns against the contract, and CDC tables check that the connector runs.
 3. Silver jobs recompute only the keys whose rows or parent rows changed since their watermark, standardize types, apply the rules generated from the contract plus cross-column and reference rules, and send rejected rows to quarantine with their reasons.
-4. Gold jobs build six data products from Silver.
+4. Gold jobs build six data products from Silver, and model jobs build the dimensional model (four facts, three dimensions) from Silver.
 5. Every table is checked after it is written (row counts, keys, schema against the contract, KPI ranges). A failed blocking check stops everything downstream, and a failed job logs its error to the run.
-6. If every check passed, `catalog/main` merges the branch into `main` in one atomic commit. Otherwise `main` is unchanged and the branch stays for diagnosis.
+6. If every check passed, `catalog/main` merges the branch into `main` in one atomic commit. Otherwise `main` is unchanged and the branch stays for diagnosis. After the merge, `semantic/reconciliation` asks Cube for every measure that a Gold product also computes and fails if any row differs.
 7. Each job reports what it read and wrote to Marquez, with schemas, snapshots, and check results.
 8. An operator, human or agent, diagnoses the run through the MCP tools: run status and errors, failed checks, quarantine, source files, ingestion lag and connector state, lineage, and the branch's data.
 9. An agent that fixes the cause, or builds a new data product, does it in its own workspace. Its validation is the same run on its code (`novalake_eval`, tag `novalake/workspace`), which never publishes. A validated change becomes a proposal commit on `agent/<id>`, and a human publishes it as a pull request.
+10. People read the measures in Superset dashboards, and agents answer business questions with `query_metric`: both through Cube, both from `main`, so they see the same numbers.
 
 ## Evolution at a Glance
 
-![The platform growing from Module 1 to Module 9. Green components arrived in the module shown.](diagrams/evolution.gif)
+![The platform growing from Module 1 to Module 10. Green components arrived in the module shown.](diagrams/evolution.gif)
 
 | Module | Question it answered | Added | Value | What it made possible |
 | --- | --- | --- | --- | --- |
@@ -67,8 +77,9 @@ flowchart LR
 | 5. WAP & DuckDB | Can a bad run be kept away from readers? | Nessie Iceberg REST, write-audit-publish, DuckDB | `main` only receives validated data; a second engine reads it | Safe experimentation in branches; light read path for agents |
 | 6. Contracts & Lineage | Is the specification enforced, and can we trace data? | Contract format 2, schema checks, contract versioning, OpenLineage, Marquez | One enforced specification; lineage as open data | Machine-readable context for agents (Module 7) |
 | 7. MCP Server & Agent Operator | Can an agent diagnose a failed run, and how well? | MCP server with read-only tools, fault-injection evaluations, job errors in the run log | Agents operate through bounded tools; their accuracy is measured | Branch-scoped write access with human approval (Module 9) |
-| 8. CDC Ingestion | Can the lakehouse follow the operational database, and say how far behind it is? | Postgres as the source, Debezium, Kafka (KRaft), incremental Bronze `MERGE` and incremental Silver, ingestion health checks and MCP tool | Updates and deletes arrive as changes; runs process only what changed; lag is visible | Streaming analytics on the same feed (Module 10); agents that diagnose ingestion |
-| 9. Agent Builder & Operator | Can an agent change the platform safely: fix a failure, build a data product? | Agent workspaces (git worktrees), the branch-write MCP server, workspace runs that never publish, validated proposals, code-fix and product build evaluations | Agents go from diagnosis to a validated change; every proposal names the run that validated it; humans still merge | Agent-built products on the streaming feed (Module 10); measuring agents on changes, not only answers |
+| 8. CDC Ingestion | Can the lakehouse follow the operational database, and say how far behind it is? | Postgres as the source, Debezium, Kafka (KRaft), incremental Bronze `MERGE` and incremental Silver, ingestion health checks and MCP tool | Updates and deletes arrive as changes; runs process only what changed; lag is visible | Streaming analytics on the same feed (Module 11); agents that diagnose ingestion |
+| 9. Agent Builder & Operator | Can an agent change the platform safely: fix a failure, build a data product? | Agent workspaces (git worktrees), the branch-write MCP server, workspace runs that never publish, validated proposals, code-fix and product build evaluations | Agents go from diagnosis to a validated change; every proposal names the run that validated it; humans still merge | Agent-built products on the streaming feed (Module 11); measuring agents on changes, not only answers |
+| 10. Semantic Layer and BI | Do people and agents get the same number for the same business question? | Dimensional model (`novalake.model`), Cube with governed measures, reconciliation with Gold, Superset dashboards, `list_metrics` and `query_metric`, business question evaluations | Measures defined once, versioned, and owned; dashboards and agents read the same numbers, and those numbers match Gold after every publish | New questions answered by combining existing measures and dimensions, without a new job |
 
 ## The Story, Module by Module
 
@@ -158,7 +169,7 @@ flowchart LR
 - **Added:** Postgres `ops` as the source of record (seeded from the generator), Debezium reading its write-ahead log into one compacted Kafka topic per table, Bronze jobs that `MERGE` only new events, Silver jobs that recompute only the keys that changed, a `cdc_connector_running` check, a `get_ingestion_status` MCP tool, a change simulator, and a connector-down evaluation scenario (ADR-019).
 - **Why these tools:** Debezium reads the WAL, so it captures deletes and adds no load or columns to the source. Kafka keeps the latest event per key forever (compaction), so Bronze can always be rebuilt. Offsets stored on the run's Nessie branch keep write-audit-publish exact: an unpublished run consumes nothing.
 - **Value:** the lakehouse follows the operational database, including updates and deletes. Runs read only new events, and Silver recomputes only the affected orders and customers. Lag and connector health are visible in Dagster and to agents.
-- **Made possible:** near-real-time products on the same feed (Module 10), and agents that diagnose a stalled feed, not only broken files.
+- **Made possible:** near-real-time products on the same feed (Module 11), and agents that diagnose a stalled feed, not only broken files.
 
 ### Module 9: Agent Builder and Operator
 
@@ -170,27 +181,41 @@ flowchart LR
 - **Value:** an agent goes from a failed run or a product request to a validated change. `propose` refuses content that no passing run has validated, and the proposal names that run. Hidden tests and scope rules score the change itself, so deleting a check or editing the contract does not pass. The oracle agent proves the harness end to end (3/3 fixes, 3/3 builds, 4/4 escalations).
 - **Made possible:** agents that build and operate parts of the platform with humans keeping the merge, and a measurable bar for any agent before it gets more autonomy.
 
+### Module 10: Semantic Layer and BI
+
+![Module 10: Semantic Layer and BI: the platform after this module, with its additions in green](diagrams/evolution/m10.svg)
+
+- **Problem:** each business number lived inside one Gold job. A new question needed a new job, there were no reports for people, and an agent answering "what was revenue in March" wrote its own SQL, so two answers to one question could disagree.
+- **Added:** a dimensional model in `novalake.model` (four facts, three dimensions) built by Spark jobs with contract relationships and pinned definitions; Cube serving governed measures with a description, an owner, and a version; a `semantic/reconciliation` asset that compares every measure with its Gold product after each publish; Superset with three reference dashboards on Cube's views, kept in the repository; the MCP tools `list_metrics` and `query_metric`; seven business question evaluations and an escalation scenario that asks to redefine `revenue` (ADR-022).
+- **Why these tools:** Cube is an open-source semantic layer that serves one model to BI tools (Postgres protocol) and to code (REST), and reads the lakehouse through DuckDB without a new engine or copy. Superset is the most widely used open-source BI tool and speaks Cube's SQL API. A dimensional model gives measures a granular, stable grain to aggregate, instead of pre-aggregated products. Superset's own metrics, Metabase, Boring Semantic Layer, dbt MetricFlow, and more Gold products were considered (ADR-022).
+- **Value:** a business number has one definition. Dashboards and agents read it from `main` only, and the reconciliation proves after every publish that it matches the Gold product the pipeline already checks. Changing what a measure counts is a governed L3 change with a major version, and agents escalate it instead of doing it. The baseline answers 7/7 business questions with governed measures.
+- **Made possible:** new business questions answered by combining existing measures and dimensions, and agents that report numbers people can check in a dashboard.
+
 ## Capability Growth
 
-| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 | 7 | 8 | 9 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Object storage | | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST | REST | REST | REST |
-| Rejected rows kept with reasons | | | | yes | yes | yes | yes | yes | yes | yes |
-| Automated tests and CI | | | | yes | yes | yes | yes + contract versions | yes + agent evaluations | yes + feed faults | yes + fix and build evaluations |
-| Orchestrated asset graph and run history | | | | | yes | yes | yes | yes + job errors | yes + ingestion metadata | yes + workspace runs |
-| Blocking quality checks | | | | | yes | yes | yes + schema | yes + schema | yes + schema | yes + schema |
-| Validated publication (WAP) | | | | | | yes | yes | yes | yes + offsets | yes + offsets |
-| Second query engine | | | | | | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB |
-| Enforced, versioned contract | | | | | | | yes | yes | yes | yes |
-| Ownership and freshness | | | | | | | yes | yes | yes | yes |
-| Open lineage | | | | | | | yes | yes | yes | yes |
-| Agent tools (read tier) | | | | | | | | yes | yes + ingestion | yes + ingestion |
-| Measured agent diagnoses | | | | | | | | yes | yes | yes |
-| Change data capture, incremental Bronze and Silver | | | | | | | | | yes | yes |
-| Agent tools (branch-write tier), validated proposals | | | | | | | | | | yes |
-| Measured agent code fixes and data product builds | | | | | | | | | | yes |
+| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Object storage | | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST | REST | REST | REST | REST |
+| Rejected rows kept with reasons | | | | yes | yes | yes | yes | yes | yes | yes | yes |
+| Automated tests and CI | | | | yes | yes | yes | yes + contract versions | yes + agent evaluations | yes + feed faults | yes + fix and build evaluations | yes + business questions |
+| Orchestrated asset graph and run history | | | | | yes | yes | yes | yes + job errors | yes + ingestion metadata | yes + workspace runs | yes + reconciliation |
+| Blocking quality checks | | | | | yes | yes | yes + schema | yes + schema | yes + schema | yes + schema | yes + schema |
+| Validated publication (WAP) | | | | | | yes | yes | yes | yes + offsets | yes + offsets | yes + offsets |
+| Second query engine | | | | | | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB |
+| Enforced, versioned contract | | | | | | | yes | yes | yes | yes | yes |
+| Ownership and freshness | | | | | | | yes | yes | yes | yes | yes |
+| Open lineage | | | | | | | yes | yes | yes | yes | yes |
+| Agent tools (read tier) | | | | | | | | yes | yes + ingestion | yes + ingestion | yes + governed measures |
+| Measured agent diagnoses | | | | | | | | yes | yes | yes | yes |
+| Change data capture, incremental Bronze and Silver | | | | | | | | | yes | yes | yes |
+| Agent tools (branch-write tier), validated proposals | | | | | | | | | | yes | yes |
+| Measured agent code fixes and data product builds | | | | | | | | | | yes | yes |
+| Dimensional model (facts and dimensions) | | | | | | | | | | | yes |
+| Governed measures, reconciled with Gold | | | | | | | | | | | yes |
+| Reference BI dashboards | | | | | | | | | | | yes |
+| Measured agent answers to business questions | | | | | | | | | | | yes |
 
 ## Principles Behind Every Addition
 
@@ -203,8 +228,7 @@ flowchart LR
 
 | Module | Builds on | Adds |
 | --- | --- | --- |
-| 10. Semantic layer and BI (planned, ADR-022) | Contract and pinned meaning (6, ADR-021), write-audit-publish and DuckDB (5), MCP server (7) | A dimensional model, measures defined once in Cube, Superset dashboards over them, and `query_metric` for agents: the same numbers for people and agents |
-| 11. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9) | Near-real-time Gold products, which agents can build and validate like batch ones |
+| 11. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9), semantic layer (10) | Near-real-time Gold products and measures, which agents can build and validate like batch ones |
 | Later: new products end to end | Branch-write tier (9) | Products new to the platform validated in a workspace: today a workspace run executes only the products the project declares (ADR-020) |
 
 ## Keeping This Document Current

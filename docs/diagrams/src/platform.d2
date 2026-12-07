@@ -1,4 +1,4 @@
-# NovaLake platform: current components and how they connect (Module 9 baseline).
+# NovaLake platform: current components and how they connect (Module 10 baseline).
 # evolution_<module>.d2 files import this board and show the platform after each module.
 ...@theme
 
@@ -7,7 +7,7 @@ grid-gap: 60
 
 title: |md
   # NovaLake platform
-  Local-first lakehouse · Module 9 baseline: change data capture, enforced contracts, write-audit-publish, open lineage, and agents that operate and build in their own branches
+  Local-first lakehouse · Module 10 baseline: change data capture, enforced contracts, write-audit-publish, open lineage, governed measures for dashboards and agents, and agents that operate and build in their own branches
 | {near: top-center}
 
 legend: {
@@ -36,25 +36,28 @@ control: "CONTROL PLANE · what should run, and how it is verified" {
     grid-gap: 50
     guide: "CLAUDE.md\nrules for coding agents" {class: spec}
     ci: "GitHub Actions CI\nruff · pytest · contract versions" {class: svc}
-    evals: "Agent evaluations\ndiagnoses · code fixes\nproduct builds" {class: svc; height: 96}
+    evals: "Agent evaluations\ndiagnoses · code fixes\nproduct builds · business questions" {class: svc; height: 96}
   }
 
   spec: Specification {
     class: layer
-    grid-rows: 2
+    grid-rows: 3
     grid-gap: 50
     registry: "Pipeline registry\ncore/pipeline.py" {class: spec}
     contract: "Data contract\nmetadata/datasets.yaml" {class: spec}
+    semantic: "Semantic model\nsemantic/model · measures, views" {class: spec}
     contract -> registry: "keys, schemas,\nowners, freshness" {class: meta}
   }
 
   orchestration: "Orchestration · Dagster :3000" {
     class: layer
-    grid-columns: 2
+    grid-rows: 2
     grid-gap: 50
     dagster: "Asset graph\nchecks · freshness · schedule" {class: svc}
     publish: "catalog/main\npublish step (WAP)" {class: svc}
+    recon: "semantic/reconciliation\nmeasures vs Gold on main" {class: svc}
     dagster -> publish: "all blocking\nchecks passed" {class: meta}
+    publish -> recon: "after\npublish" {class: meta}
   }
 
   spacer: "" {width: 500; height: 10; style: {opacity: 0}}
@@ -63,9 +66,9 @@ control: "CONTROL PLANE · what should run, and how it is verified" {
   spec.registry -> orchestration.dagster: "assets\nand checks" {class: meta}
 }
 
-data: "DATA PLANE · raw files to published data products" {
+data: "DATA PLANE · raw files to published data products and governed measures" {
   class: plane
-  grid-columns: 4
+  grid-columns: 5
   grid-gap: 60
 
   sources: Sources {
@@ -80,7 +83,7 @@ data: "DATA PLANE · raw files to published data products" {
 
   compute: Compute {
     class: layer
-    spark: "Apache Spark 3.5\nbronze · silver · gold jobs\n(only writer)" {class: svc; height: 96}
+    spark: "Apache Spark 3.5\nbronze · silver · gold\nmodel jobs (only writer)" {class: svc; height: 96}
   }
 
   lakehouse: "Lakehouse · Apache Iceberg tables" {
@@ -92,22 +95,31 @@ data: "DATA PLANE · raw files to published data products" {
     catalog -> storage: "table\nlocations" {class: meta}
   }
 
+  semantic: "Semantic layer" {
+    class: layer
+    cube: "Cube :4000 · :15432\ngoverned measures\nmain only, read-only" {class: svc; height: 96}
+  }
+
   serve: "Consumption" {
     class: layer
     grid-columns: 2
     grid-gap: 50
+    superset: "Apache Superset :8088\nreference dashboards" {class: svc}
     duckdb: "DuckDB\nread-only, any branch" {class: svc}
     agents: "AI agents\noperator and builder" {class: svc}
     lab: "JupyterLab\nSpark sessions (lab profile)" {class: svc}
     people: "Analysts" {class: actor}
     people -> duckdb: {class: flow}
     people -> lab: {class: flow}
+    people -> superset: {class: flow}
   }
 
   sources.csv -> compute.spark: "read" {class: data}
   sources.cdc -> compute.spark: "MERGE new events\n(offsets on the branch)" {class: data}
   compute.spark -> lakehouse.catalog: "write on the\nrun's branch" {class: data}
   lakehouse.storage -> serve.duckdb: "published\ntables" {class: data}
+  lakehouse.storage -> semantic.cube: "model tables\n(main)" {class: data}
+  semantic.cube -> serve.superset: "SQL API\nMEASURE()" {class: data}
 }
 
 services: "PLATFORM SERVICES · state, observability, and agent access" {
@@ -115,8 +127,8 @@ services: "PLATFORM SERVICES · state, observability, and agent access" {
   grid-columns: 5
   grid-gap: 60
   marquez: "Marquez :3001\nOpenLineage store and UI" {class: svc}
-  postgres: "PostgreSQL\nops · nessie · dagster · marquez" {class: store}
-  mcp: "NovaLake MCP server :8765\n12 read-only tools\nDagster · Marquez · Nessie\nDuckDB · Kafka · Debezium" {class: svc; height: 110}
+  postgres: "PostgreSQL\nops · nessie · dagster\nmarquez · superset" {class: store}
+  mcp: "NovaLake MCP server :8765\n15 read-only tools\nDagster · Marquez · Nessie\nDuckDB · Kafka · Debezium · Cube" {class: svc; height: 110}
   write: "novalake_write MCP (host)\nbranch-write tier\nrun_tests · validate · propose" {class: svc; height: 110}
   workspaces: "Agent workspaces\ngit worktrees on agent/<id>\nmounted read-only" {class: store; height: 110}
   marquez -> postgres: {class: meta}
@@ -133,3 +145,6 @@ data.serve.agents -> services.mcp: "MCP tools\n(read tier)" {class: meta}
 services.postgres -> data.sources.cdc: "ops changes\n(logical replication)" {class: data}
 data.serve.agents -> services.write: "MCP tools\n(branch-write tier)" {class: meta}
 services.write -> control.orchestration.dagster: {class: flow}  # validate: novalake_eval on the workspace code
+control.spec.semantic -> data.semantic.cube: "measures,\njoins, views" {class: meta}
+control.orchestration.recon -> data.semantic.cube: "compare\nwith Gold" {class: meta}
+services.mcp -> data.semantic.cube: "list_metrics\nquery_metric" {class: meta}

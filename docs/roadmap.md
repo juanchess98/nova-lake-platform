@@ -188,7 +188,7 @@ Status: completed. Phase 1 built agent workspaces, the branch-write tier, and co
 
 Business questions are answered from governed measures, by people in dashboards and by agents through tools, without a new job per question.
 
-Status: planned; the spike (phase 0) is done and ADR-022 is accepted. See `docs/architecture/module_10_semantic_layer_bi.md`.
+Status: completed. Phase 0 was the spike, phase 1 the dimensional model, phase 2 Cube and the reconciliation, phase 3 Superset, phase 4 the agent tools and business question evaluations, and phase 5 the framework and documentation. See `docs/architecture/module_10_semantic_layer_bi.md` and ADR-022.
 
 ### Module 11 - Streaming Analytics (Optional)
 

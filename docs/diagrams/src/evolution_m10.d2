@@ -1,0 +1,23 @@
+# NovaLake after Module 10. Starts from the current platform (platform.d2), fades what did not exist yet,
+# restores the labels of that time, and highlights in green what this module added.
+# Rendered to docs/diagrams/evolution/m10.svg by scripts/render_diagrams.
+...@platform
+
+title: |md
+  # Module 10 · Semantic layer and BI
+  Added: a dimensional model, Cube with governed measures reconciled with Gold, Superset dashboards, list_metrics and query_metric for agents · Value: people and agents read the same numbers, defined once
+|
+control.spec.semantic: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+control.orchestration.recon: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.semantic.cube: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+data.serve.superset: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+control.orchestration.(publish -> recon)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+data.serve.(people -> superset)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+data.(lakehouse.storage -> semantic.cube)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+data.(semantic.cube -> serve.superset)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+(control.spec.semantic -> data.semantic.cube)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+(control.orchestration.recon -> data.semantic.cube)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+(services.mcp -> data.semantic.cube)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+
+legend.grid-columns: 6
+legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}
