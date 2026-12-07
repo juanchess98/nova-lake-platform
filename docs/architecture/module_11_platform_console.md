@@ -152,6 +152,18 @@ Result (2026-12-07): done.
 
 Done when: a measure's value in the console matches its Superset tile, and the change policy of any path can be looked up.
 
+Result (2026-12-07): done.
+- **Metrics** (`/metrics`): the 15 governed measures of `list_metrics`, by cube, with description, owner, version, and the Superset dashboards that use each one.
+- **Measure page** (`/metrics/<cube>.<measure>`):
+  - a form that asks `query_metric` on `main`. It can show one value, a value per dimension of the measure's cube and its joins, or a value per period over a date range. Values read as counts, percentages, or amounts. Each answer shows the same call an agent would make, and every form has its own URL;
+  - the dashboard tiles that use the measure. They come from `bi/dashboards`: a chart's metric is a member of a Cube view, and `list_metrics` names the measure behind it;
+  - the Gold product columns it reconciles with (`semantic/reconciliation.yaml`), and the names it is asked for in Cube and in the views.
+- **Matches Superset:** the eight number tiles of the reference dashboards return the same values as the console, to the cent.
+- **Governance** (`/governance`):
+  - the decision levels, L0 to L4, with the change types each one decides, and the boundaries no level allows. They come from `governance/framework.yaml`;
+  - a lookup of any path or change type through `get_change_policy`: item type, level, owner, what must change together, the version bump, and what enforces it.
+- **Files the console reads:** `bi/dashboards`, `semantic/reconciliation.yaml`, and `governance/framework.yaml`. They are definitions in the repository that no service owns; platform data still comes only from the read tier.
+
 ### Phase 5 - Framework and documentation
 
 - `governance/framework.yaml`: the item type `console` (L2) and the change type `new_console_page` (L2); render `docs/framework.md`.

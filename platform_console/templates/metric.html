@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% from "_macros.html" import external, loading %}
+{% block content %}
+{%- set panel_url = "/panels/metrics/" ~ measure.name ~ "/query" %}
+<article class="asset metric">
+  <header class="asset-head">
+    <p class="asset-layer">Governed measure of the cube <span class="id">{{ measure.cube }}</span></p>
+    <h1 class="asset-title id">{{ measure.name }}</h1>
+    <p class="lede">{{ measure.description }}</p>
+    <dl class="asset-facts">
+      <div><dt>Owner</dt><dd>{{ measure.owner }}</dd></div>
+      <div><dt>Version</dt><dd class="id">{{ measure.version }}</dd></div>
+      <div><dt>Aggregation</dt><dd class="id">{{ measure.type }}</dd></div>
+      <div><dt>Reads</dt><dd><span class="id">main</span> only</dd></div>
+    </dl>
+  </header>
+
+  <div class="asset-grid">
+    <div class="asset-main">
+      <section class="panel" aria-labelledby="value-heading">
+        <h2 id="value-heading">Value on <span class="id">main</span></h2>
+        <form id="metric-form" class="metric-form" action="{{ measure.url }}" method="get"
+              hx-get="{{ panel_url }}" hx-target="#metric-answer" hx-swap="innerHTML">
+          <div class="field">
+            <label for="metric-by">Group by</label>
+            <select id="metric-by" name="by">
+              <option value="">Nothing: one value</option>
+              {%- for member in dimensions %}
+              <option value="{{ member.name }}" {% if member.name == form.by %}selected{% endif %}>{{ member.label }}</option>
+              {%- endfor %}
+            </select>
+          </div>
+          {%- if times %}
+          <div class="field">
+            <label for="metric-grain">Over time</label>
+            <select id="metric-grain" name="grain">
+              <option value="">No, a single period</option>
+              {%- for grain in granularities %}
+              <option value="{{ grain }}" {% if grain == form.grain %}selected{% endif %}>By {{ grain }}</option>
+              {%- endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="metric-time">Date</label>
+            <select id="metric-time" name="time">
+              {%- for member in times %}
+              <option value="{{ member.name }}" {% if member.name == form.time %}selected{% endif %}>{{ member.label }}</option>
+              {%- endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="metric-from">From</label>
+            <input id="metric-from" name="from" type="date" value="{{ form.start }}">
+          </div>
+          <div class="field">
+            <label for="metric-to">To</label>
+            <input id="metric-to" name="to" type="date" value="{{ form.end }}">
+          </div>
+          {%- endif %}
+          <div class="field field-narrow">
+            <label for="metric-limit">Rows</label>
+            <input id="metric-limit" name="limit" type="number" min="1" max="{{ row_limit }}" value="{{ form.limit }}">
+          </div>
+          <button type="submit">Show values</button>
+        </form>
+        <div id="metric-answer" class="metric-answer" aria-live="polite"
+             hx-get="{{ panel_url }}{{ form.query_string() }}" hx-trigger="load" hx-swap="innerHTML">
+          {{ loading("Asking Cube for the measure on main.") }}
+        </div>
+      </section>
+    </div>
+
+    <aside class="asset-side">
+      <section class="panel" aria-labelledby="dashboards-heading">
+        <h2 id="dashboards-heading">On dashboards</h2>
+        {%- if bundle_error %}
+        <p class="panel-note">The dashboards could not be read: {{ bundle_error }}</p>
+        {%- elif measure.dashboards %}
+        <ul class="table-list">
+          {%- for use in measure.dashboards %}
+          <li>
+            <a href="{{ use.url }}">{{ use.title }}{{ external() }}</a>
+            <span class="panel-note">{% for tile in use.tiles %}{{ tile.name }} ({{ tile.kind }}){% if not loop.last %}; {% endif %}{% endfor %}</span>
+          </li>
+          {%- endfor %}
+        </ul>
+        <p class="panel-note dashboards-note">A number tile shows the value of this page with nothing grouped and no dates, unless a dashboard filter is set.</p>
+        {%- else %}
+        <p class="panel-note">No reference dashboard uses it. Agents and this page can still ask for it.</p>
+        {%- endif %}
+      </section>
+
+      <section class="panel" aria-labelledby="gold-heading">
+        <h2 id="gold-heading">Reconciled with Gold</h2>
+        {%- if measure.reconciled %}
+        <ul class="table-list">
+          {%- for item in measure.reconciled %}
+          <li><a class="id" href="/datasets/{{ item.table }}">{{ item.table }}</a> <span class="panel-note">column <span class="id">{{ item.column }}</span></span></li>
+          {%- endfor %}
+        </ul>
+        <p class="panel-note dashboards-note">After every publish, the <a href="{{ links.dagster_asset('semantic.reconciliation') }}">semantic/reconciliation{{ external() }}</a> asset compares them row by row.</p>
+        {%- else %}
+        <p class="panel-note">No Gold product computes it, so nothing to reconcile.</p>
+        {%- endif %}
+      </section>
+
+      <section class="panel" aria-labelledby="names-heading">
+        <h2 id="names-heading">Asked for as</h2>
+        <ul class="table-list">
+          <li><span class="id">{{ measure.name }}</span> <span class="panel-note">in <span class="id">query_metric</span> and Cube's REST API</span></li>
+          {%- for view in measure.views %}
+          <li><span class="id">{{ view }}</span> <span class="panel-note">in a view for BI tools</span></li>
+          {%- endfor %}
+        </ul>
+      </section>
+    </aside>
+  </div>
+</article>
+{% endblock %}
