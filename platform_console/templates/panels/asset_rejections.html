@@ -5,7 +5,7 @@
 <p>
   {{ state("warning", "{:,}".format(rejections.total) ~ (" row" if rejections.total == 1 else " rows")) }}
   of <span class="id">{{ rejections.entity }}</span> are in
-  {% if asset.table == rejections.table %}this table{% else %}<a class="id" href="/datasets/{{ rejections.table }}{% if ref != 'main' %}?ref={{ ref | urlencode }}{% endif %}#rejections">{{ rejections.table }}</a>{% endif %},
+  {% if asset.table == rejections.table %}this table{% else %}<a class="id" href="/datasets/{{ rejections.table }}{% if ref != env.nessie_branch %}?ref={{ ref | urlencode }}{% endif %}#rejections">{{ rejections.table }}</a>{% endif %},
   by the rule they failed. A row can fail more than one.
 </p>
 <table class="reasons">

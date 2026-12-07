@@ -4,8 +4,9 @@
 <div class="ops">
   <h1 class="page-title">Branches</h1>
   <p class="lede">
-    main holds the published data. Every run writes to its own branch first; a run that publishes merges it into main
-    and deletes it, and a failed or unpublished run keeps it so its tables can be diagnosed.
+    main holds the published data; each other environment (uat, dev) and feature has its own branch. Every run writes
+    to its own branch first, forked from its environment's; a run that publishes merges it into the environment's
+    branch and deletes it, and a failed or unpublished run keeps it so its tables can be diagnosed.
   </p>
 
   {%- if error %}
@@ -22,6 +23,8 @@
         <h2 class="id">{{ branch.name }}</h2>
         {%- if branch.is_main %}
         <span class="branch-role">Published data: what dashboards, agents, and DuckDB read</span>
+        {%- elif branch.is_environment %}
+        <span class="branch-role">Data of the environment <span class="id">{{ branch.environment }}</span>, published by its runs</span>
         {%- elif branch.run %}
         <span class="branch-role">{{ branch.run.job_label }} run, {{ branch.run.started_ago }} ago</span>
         {{ run_state(branch.run.state, branch.run.status) }}
@@ -34,14 +37,15 @@
       <p class="branch-tables">Changed {{ branch.changed_tables | length }} {{ "table" if branch.changed_tables | length == 1 else "tables" }}:
         {% for table in branch.changed_tables %}<a class="id" href="/datasets/{{ table | replace('novalake.', '') }}">{{ table | replace("novalake.", "") }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
       </p>
-      {%- elif not branch.is_main %}
+      {%- elif not branch.is_main and not branch.is_environment %}
       <p class="branch-tables">Changed no table.</p>
       {%- endif %}
       <p class="check-links">
-        {%- if not branch.is_main %}<a href="{{ branch.run_url }}">The run</a>{% endif %}
+        {%- if branch.is_environment %}<a href="/?env={{ branch.environment | urlencode }}">Show this environment</a>
+        {%- elif not branch.is_main %}<a href="{{ branch.run_url }}">The run</a>{% endif %}
         <a href="{{ links.nessie_tree(branch.name) }}">Tables in Nessie{{ external() }}</a>
         <a href="{{ links.nessie_commits(branch.name) }}">Commits{{ external() }}</a>
-        <a href="/ingestion?ref={{ branch.name }}">Change feed offsets</a>
+        <a href="/ingestion?ref={{ branch.name | urlencode }}">Change feed offsets</a>
       </p>
     </li>
     {%- endfor %}

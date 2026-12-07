@@ -17,6 +17,8 @@ from core.config import WORKSPACE_CHECK_LOG_PREFIX
 DAGSTER_GRAPHQL_URL = os.getenv("NOVALAKE_DAGSTER_URL", "http://dagster-webserver:3000/graphql")
 MARQUEZ_URL = os.getenv("NOVALAKE_MARQUEZ_URL", "http://marquez:5000").rstrip("/")
 LINEAGE_NAMESPACE = "novalake"
+# Dagster's tag for a run's partition: the run's environment (ADR-024).
+PARTITION_TAG = "dagster/partition"
 RAW_NAMESPACE = "file"
 ERROR_MESSAGE_LIMIT = 1500
 
@@ -182,9 +184,10 @@ class DagsterClient:
             raise ServiceError(data.get("message", "Dagster could not list runs"))
         return [_run_summary(run) for run in data["results"]]
 
-    def launch_run(self, job: str, tags: Optional[Dict[str, str]] = None) -> str:
-        """Launch a job run. Returns the run id. Used by the evaluation harness and by the branch-write tier
-        (``validate`` launches ``novalake_eval``); the read-only MCP tools never launch runs."""
+    def launch_run(self, job: str, tags: Optional[Dict[str, str]] = None, partition: str = "main") -> str:
+        """Launch a job run for one environment (its partition, ADR-024; ``main`` by default). Returns the run id.
+        Used by the evaluation harness and by the branch-write tier (``validate`` launches ``novalake_eval``);
+        the read-only MCP tools never launch runs."""
         repositories = self._query(REPOSITORIES_QUERY, {})["repositoriesOrError"]
         if repositories["__typename"] != "RepositoryConnection":
             raise ServiceError("Dagster could not list its code locations")
@@ -201,7 +204,12 @@ class DagsterClient:
         params = {
             "selector": selector,
             "runConfigData": {},
-            "executionMetadata": {"tags": [{"key": key, "value": value} for key, value in (tags or {}).items()]},
+            "executionMetadata": {
+                "tags": [
+                    {"key": key, "value": value}
+                    for key, value in {**(tags or {}), PARTITION_TAG: partition}.items()
+                ]
+            },
         }
         result = self._query(LAUNCH_MUTATION, {"executionParams": params})["launchRun"]
         if result["__typename"] != "LaunchRunSuccess":

@@ -4,7 +4,7 @@
 <div class="ops">
   <h1 class="page-title">Runs</h1>
   <p class="lede">
-    The newest {{ rows | length if rows else "" }} Dagster runs. Pipeline runs publish to main when every blocking check passes;
+    The newest {{ rows | length if rows else "" }} Dagster runs. Pipeline runs of <span class="id">{{ env.name }}</span> publish to <span class="id">{{ env.nessie_branch }}</span> when every blocking check passes;
     evaluation runs test faults and agent changes and never publish.
     <a href="{{ links.dagster_runs() }}">Every run in Dagster{{ external() }}</a>
   </p>

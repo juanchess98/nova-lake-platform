@@ -106,8 +106,9 @@ class FakeCube:
         self.rows = rows if rows is not None else [{"orders.currency": "USD", "orders.revenue": "7017181.98"}]
         self.queries = []
 
-    def load(self, query, strict=True):
+    def load(self, query, strict=True, ref=None):
         self.queries.append(query)
+        self.refs = [*getattr(self, "refs", []), ref]
         return self.rows[: query["limit"]]
 
 
@@ -353,7 +354,7 @@ def test_server_exposes_only_read_only_tools():
 
     tools = asyncio.run(list_tools())
     assert {tool.name for tool in tools} == {
-        "list_datasets", "describe_dataset", "list_runs", "get_run_status", "get_asset_checks", "list_branches",
+        "list_environments", "list_datasets", "describe_dataset", "list_runs", "get_run_status", "get_asset_checks", "list_branches",
         "get_lineage", "query", "run_quality_check", "get_rejections", "inspect_source_file", "get_ingestion_status",
         "get_change_policy", "list_metrics", "query_metric",
     }
@@ -455,7 +456,7 @@ def test_eval_preflight_lists_the_tools_over_http():
     deadline = time.monotonic() + 20
     while True:
         try:
-            assert check_mcp_server(endpoint, timeout=2) == ("novalake", 15)
+            assert check_mcp_server(endpoint, timeout=2) == ("novalake", 16)
             break
         except Exception:
             if time.monotonic() > deadline:
@@ -470,7 +471,7 @@ def test_eval_preflight_lists_the_tools_over_stdio():
 
     # The same command shape the host uses inside docker exec: the server module over stdio.
     endpoint = MCPEndpoint(command=(sys.executable, "-m", "platform_mcp.server"))
-    assert check_mcp_server(endpoint, timeout=60) == ("novalake", 15)
+    assert check_mcp_server(endpoint, timeout=60) == ("novalake", 16)
 
 
 def test_claude_code_config_matches_the_eval_command():
@@ -525,3 +526,97 @@ def test_ingestion_status_survives_unreachable_services():
     status = make_tools(cdc_probe=Down()).get_ingestion_status()
     assert status["connector"]["state"] == "UNREACHABLE" and "kafka_error" in status
     assert status["total_lag_events"] == 0
+
+
+def test_launched_runs_carry_their_environment_partition():
+    repositories = {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [
+        {"name": "__repository__", "location": {"name": "novalake"}, "pipelines": [{"name": "novalake_eval"}]}]}}
+    launched = {"launchRun": {"__typename": "LaunchRunSuccess", "run": {"runId": RUN_ID}}}
+    opener = graphql_opener([repositories, launched, dict(repositories), dict(launched)])
+    client = DagsterClient("http://dagster/graphql", opener=opener)
+
+    assert client.launch_run("novalake_eval", tags={"novalake/source": "csv"}) == RUN_ID
+    client.launch_run("novalake_eval", partition="dev")
+    tags = [{t["key"]: t["value"] for t in sent["variables"]["executionParams"]["executionMetadata"]["tags"]}
+            for sent in opener.sent[1::2]]
+    assert tags == [{"novalake/source": "csv", "dagster/partition": "main"}, {"dagster/partition": "dev"}]
+
+
+
+def runs_response(*partitions):
+    return {"runsOrError": {"__typename": "Runs", "results": [
+        {**RUN_DATA["runOrError"], "tags": [{"key": "dagster/partition", "value": p}] if p else []} for p in partitions
+    ]}}
+
+
+def test_list_environments_reports_branches_features_and_latest_runs():
+    tools = make_tools(
+        [runs_response("uat", None), runs_response(), runs_response("dev"), runs_response()],
+        nessie=FakeNessie(["main", "dev", "feature/orders-fix", "run-1a2b3c4d"]),
+    )
+    result = tools.list_environments()
+
+    by_name = {e["name"]: e for e in result["environments"]}
+    assert list(by_name) == ["main", "uat", "dev", "feature/orders-fix"]
+    assert result["production"] == "main" and by_name["main"]["production"]
+    assert by_name["uat"]["nessie_hash"] is None and by_name["uat"]["latest_run"] is None  # no branch yet
+    assert by_name["dev"]["latest_run"]["run_id"] == RUN_ID
+    assert by_name["feature/orders-fix"]["kind"] == "feature"
+    assert by_name["feature/orders-fix"]["lineage_namespace"] == "novalake-feature-orders-fix"
+    sent = tools.dagster._open.sent
+    assert sent[2]["variables"]["filter"]["tags"] == [{"key": "dagster/partition", "value": "dev"}]
+
+
+def test_runs_report_their_environment_and_filter_by_it():
+    tools = make_tools([runs_response("dev", None)])
+    runs = tools.list_runs(env="dev")["runs"]
+
+    assert [run["environment"] for run in runs] == ["dev", "main"]  # runs before environments ran on main
+    assert tools.dagster._open.sent[0]["variables"]["filter"]["tags"] == [{"key": "dagster/partition", "value": "dev"}]
+    with pytest.raises(ValueError):
+        tools.list_runs(env="prod")
+
+
+def test_branches_are_marked_with_their_environment():
+    tools = make_tools(nessie=FakeNessie(["main", "dev", "feature/x1", "run-1a2b3c4d", "scratch"]))
+    kinds = {b["name"]: (b.get("environment"), b["kind"]) for b in tools.list_branches()["branches"]}
+
+    assert kinds == {
+        "main": ("main", "environment"), "dev": ("dev", "environment"), "feature/x1": ("feature/x1", "feature"),
+        "run-1a2b3c4d": (None, "run"), "scratch": (None, "other"),
+    }
+
+
+def test_query_metric_previews_other_environments_and_says_so():
+    cube = FakeCube()
+    tools = make_tools(cube=cube)
+    main = tools.query_metric(["orders.revenue"], ["orders.currency"])
+    dev = tools.query_metric(["orders.revenue"], ["orders.currency"], env="dev")
+
+    assert cube.refs == [None, "dev"]  # main reads Cube's default; dev asks for its branch
+    assert main["ref"] == "main" and "preview" not in main
+    assert dev["ref"] == "dev" and dev["environment"] == "dev" and "not published" in dev["preview"]
+
+
+def test_lineage_reads_the_environment_namespace():
+    asked = []
+
+    def opener(request):
+        asked.append(request.full_url)
+        return FakeResponse(b"{}")
+
+    tools = make_tools()
+    tools.marquez = MarquezClient("http://marquez", opener=opener)
+    assert tools.get_lineage("gold.daily_revenue", env="dev")["environment"] == "dev"
+    tools.get_lineage("gold.daily_revenue")
+    assert "novalake-dev" in asked[0] and "novalake-dev" not in asked[1]
+
+
+
+def test_production_runs_include_the_runs_from_before_environments():
+    # Runs launched before ADR-024 have no partition tag: they ran on main.
+    tools = make_tools([runs_response("dev", None, "main")])
+    runs = tools.list_runs(limit=5, env="main")["runs"]
+
+    assert [run["environment"] for run in runs] == ["main", "main"]
+    assert "tags" not in tools.dagster._open.sent[0]["variables"]["filter"]  # filtered after reading

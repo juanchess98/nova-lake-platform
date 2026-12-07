@@ -1,7 +1,9 @@
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet("build", "up", "down", "reset", "test", "pipeline", "simulate", "branches", "bronze", "silver", "gold", "all")]
-    [string]$Step
+    [string]$Step,
+    # Module 11 (ADR-024): the environment a pipeline run refreshes (main, uat, dev, or feature/<name>).
+    [string]$Environment = "main"
 )
 
 $envFile = ".env"
@@ -77,8 +79,11 @@ switch ($Step) {
     }
     "pipeline" {
         # Orchestrated run: the full asset graph with checks, recorded in Dagster (http://localhost:3000).
-        # It writes to a Nessie branch and publishes to main only if every blocking check passed.
-        Invoke-Compose -ComposeArgs @("exec", "dagster-webserver", "dagster", "job", "execute", "-m", "orchestration.definitions", "-j", "novalake_pipeline")
+        # It runs the environment's code on a Nessie branch forked from the environment's branch, and publishes
+        # into the environment only if every blocking check passed. The partition is the environment.
+        if ($Environment -notmatch '^[a-z0-9/-]+$') { Write-Error "Invalid environment: $Environment"; exit 1 }
+        $tags = '{"dagster/partition":"' + $Environment + '"}'
+        Invoke-Compose -ComposeArgs @("exec", "dagster-webserver", "dagster", "job", "execute", "-m", "orchestration.definitions", "-j", "novalake_pipeline", "--tags", $tags)
     }
     "simulate" {
         # Module 8: apply simulated activity to the operational Postgres (new, completed, delivered, and

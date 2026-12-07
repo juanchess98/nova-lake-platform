@@ -263,7 +263,7 @@ def summarize(status: Dict[str, Any], now: Optional[float] = None) -> RunPage:
     steps = status.get("steps", {})
     job = status.get("job", "")
     run_status = status.get("status", "UNKNOWN")
-    published = steps.get(home.PUBLISH_STEP) == "SUCCESS"
+    published = home.was_published(steps)
     reconciliation = steps.get(home.RECONCILIATION_STEP)
     reconciled = None if reconciliation in (None, "SKIPPED") else reconciliation == "SUCCESS"
     kept = status.get("nessie_branch") or "" if status.get("nessie_branch_exists") else ""
@@ -329,10 +329,15 @@ class BranchRow:
     hash: str
     changed_tables: List[str]
     run: Optional[RunRow] = None
+    environment: str = ""  # the environment or feature whose data the branch holds (ADR-024)
 
     @property
     def is_main(self) -> bool:
         return self.name == "main"
+
+    @property
+    def is_environment(self) -> bool:
+        return bool(self.environment) and not self.is_main
 
     @property
     def run_prefix(self) -> str:
@@ -344,14 +349,21 @@ class BranchRow:
 
 
 def branch_rows(branches: Dict[str, Any], runs: List[Dict[str, Any]], now: Optional[float] = None) -> List[BranchRow]:
-    """main first, then run branches newest run first; each run branch with its run when it is recent."""
+    """main first, then the other environments' branches, then run branches newest run first; each run branch
+    with its run when it is recent."""
     by_prefix = {row.short_id: row for row in run_rows(runs, now)}
     rows = [
-        BranchRow(b["name"], b.get("hash", ""), b.get("changed_tables", []), by_prefix.get(b["name"][4:12]))
+        BranchRow(
+            b["name"], b.get("hash", ""), b.get("changed_tables", []),
+            by_prefix.get(b["name"][4:12]) if b["name"].startswith(RUN_BRANCH_PREFIX) else None,
+            b.get("environment", ""),
+        )
         for b in branches.get("branches", [])
     ]
     recency = {row.short_id: index for index, row in enumerate(by_prefix.values())}
-    return sorted(rows, key=lambda r: (not r.is_main, recency.get(r.run_prefix, len(recency)), r.name))
+    return sorted(
+        rows, key=lambda r: (not r.is_main, not r.is_environment, recency.get(r.run_prefix, len(recency)), r.name)
+    )
 
 
 # --- Ingestion ----------------------------------------------------------------------------------

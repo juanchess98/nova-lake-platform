@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # The environments' branches (ADR-024): promotion pull requests target them, and they run their own pipelines.
+    branches: [main, uat, dev]
   pull_request:
 
 permissions:

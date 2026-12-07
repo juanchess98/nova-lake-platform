@@ -12,6 +12,7 @@ from typing import Any, Callable, Optional
 
 READ_TOOLS = frozenset(
     {
+        "list_environments",
         "list_datasets",
         "describe_dataset",
         "list_runs",

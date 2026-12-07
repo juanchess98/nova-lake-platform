@@ -12,7 +12,8 @@ from typing import Any, Dict, List, Optional
 from platform_console import links
 
 PIPELINE_JOB = "novalake_pipeline"
-PUBLISH_STEP = "catalog__main"
+# The publish step: catalog__publish since environments (ADR-024), catalog__main in earlier runs.
+PUBLISH_STEPS = ("catalog__publish", "catalog__main")
 RECONCILIATION_STEP = "semantic__reconciliation"
 RUNNING_STATES = ("STARTED", "STARTING", "QUEUED", "NOT_STARTED", "CANCELING")
 
@@ -24,6 +25,11 @@ LAYERS = (
     ("gold", "Gold", "Data products"),
     ("model", "Model", "Facts and dimensions"),
 )
+
+
+def was_published(steps: Dict[str, str]) -> bool:
+    """Whether a run's publish step succeeded (its step name changed with environments)."""
+    return any(steps.get(step) == "SUCCESS" for step in PUBLISH_STEPS)
 
 
 @dataclass
@@ -112,7 +118,7 @@ def layer_of(asset_or_step: str) -> str:
     return asset_or_step.replace("/", "_").split("_", 1)[0]
 
 
-def summarize_run(status: Dict[str, Any], now: Optional[float] = None) -> RunSummary:
+def summarize_run(status: Dict[str, Any], now: Optional[float] = None, branch: str = "main") -> RunSummary:
     """Shape ``get_run_status`` into what the home page says about the run."""
     now = time.time() if now is None else now
     steps: Dict[str, str] = status.get("steps", {})
@@ -127,7 +133,7 @@ def summarize_run(status: Dict[str, Any], now: Optional[float] = None) -> RunSum
         layer.warning_checks = [check for check in warnings if check.table.split(".")[0] == key]
         layers.append(layer)
 
-    published = steps.get(PUBLISH_STEP) == "SUCCESS"
+    published = was_published(steps)
     reconciliation = steps.get(RECONCILIATION_STEP)
     reconciled = None if reconciliation in (None, "SKIPPED") else reconciliation == "SUCCESS"
     end = status.get("end_time") or status.get("start_time") or now
@@ -136,9 +142,9 @@ def summarize_run(status: Dict[str, Any], now: Optional[float] = None) -> RunSum
 
     if run_status in RUNNING_STATES:
         headline = "A pipeline run is in progress."
-        detail = "main still shows the data of the last publish. This page shows the run as it goes."
+        detail = f"{branch} still shows the data of the last publish. This page shows the run as it goes."
     elif published:
-        headline = f"main is up to date, published {ended_ago} ago."
+        headline = f"{branch} is up to date, published {ended_ago} ago."
         detail = "Every blocking check passed in the last run."
         if warnings:
             detail += f" {len(warnings)} {'check needs' if len(warnings) == 1 else 'checks need'} attention."
@@ -153,7 +159,7 @@ def summarize_run(status: Dict[str, Any], now: Optional[float] = None) -> RunSum
             count = len(status["step_failures"])
             reasons.append(f"{count} {'step' if count == 1 else 'steps'} failed")
         detail = ("Because " + " and ".join(reasons) + ", " if reasons else "") + (
-            "main still holds the data of the previous publish."
+            f"{branch} still holds the data of the previous publish."
         )
 
     return RunSummary(
@@ -181,7 +187,7 @@ def summarize_sources(ingestion: Dict[str, Any]) -> Sources:
     )
 
 
-def latest_run_status(read: Any) -> Optional[Dict[str, Any]]:
-    """``get_run_status`` of the newest pipeline run, or None when there is none yet."""
-    runs = read.list_runs(limit=1, job=PIPELINE_JOB)["runs"]
+def latest_run_status(read: Any, env: str = "main") -> Optional[Dict[str, Any]]:
+    """``get_run_status`` of the environment's newest pipeline run, or None when there is none yet."""
+    runs = read.list_runs(limit=1, job=PIPELINE_JOB, env=env)["runs"]
     return read.get_run_status(runs[0]["run_id"]) if runs else None

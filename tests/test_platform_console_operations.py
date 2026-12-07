@@ -52,7 +52,7 @@ EVAL_STATUS = {
 KEPT_STATUS = {
     "run_id": KEPT, "job": "novalake_pipeline", "status": "FAILURE", "start_time": NOW - 7200, "end_time": NOW - 7000,
     "tags": {}, "nessie_branch": "run-a1b2c3d4", "nessie_branch_exists": True,
-    "steps": {"silver_orders": "SUCCESS", "catalog__main": "SKIPPED"},
+    "steps": {"silver_orders": "SUCCESS", "catalog__publish": "SKIPPED"},
     "step_failures": [], "error_logs": [],
     "failed_checks": [{"asset": "silver/orders", "check": "unique_order_id", "passed": False, "severity": "ERROR",
                        "metadata": {"duplicated_keys": 3}}],
@@ -65,7 +65,7 @@ KEPT_STATUS = {
 PUBLISHED_STATUS = {
     "run_id": PUBLISHED, "job": "novalake_pipeline", "status": "SUCCESS", "start_time": NOW - 3600,
     "end_time": NOW - 3379, "tags": {}, "nessie_branch": "run-fc2de9cd", "nessie_branch_exists": False,
-    "steps": {"bronze_orders": "SUCCESS", "catalog__main": "SUCCESS", "semantic__reconciliation": "SUCCESS"},
+    "steps": {"bronze_orders": "SUCCESS", "catalog__publish": "SUCCESS", "semantic__reconciliation": "SUCCESS"},
     "step_failures": [], "error_logs": [], "failed_checks": [], "warning_checks": [], "passed_check_count": 120,
     "materializations": [{"asset": "bronze/orders", "metadata": {"row_count": 15164, "source": "cdc"}}],
 }
@@ -113,9 +113,10 @@ class FakeRead:
         if name in self.fail:
             raise ConnectionError(f"{name} unreachable")
 
-    def list_runs(self, limit=10, job=""):
+    def list_runs(self, limit=10, job="", env="main"):
         self._maybe_fail("list_runs")
         self.asked.append(("list_runs", limit, job))
+        self.envs = [*getattr(self, "envs", []), env]
         return {"runs": [run for run in self.runs if not job or run["job"] == job][:limit]}
 
     def get_run_status(self, run_id):
@@ -231,6 +232,7 @@ def test_feed_state_follows_the_connector_lag_and_topics():
 pytest.importorskip("starlette")
 from starlette.testclient import TestClient  # noqa: E402
 
+from platform_console import environment  # noqa: E402
 from platform_console.app import SECTIONS, create_app  # noqa: E402
 
 
@@ -355,3 +357,59 @@ def test_home_links_the_run_and_the_sources_to_their_console_pages():
     assert 'href="/runs/1a2b3c4d-0000-0000-0000-000000000000"' in body
     assert 'href="/ingestion"' in body
     assert home.PIPELINE_JOB  # the home page still reads only pipeline runs
+
+
+
+# --- Environments (ADR-024) -------------------------------------------------------------------------
+
+
+def test_every_page_names_its_environment_and_production_is_the_default():
+    body = client().get("/runs").text
+    assert "Production" in body and 'id="env-select"' in body
+    assert '<option value="dev"' in body and '<option value="main" selected>' in body
+
+
+def test_choosing_an_environment_remembers_it_and_pages_read_it():
+    read = FakeRead()
+    browser = client(read)
+    response = browser.get("/env", params={"env": "dev", "next": "/runs?job=novalake_pipeline&env=uat"},
+                           follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/runs?job=novalake_pipeline"  # the page's own env is dropped
+    assert "novalake_env=dev" in response.headers["set-cookie"]
+    body = browser.get("/runs").text
+    assert read.envs[-1] == "dev"
+    assert "Not production" in body and "previews" in body
+    browser.get("/runs", params={"env": "uat"})  # a link to another environment wins, and is remembered
+    assert read.envs[-1] == "uat"
+    browser.get("/runs")
+    assert read.envs[-1] == "uat"
+
+
+def test_unknown_environments_and_foreign_return_paths_fall_back_safely():
+    read = FakeRead()
+    browser = client(read)
+    response = browser.get("/env", params={"env": "prod", "next": "https://evil.example/x"}, follow_redirects=False)
+    assert response.headers["location"] == "/" and "novalake_env=main" in response.headers["set-cookie"]
+    browser.get("/runs", params={"env": "feature/not-a-branch"})  # a feature needs its Nessie branch
+    assert read.envs[-1] == "main"
+    for target in ("//evil.example", "javascript:alert(1)", "runs"):
+        assert environment.safe_next(target) == "/"
+
+
+def test_ingestion_reads_the_environment_branch():
+    read = FakeRead()
+    client(read).get("/ingestion", params={"env": "dev"}, follow_redirects=False)
+    assert ("get_ingestion_status", "dev") in read.asked
+
+
+
+def test_environment_branches_are_not_mistaken_for_kept_runs():
+    branches = {"branches": [
+        {"name": "run-1a2b3c4d", "hash": "a", "changed_tables": []},
+        {"name": "dev", "hash": "b", "environment": "dev", "kind": "environment"},
+        {"name": "main", "hash": "c", "environment": "main", "kind": "environment"},
+    ]}
+    rows = operations.branch_rows(branches, [])
+    assert [row.name for row in rows] == ["main", "dev", "run-1a2b3c4d"]
+    assert rows[1].is_environment and not rows[1].run_prefix and not rows[0].is_environment

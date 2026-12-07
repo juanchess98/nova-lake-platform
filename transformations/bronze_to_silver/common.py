@@ -244,6 +244,12 @@ def _replace_scope(spark: Any, identifier: str, scope_column: str, scope_view: s
     rows.writeTo(identifier).append()
 
 
+def bronze_rebuilt_since(rebuilt_at: Sequence[Optional[str]], watermark: Optional[str]) -> bool:
+    """Whether a Bronze table (the entity's or an ancestor's) was rebuilt after Silver's watermark. Both are
+    ``cdc.WATERMARK_FORMAT`` strings in the same time zone, so they compare as text."""
+    return watermark is not None and any(stamp and stamp > watermark for stamp in rebuilt_at)
+
+
 def publish_silver_incremental(
     job: JobRun,
     entity: str,
@@ -255,6 +261,8 @@ def publish_silver_incremental(
 
     - Bronze from CSV (no ``_cdc_op``): full rebuild, as before Module 8.
     - Bronze from CDC, first run or no watermark on Silver: full rebuild from the live rows.
+    - Bronze of this entity or an ancestor rebuilt after the watermark (``novalake.cdc.rebuilt_at``, ADR-024):
+      full rebuild, because rows the rebuild dropped (deleted keys) are in no incremental scope.
     - Otherwise: the scope of the keys changed since Silver's watermark (``incremental_scope``) is deleted
       from Silver and quarantine and recomputed with the same ``transform`` and the full parent tables.
 
@@ -275,15 +283,19 @@ def publish_silver_incremental(
 
     # Formatted by Spark in its session time zone and parsed back the same way, never through Python datetimes.
     stamps = [
-        bronze(name).agg(F.date_format(F.max(INGESTED_AT), "yyyy-MM-dd HH:mm:ss.SSSSSS")).collect()[0][0]
+        bronze(name).agg(F.date_format(F.max(INGESTED_AT), cdc.WATERMARK_FORMAT)).collect()[0][0]
         for name in [entity, *ancestors(entity)]
     ]
     latest = max((stamp for stamp in stamps if stamp), default=None)
     silver_id = table_identifier("silver", entity)
     quarantine_id = table_identifier(QUARANTINE_NAMESPACE, entity)
     previous = table_property(spark, silver_id, cdc.WATERMARK_PROPERTY)
+    rebuilt = [
+        table_property(spark, table_identifier("bronze", name), cdc.REBUILT_AT_PROPERTY)
+        for name in [entity, *ancestors(entity)]
+    ]
 
-    if previous is None or not table_exists(spark, quarantine_id):
+    if previous is None or not table_exists(spark, quarantine_id) or bronze_rebuilt_since(rebuilt, previous):
         publish_silver(job, entity, transform(live_rows(bronze_df)))
         mode, scope_size = "rebuild", None
     else:

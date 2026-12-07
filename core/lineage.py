@@ -10,7 +10,9 @@ datasets the job read (from the pipeline registry) and wrote, with dataset facet
 - ``outputStatistics`` (output facet): the row count.
 
 Orchestrated jobs point to their Dagster run with a ``parent`` run facet, so Marquez groups the steps of
-one pipeline run. The ``catalog/main`` publish step reports which tables it merged into ``main``.
+one pipeline run. The ``catalog/publish`` step reports which tables it merged into the environment's branch.
+Each environment (ADR-024) reports in its own namespace (``novalake`` for production, ``novalake-dev``, ...),
+set by Dagster in ``NOVALAKE_LINEAGE_NAMESPACE``.
 
 Lineage is observability, not control: when ``NOVALAKE_LINEAGE_URL`` is empty, nothing is sent, and a
 failure to send is logged and never fails a job.
@@ -46,7 +48,9 @@ from core.contracts import load_contract
 from core.quality import CheckResult
 
 LINEAGE_URL_ENV_VAR = "NOVALAKE_LINEAGE_URL"
-NAMESPACE = os.getenv("NOVALAKE_LINEAGE_NAMESPACE", "novalake")
+NAMESPACE_ENV_VAR = "NOVALAKE_LINEAGE_NAMESPACE"
+DEFAULT_NAMESPACE = "novalake"
+NAMESPACE = os.getenv(NAMESPACE_ENV_VAR, DEFAULT_NAMESPACE)
 RAW_NAMESPACE = "file"
 PRODUCER = "urn:novalake:core.lineage"
 PARENT_RUN_ENV_VAR = "NOVALAKE_PARENT_RUN_ID"
@@ -92,9 +96,9 @@ def _parent_facets(parent_run_id: Optional[str], parent_job: Optional[str]) -> d
     }
 
 
-def _job(name: str, description: str) -> Job:
+def _job(name: str, description: str, namespace: Optional[str] = None) -> Job:
     return Job(
-        namespace=NAMESPACE,
+        namespace=namespace or NAMESPACE,
         name=name,
         facets={
             "jobType": job_type_job.JobTypeJobFacet(processingType="BATCH", integration="NOVALAKE", jobType="JOB"),
@@ -211,12 +215,17 @@ def publish_event(
     tables: Sequence[str],
     parent_run_id: Optional[str] = None,
     parent_job: Optional[str] = None,
+    target: str = "main",
+    namespace: Optional[str] = None,
 ) -> RunEvent:
-    """The write-audit-publish merge: the run's tables became visible on ``main``."""
+    """The write-audit-publish merge: the run's tables became visible on the environment's branch (``target``),
+    reported in the environment's lineage namespace."""
+    namespace = namespace or NAMESPACE
     run_facets = _parent_facets(parent_run_id, parent_job)
     run_facets["nessie"] = tags_run.TagsRunFacet(
         tags=[
             tags_run.TagsRunFacetFields(key="branch", value=branch, source="NESSIE"),
+            tags_run.TagsRunFacetFields(key="target", value=target, source="NESSIE"),
             tags_run.TagsRunFacetFields(key="main_hash", value=main_hash, source="NESSIE"),
         ]
     )
@@ -225,8 +234,12 @@ def publish_event(
         eventTime=_now(),
         producer=PRODUCER,
         run=Run(runId=run_id, facets=run_facets),
-        job=_job("publish_main", "Merge the run's Nessie branch into main after every blocking check passed."),
-        inputs=[InputDataset(namespace=NAMESPACE, name=table) for table in tables],
+        job=_job(
+            "publish_main",
+            "Merge the run's Nessie branch into the environment's branch after every blocking check passed.",
+            namespace,
+        ),
+        inputs=[InputDataset(namespace=namespace, name=table) for table in tables],
     )
 
 

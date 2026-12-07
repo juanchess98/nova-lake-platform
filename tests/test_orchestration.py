@@ -4,6 +4,7 @@ import json
 import os
 
 import pytest
+import yaml
 
 dagster = pytest.importorskip("dagster", reason="Dagster is installed from requirements-dev.txt")
 
@@ -13,14 +14,19 @@ from core.config import (  # noqa: E402
     AGENT_WORKSPACES_ENV_VAR,
     CATALOG_REF_ENV_VAR,
     DECLARED_CHECKS_ENV_VAR,
+    PROJECT_ROOT,
     RAW_DIR_ENV_VAR,
     SOURCE_ENV_VAR,
 )
 from core.contracts import load_contract  # noqa: E402
-from core.lineage import PARENT_JOB_ENV_VAR, PARENT_RUN_ENV_VAR  # noqa: E402
+from core.environments import ENVIRONMENTS_DIR_ENV_VAR, load_environments, resolve  # noqa: E402
+from core.lineage import NAMESPACE_ENV_VAR, PARENT_JOB_ENV_VAR, PARENT_RUN_ENV_VAR  # noqa: E402
 from core.pipeline import ENTITIES, JOBS, tables  # noqa: E402
 from core.quality import ERROR  # noqa: E402
 from orchestration.assets import (  # noqa: E402
+    ENVIRONMENT_PARTITIONS,
+    KIND_TAG,
+    PIPELINE_KIND,
     PUBLISH_KEY,
     SEMANTIC_RECONCILIATION_KEY,
     WORKSPACE_TAG,
@@ -28,7 +34,13 @@ from orchestration.assets import (  # noqa: E402
     run_env,
     spark_submit_command,
 )
-from orchestration.definitions import EVAL_JOB_NAME, PIPELINE_JOB_NAME, defs  # noqa: E402
+from orchestration.definitions import (  # noqa: E402
+    EVAL_JOB_NAME,
+    PIPELINE_JOB_NAME,
+    PRODUCTION_SCHEDULE_NAME,
+    defs,
+    environment_schedules,
+)
 
 
 @pytest.fixture(scope="module")
@@ -69,7 +81,7 @@ def test_pipeline_job_builds_every_registry_job():
     job = defs.resolve_job_def(PIPELINE_JOB_NAME)
 
     assert {node.name for node in job.graph.node_defs} == (
-        {spec.name for spec in JOBS} | {"catalog__main", "semantic__reconciliation"}
+        {spec.name for spec in JOBS} | {"catalog__publish", "semantic__reconciliation"}
     )
 
 
@@ -109,7 +121,7 @@ def test_eval_runs_read_injected_raw_files_and_never_publish():
         run_env("1a2b3c4d-0000", "novalake_eval", "../../etc")
 
     job = defs.resolve_job_def(EVAL_JOB_NAME)
-    assert {node.name for node in job.graph.node_defs} == {spec.name for spec in JOBS}  # no catalog__main
+    assert {node.name for node in job.graph.node_defs} == {spec.name for spec in JOBS}  # no catalog__publish
 
 
 def test_assets_carry_contract_owner_freshness_and_schema(asset_graph):
@@ -154,3 +166,48 @@ def test_runs_of_workspace_code_are_never_published():
     ensure_publishable("1a2b3c4d-0000", {"novalake/source": "cdc"})
     with pytest.raises(ValueError, match="never be published"):
         ensure_publishable("1a2b3c4d-0000", {WORKSPACE_TAG: "ws-1a2b3c4d"})
+
+
+def test_every_asset_and_check_is_partitioned_by_environment(asset_graph):
+    # ADR-024: a run's partition key is its environment, so each environment keeps its own materializations
+    # and check results.
+    for key in asset_graph.get_all_asset_keys():
+        node = asset_graph.get(key)
+        if key.path[0] != "raw":
+            assert node.partitions_def == ENVIRONMENT_PARTITIONS, key
+    for check_key in asset_graph.asset_check_keys:
+        assert asset_graph.get_check_spec(check_key).partitions_def == ENVIRONMENT_PARTITIONS, check_key
+
+
+def test_pipeline_runs_are_one_at_a_time_by_tag():
+    for name in (PIPELINE_JOB_NAME, EVAL_JOB_NAME):
+        assert defs.resolve_job_def(name).tags[KIND_TAG] == PIPELINE_KIND
+    config = yaml.safe_load((PROJECT_ROOT / "orchestration" / "dagster.yaml").read_text(encoding="utf-8"))
+    limits = config["run_coordinator"]["config"]["tag_concurrency_limits"]
+    assert {"key": KIND_TAG, "value": PIPELINE_KIND, "limit": 1} in limits
+
+
+def test_schedules_come_from_the_environments():
+    schedules = environment_schedules()
+    scheduled = [e for e in load_environments().environments if e.schedule]
+    assert [s.name for s in schedules] == [PRODUCTION_SCHEDULE_NAME]  # only main has a cron today
+    assert schedules[0].cron_schedule == scheduled[0].schedule
+    request = schedules[0](dagster.build_schedule_context())
+    assert request.partition_key == "main"
+    assert defs.resolve_schedule_def(PRODUCTION_SCHEDULE_NAME).job_name == PIPELINE_JOB_NAME
+
+
+def test_environment_runs_fork_their_branch_and_report_in_their_namespace(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENVIRONMENTS_DIR_ENV_VAR, str(tmp_path))
+    run_id = "1a2b3c4d-0000"
+    main = run_env(run_id, "novalake_pipeline", environment=resolve("main"))
+    assert main[CATALOG_REF_ENV_VAR] == "run-1a2b3c4d" and main[NAMESPACE_ENV_VAR] == "novalake"
+    assert "PYTHONPATH" not in main  # production runs the project checkout until its worktree exists
+    with pytest.raises(ValueError, match="platform_ops.environments sync dev"):
+        run_env(run_id, "novalake_pipeline", environment=resolve("dev"))
+    (tmp_path / "dev" / "core").mkdir(parents=True)
+    (tmp_path / "dev" / "core" / "config.py").write_text("", encoding="utf-8")
+    dev = run_env(run_id, "novalake_pipeline", environment=resolve("dev"))
+    assert dev[NAMESPACE_ENV_VAR] == "novalake-dev"
+    assert dev["PYTHONPATH"].split(os.pathsep)[0] == (tmp_path / "dev").as_posix()  # dev's code first
+    assert DECLARED_CHECKS_ENV_VAR in dev

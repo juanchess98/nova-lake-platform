@@ -12,6 +12,7 @@ from decimal import Decimal
 import pytest
 
 from core import semantic
+from core.config import PROJECT_ROOT
 from core.contracts import load_contract
 
 CONTRACT = load_contract()
@@ -170,11 +171,22 @@ def test_api_token_is_an_hs256_jwt_signed_with_the_secret():
     assert base64.urlsafe_b64decode(padded(signature)) == expected
 
 
-def test_cube_reads_main_read_only_through_the_catalog_root():
+def test_api_token_carries_the_environment_ref():
+    token = semantic.api_token("secret", lifetime_seconds=60, now=1000, ref="feature/x")
+    payload = token.split(".")[1]
+
+    assert json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["ref"] == "feature/x"
+
+
+def test_cube_reads_the_ref_of_the_security_context_read_only():
     config = (semantic.SEMANTIC_DIR / "cube.js").read_text(encoding="utf-8")
 
     assert "READ_ONLY" in config and "NOVALAKE_CATALOG_URI" in config
-    assert "/main" not in config, "a ref in the endpoint is doubled by DuckDB 1.5 (ADR-022 spike addendum)"
+    assert 'DEFAULT_REF = "main"' in config  # BI and agents read production without a ref
+    assert "encodeURIComponent(ref)" in config and "contextToAppId" in config  # one cache per environment
+    assert "contextToOrchestratorId" in config  # and one driver: without it every ref reads through main's
+    dockerfile = (PROJECT_ROOT / "infra" / "cube" / "Dockerfile").read_text(encoding="utf-8")
+    assert "DUCKDB_NODE_API_VERSION=2." in dockerfile, "DuckDB 1.5 reads only main (ADR-024 spike addendum)"
 
 
 def test_a_join_must_name_its_cube_and_columns():

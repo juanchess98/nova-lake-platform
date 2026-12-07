@@ -5,17 +5,22 @@ quarantine tables). The asset body runs the unchanged job script with ``spark-su
 Dagster Pipes; the job reports materialization metadata and check results back to Dagster.
 ERROR-severity checks are blocking, so a failed check stops downstream assets in the same run.
 
-Write-audit-publish (ADR-013): every step of a run writes to the run's Nessie branch
-(``run-<run id>``). The ``catalog/main`` asset depends on every table, so it runs only when all
-blocking checks passed; it merges the branch into ``main`` and deletes it. A failed run leaves
-``main`` untouched and keeps its branch for inspection.
+Environments (ADR-024): every asset and check is partitioned by environment (the dynamic partitions
+``novalake_env``: ``main``, ``uat``, ``dev``, and features). A run's partition key is its environment: it
+executes that environment's code (its worktree) on that environment's data.
 
-Module 10 (ADR-022): after the publish, ``semantic/reconciliation`` asks Cube (the semantic layer, reading
-``main``) for every governed measure and compares it with the Gold products. A drifting measure fails it.
+Write-audit-publish (ADR-013) inside the environment: every step of a run writes to the run's Nessie branch
+(``run-<run id>``), forked from the environment's branch. The ``catalog/publish`` asset depends on every table,
+so it runs only when all blocking checks passed; it merges the run's branch into the environment's branch and
+deletes it. A failed run leaves the environment untouched and keeps its branch for inspection.
+
+Module 10 (ADR-022): after the publish, ``semantic/reconciliation`` asks Cube (the semantic layer, reading the
+environment) for every governed measure and compares it with the Gold products. A drifting measure fails it.
 """
 
 import json
 import os
+import warnings
 from datetime import timedelta
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional
@@ -26,6 +31,7 @@ from dagster import (
     AssetKey,
     AssetsDefinition,
     AssetSpec,
+    DynamicPartitionsDefinition,
     Failure,
     FreshnessPolicy,
     MaterializeResult,
@@ -43,7 +49,6 @@ from core.catalog import NessieBranches, run_branch_name
 from core.config import (
     CATALOG_REF_ENV_VAR,
     DECLARED_CHECKS_ENV_VAR,
-    DEFAULT_BRANCH,
     PROJECT_ROOT,
     RAW_DIR_ENV_VAR,
     SOURCE_ENV_VAR,
@@ -52,11 +57,18 @@ from core.config import (
     workspace_root,
 )
 from core.contracts import load_contract
+from core.environments import Environment, code_root, resolve
 from core.pipeline import ENTITIES, JOBS, JobSpec, TableSpec, tables
 from core.quality import ERROR
 
 SPARK_SUBMIT = "/opt/spark/bin/spark-submit"
-PUBLISH_KEY = AssetKey(["catalog", DEFAULT_BRANCH])
+# Environments (ADR-024) are the partitions of every asset: a run's partition key is its environment.
+# Partitioned asset checks are a Dagster preview feature (ADR-024 spike addendum): accepted, without the warning.
+warnings.filterwarnings("ignore", message="Specifying a partitions_def on an AssetCheckSpec", category=Warning)
+ENVIRONMENT_PARTITIONS = DynamicPartitionsDefinition(name="novalake_env")
+PUBLISH_KEY = AssetKey(["catalog", "publish"])
+# The publish step's key in runs from before environments (Module 11 phase 6), when it merged into main only.
+LEGACY_PUBLISH_STEP = "catalog__main"
 PUBLISH_GROUP = "publish"
 SEMANTIC_RECONCILIATION_KEY = AssetKey(["semantic", "reconciliation"])
 SEMANTIC_GROUP = "semantic"
@@ -69,6 +81,10 @@ SOURCE_TAG = "novalake/source"
 # evaluation job accepts it, and a run with it never publishes.
 WORKSPACE_TAG = "novalake/workspace"
 WORKSPACE_JOBS = ("novalake_eval",)
+# Run tag of every job that runs Spark: the run queue runs one of them at a time (orchestration/dagster.yaml),
+# while other runs (phase 6.2 actions) do not wait behind them.
+KIND_TAG = "novalake/kind"
+PIPELINE_KIND = "pipeline"
 
 
 def table_key(table: TableSpec) -> AssetKey:
@@ -161,6 +177,7 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
             owners=[table.owner] if table.owner else None,
             freshness_policy=freshness_policy(table),
             metadata=table_metadata(table, job),
+            partitions_def=ENVIRONMENT_PARTITIONS,
         )
         for table in job.writes
     ]
@@ -170,50 +187,65 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
             asset=table_key(table),
             description=check.description,
             blocking=check.severity == ERROR,
+            partitions_def=ENVIRONMENT_PARTITIONS,
         )
         for table in job.writes
         for check in table.checks
     ]
 
-    @multi_asset(name=job.name, specs=specs, check_specs=check_specs)
+    @multi_asset(name=job.name, specs=specs, check_specs=check_specs, partitions_def=ENVIRONMENT_PARTITIONS)
     def _job_asset(context: AssetExecutionContext, pipes_subprocess_client: PipesSubprocessClient):
+        environment = resolve(context.partition_key)
+        workspace = context.run.tags.get(WORKSPACE_TAG, "")
         env = run_env(
             context.run_id,
             context.job_name,
             context.run.tags.get(RAW_DIR_TAG, ""),
             context.run.tags.get(SOURCE_TAG, ""),
-            context.run.tags.get(WORKSPACE_TAG, ""),
+            workspace,
+            environment,
         )
-        code_root = code_root_for(context.run.tags.get(WORKSPACE_TAG, ""))
-        branch = NessieBranches().ensure(run_branch_name(context.run_id))
-        context.log.info(f"Writing {', '.join(t.key for t in job.writes)} to Nessie branch {branch.name}")
-        if code_root != PROJECT_ROOT:
-            context.log.info(f"Running agent workspace code from {code_root}")
+        root = code_root_for(workspace, environment)
+        branch = NessieBranches().ensure(run_branch_name(context.run_id), source=environment.nessie_branch)
+        context.log.info(
+            f"Environment {environment.name}: writing {', '.join(t.key for t in job.writes)} to Nessie branch "
+            f"{branch.name}, forked from {environment.nessie_branch}"
+        )
+        if root != PROJECT_ROOT:
+            context.log.info(f"Running code from {root}")
         return pipes_subprocess_client.run(
             context=context,
-            command=spark_submit_command(job.script, code_root),
-            cwd=str(code_root),
+            command=spark_submit_command(job.script, root),
+            cwd=str(root),
             env=env,
         ).get_results()
 
     return _job_asset
 
 
-def code_root_for(workspace: str) -> Path:
-    """The code a run executes: the project, or an agent workspace (``novalake/workspace`` tag)."""
-    if not workspace:
+def code_root_for(workspace: str, environment: Optional[Environment] = None) -> Path:
+    """The code a run executes: an agent workspace (``novalake/workspace`` tag), or the worktree of the run's
+    environment (production falls back to the project checkout until its worktree exists)."""
+    if workspace:
+        root = workspace_root(workspace)
+        if not (root / "core" / "config.py").is_file():
+            raise ValueError(f"Agent workspace {workspace!r} not found at {root}")
+        return root
+    if environment is None:
         return PROJECT_ROOT
-    root = workspace_root(workspace)
-    if not (root / "core" / "config.py").is_file():
-        raise ValueError(f"Agent workspace {workspace!r} not found at {root}")
-    return root
+    return code_root(environment, fallback=PROJECT_ROOT)
 
 
 def run_env(
-    run_id: str, job_name: str = "", raw_dir: str = "", source: str = "", workspace: str = ""
+    run_id: str,
+    job_name: str = "",
+    raw_dir: str = "",
+    source: str = "",
+    workspace: str = "",
+    environment: Optional[Environment] = None,
 ) -> Dict[str, str]:
-    """Environment for a run's Spark job: read and write the run's branch, never ``main``, and report
-    lineage under the Dagster run.
+    """Environment for a run's Spark job: read and write the run's branch, never an environment's own branch,
+    and report lineage under the Dagster run, in the environment's lineage namespace.
 
     ``raw_dir`` comes from the run tag ``novalake/raw_dir``: fault-injection runs (Module 7) read a
     modified copy of the raw files from that project directory. ``source`` comes from ``novalake/source``.
@@ -222,6 +254,8 @@ def run_env(
     the checks Dagster declares, so it can evaluate new checks from the workspace's registry on its own.
     """
     env = {CATALOG_REF_ENV_VAR: run_branch_name(run_id), lineage.PARENT_RUN_ENV_VAR: run_id}
+    if environment is not None:
+        env[lineage.NAMESPACE_ENV_VAR] = environment.lineage_namespace
     if job_name:
         env[lineage.PARENT_JOB_ENV_VAR] = job_name
     if raw_dir:
@@ -231,12 +265,14 @@ def run_env(
         if source not in SOURCES:
             raise ValueError(f"Run tag {SOURCE_TAG} must be one of {', '.join(SOURCES)}, not {source!r}")
         env[SOURCE_ENV_VAR] = source
-    if workspace:
-        if job_name not in WORKSPACE_JOBS:
-            raise ValueError(f"Run tag {WORKSPACE_TAG} is only allowed on {', '.join(WORKSPACE_JOBS)}, not {job_name!r}")
-        python_path = [code_root_for(workspace).as_posix(), *os.getenv("PYTHONPATH", "").split(os.pathsep)]
+    if workspace and job_name not in WORKSPACE_JOBS:
+        raise ValueError(f"Run tag {WORKSPACE_TAG} is only allowed on {', '.join(WORKSPACE_JOBS)}, not {job_name!r}")
+    root = code_root_for(workspace, environment)
+    if root != PROJECT_ROOT:
+        # The job imports its own code first: an agent workspace's, or the environment's worktree.
+        python_path = [root.as_posix(), *os.getenv("PYTHONPATH", "").split(os.pathsep)]
         env["PYTHONPATH"] = os.pathsep.join(path for path in python_path if path)
-        # The workspace's registry may add checks Dagster has not declared: the job evaluates those itself.
+        # That registry may add checks Dagster has not declared: the job evaluates those itself.
         env[DECLARED_CHECKS_ENV_VAR] = json.dumps(declared_check_names())
     return env
 
@@ -262,28 +298,41 @@ def ensure_publishable(run_id: str, tags: Mapping[str, str]) -> None:
     deps=[table_key(table) for table in tables()],
     group_name=PUBLISH_GROUP,
     kinds={"nessie"},
+    partitions_def=ENVIRONMENT_PARTITIONS,
     description=(
-        "Published lakehouse state: the run's Nessie branch merged into main. Runs only after every table "
-        "in the run passed its blocking checks."
+        "Published state of an environment: the run's Nessie branch merged into the environment's branch (main "
+        "for production). Runs only after every table in the run passed its blocking checks."
     ),
 )
-def publish_main(context: AssetExecutionContext) -> MaterializeResult:
+def publish_environment(context: AssetExecutionContext) -> MaterializeResult:
     ensure_publishable(context.run_id, context.run.tags)
+    environment = resolve(context.partition_key)
     nessie = NessieBranches()
     branch = run_branch_name(context.run_id)
-    published = nessie.changed_tables(branch)
-    main_hash = nessie.merge(branch, message=f"Publish Dagster run {context.run_id}")
+    published = nessie.changed_tables(branch, target=environment.nessie_branch)
+    target_hash = nessie.merge(branch, target=environment.nessie_branch, message=f"Publish Dagster run {context.run_id}")
     nessie.delete(branch)
     lineage.LineageEmitter().emit(
         lineage.publish_event(
-            lineage.new_run_id(), branch, main_hash, published, parent_run_id=context.run_id, parent_job=context.job_name
+            lineage.new_run_id(),
+            branch,
+            target_hash,
+            published,
+            parent_run_id=context.run_id,
+            parent_job=context.job_name,
+            target=environment.nessie_branch,
+            namespace=environment.lineage_namespace,
         )
     )
-    context.log.info(f"Merged {branch} into {DEFAULT_BRANCH} ({len(published)} tables) and deleted the branch")
+    context.log.info(
+        f"Merged {branch} into {environment.nessie_branch} ({len(published)} tables) and deleted the branch"
+    )
     return MaterializeResult(
         metadata={
+            "environment": environment.name,
             "branch": branch,
-            "main_hash": main_hash,
+            "target_branch": environment.nessie_branch,
+            "target_hash": target_hash,
             "tables_published": MetadataValue.json(published),
             "table_count": len(published),
         }
@@ -295,22 +344,25 @@ def publish_main(context: AssetExecutionContext) -> MaterializeResult:
     deps=[PUBLISH_KEY],
     group_name=SEMANTIC_GROUP,
     kinds={"cube", "duckdb"},
+    partitions_def=ENVIRONMENT_PARTITIONS,
     description=(
         "The semantic layer agrees with the published data: every check in semantic/reconciliation.yaml asks "
-        "Cube for its measures on main and compares them, row by row, with the Gold product. Fails on any "
-        "missing row or different value."
+        "Cube for its measures on the environment and compares them, row by row, with the Gold product. Fails on "
+        "any missing row or different value."
     ),
 )
 def semantic_reconciliation(context: AssetExecutionContext) -> MaterializeResult:
-    results = semantic.reconcile_main()
+    environment = resolve(context.partition_key)
+    results = semantic.reconcile_ref(environment.nessie_branch)
     summaries = [result.summary() for result in results]
     failed = [result.product for result in results if not result.passed]
     metadata = {
         "products": len(results),
         "failed_products": MetadataValue.json(failed),
         "results": MetadataValue.json(summaries),
+        "environment": environment.name,
     }
     if failed:
         raise Failure(description=f"Cube measures do not reconcile with Gold: {', '.join(failed)}", metadata=metadata)
-    context.log.info(f"Cube reconciles with {len(results)} Gold products on main")
+    context.log.info(f"Cube reconciles with {len(results)} Gold products on {environment.nessie_branch}")
     return MaterializeResult(metadata=metadata)

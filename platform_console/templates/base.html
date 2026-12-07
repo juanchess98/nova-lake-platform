@@ -1,4 +1,4 @@
-{%- from "_macros.html" import external -%}
+{%- from "_macros.html" import external, state -%}
 <!doctype html>
 <html lang="en">
 <head>
@@ -57,6 +57,16 @@
             {%- endfor %}
           </ol>
         </nav>
+        <form class="env-switch" action="/env" method="get" id="env-form">
+          <label for="env-select">Environment</label>
+          <select id="env-select" name="env">
+            {%- for option in env_options %}
+            <option value="{{ option.name }}" {% if option.selected %}selected{% endif %}>{{ option.name }}{% if option.production %} (production){% endif %}</option>
+            {%- endfor %}
+          </select>
+          <input type="hidden" name="next" value="{{ here }}">
+          <button type="submit">Show</button>
+        </form>
         <form class="search" action="/search" method="get" role="search">
           <label class="visually-hidden" for="search-input">Search tables and measures</label>
           <input id="search-input" name="q" type="search" placeholder="Search tables and measures"
@@ -65,12 +75,20 @@
         </form>
       </header>
 
+      {%- if env.is_production %}
+      <p class="env-band env-production">{{ state("ok", "Production") }} <span>Showing <span class="id">{{ env.nessie_branch }}</span>, the published data.</span></p>
+      {%- else %}
+      <p class="env-band env-preview" role="status">{{ state("warning", "Not production") }} <span>Showing the environment <span class="id">{{ env.name }}</span>: its runs, its data on the Nessie branch <span class="id">{{ env.nessie_branch }}</span>, and its lineage. Its numbers are previews, not the business's figures.</span></p>
+      {%- endif %}
+
       <main id="main" tabindex="-1">
         {% block content %}{% endblock %}
       </main>
     </div>
   </div>
   <script>
+    // Choosing an environment shows it at once; the Show button stays for keyboards and without scripts.
+    document.getElementById("env-select").addEventListener("change", (event) => event.target.form.submit());
     // "/" focuses the search box, as in most consoles; typing in a field is left alone.
     document.addEventListener("keydown", (event) => {
       const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);

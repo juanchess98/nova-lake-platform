@@ -11,7 +11,7 @@ import os
 import re
 from pathlib import Path
 from typing import Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_ROOT / "data"
@@ -197,8 +197,11 @@ def catalog_ref() -> str:
 
 
 def catalog_uri(ref: str = "") -> str:
-    """Iceberg REST URI for a Nessie reference (``http://nessie:19120/iceberg/main``)."""
-    return f"{CATALOG_URI}/{ref or catalog_ref()}"
+    """Iceberg REST URI for a Nessie reference (``http://nessie:19120/iceberg/main``).
+
+    The reference is URL-encoded: it is a path segment, and feature branches keep their git names
+    (``feature/x`` -> ``.../iceberg/feature%2Fx``; ADR-024 spike). This is the only place a ref becomes a path."""
+    return f"{CATALOG_URI}/{quote(ref or catalog_ref(), safe='')}"
 
 
 def s3_endpoint_authority() -> str:

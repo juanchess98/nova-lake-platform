@@ -252,6 +252,28 @@ item_types:
       - Context, decision, alternatives, consequences, and status
     enforced_by: [review]
 
+  - id: environments
+    name: Environments (dev, uat, main) and features
+    level: L4
+    owner: platform maintainers
+    source_of_truth: governance/environments.yaml
+    paths: [governance/environments.yaml]
+    done:
+      - Each environment owns its data; promotion moves code through a pull request, never data
+      - Exactly one environment owns main; every environment has its own git branch, Nessie branch, and lineage namespace
+    enforced_by: [tests/test_environments.py]
+
+  - id: platform_operations
+    name: Platform operations (environment and feature worktrees, actions)
+    level: L2
+    owner: platform maintainers
+    source_of_truth: platform_ops/
+    paths: ["platform_ops/*"]
+    done:
+      - Runs on the host with the person's own git; never merges a git branch or pushes to main
+      - A behavior change comes with a test
+    enforced_by: [tests/test_platform_ops.py]
+
   - id: framework
     name: Operating framework
     level: L4
@@ -472,6 +494,15 @@ changes:
     items: [configuration]
     together: [core/config.py, .env.example]
     enforced_by: [review]
+
+  - id: environment_change
+    title: Add, remove, or change an environment
+    level: L4
+    version_bump: none
+    note: "An environment pairs a git branch with a Nessie branch and owns its data (ADR-024). Changing one changes where code is promoted and which data each reader sees."
+    items: [environments]
+    together: [governance/environments.yaml, docs/decisions.md, docs/architecture/, tests/test_environments.py]
+    enforced_by: [tests/test_environments.py]
 
   - id: change_framework_rule
     title: Change a rule of this framework

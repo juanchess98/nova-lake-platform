@@ -242,7 +242,10 @@ class FakeRead:
         self.asked.append(arguments)
         if self.refuse:
             raise ValueError(self.refuse)
-        return answer(self.rows, {**arguments})
+        result = answer(self.rows, {**arguments})
+        if arguments.get("env"):  # what query_metric says outside production
+            result["preview"] = f"Numbers of the environment {arguments['env']}, not published production data."
+        return result
 
     def get_change_policy(self, target):
         self.asked.append(target)
@@ -363,3 +366,14 @@ def test_search_links_measures_to_their_page():
 
     body = client(SearchRead()).get("/search", params={"q": "revenue"}).text
     assert 'href="/metrics/orders.revenue"' in body
+
+
+
+def test_a_measure_outside_production_is_a_labelled_preview():
+    read = FakeRead()
+    browser = client(read)
+    production = browser.get("/panels/metrics/orders.revenue/query").text
+    assert "env" not in read.asked[-1] and "A preview." not in production
+    body = browser.get("/panels/metrics/orders.revenue/query", params={"env": "dev"}).text
+    assert read.asked[-1]["env"] == "dev"
+    assert "A preview." in body and '<span class="id">dev</span>' in body

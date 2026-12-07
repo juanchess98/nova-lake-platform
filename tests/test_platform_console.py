@@ -168,7 +168,7 @@ def run_status(**overrides):
         "status": "SUCCESS",
         "start_time": NOW - 900,
         "end_time": NOW - 300,
-        "steps": {"bronze_orders": "SUCCESS", "silver_orders": "SUCCESS", "catalog__main": "SUCCESS",
+        "steps": {"bronze_orders": "SUCCESS", "silver_orders": "SUCCESS", "catalog__publish": "SUCCESS",
                   "semantic__reconciliation": "SUCCESS"},
         "materializations": [{"asset": "bronze/orders"}, {"asset": "silver/orders"}, {"asset": "gold/daily_revenue"}],
         "failed_checks": [],
@@ -201,7 +201,7 @@ def test_a_published_run_says_main_is_up_to_date():
 def test_a_failed_run_names_its_blocking_checks_and_links_them():
     status = run_status(
         status="FAILURE",
-        steps={"silver_orders": "SUCCESS", "catalog__main": "SKIPPED"},
+        steps={"silver_orders": "SUCCESS", "catalog__publish": "SKIPPED"},
         failed_checks=[{"asset": "silver/orders", "check": "unique_order_id", "severity": "ERROR"}],
         warning_checks=[{"asset": "silver/customers", "check": "rejection_rate_below_threshold", "severity": "WARN"}],
     )
@@ -236,7 +236,7 @@ def test_a_running_run_says_so():
 
 
 def test_a_reconciliation_failure_after_publish_is_reported():
-    steps = {"catalog__main": "SUCCESS", "semantic__reconciliation": "FAILURE"}
+    steps = {"catalog__publish": "SUCCESS", "semantic__reconciliation": "FAILURE"}
     summary = home.summarize_run(run_status(steps=steps), now=NOW)
     assert summary.published and summary.reconciled is False
     assert "do not match Gold" in summary.detail
@@ -321,7 +321,7 @@ class FakeRead:
         if name in self.fail:
             raise ConnectionError(f"{name} unreachable")
 
-    def list_runs(self, limit=10, job=""):
+    def list_runs(self, limit=10, job="", env="main"):
         self._maybe_fail("list_runs")
         assert job == home.PIPELINE_JOB
         return {"runs": self.runs[:limit]}
@@ -329,7 +329,7 @@ class FakeRead:
     def get_run_status(self, run_id):
         return self.status
 
-    def get_ingestion_status(self):
+    def get_ingestion_status(self, ref="main"):
         self._maybe_fail("get_ingestion_status")
         return self.ingestion
 
@@ -375,7 +375,7 @@ def test_run_panel_shows_each_layer_and_the_publish():
 
 def test_run_panel_lists_failed_checks_with_their_links():
     status = run_status(
-        status="FAILURE", steps={"catalog__main": "SKIPPED"},
+        status="FAILURE", steps={"catalog__publish": "SKIPPED"},
         failed_checks=[{"asset": "silver/orders", "check": "unique_order_id", "severity": "ERROR"}],
     )
     body = client(FakeRead(status=status)).get("/panels/run").text
@@ -448,3 +448,15 @@ def test_every_template_and_static_file_is_part_of_the_console():
     assert (CONSOLE_DIR / "static" / "fonts" / "OFL.txt").is_file()
     for template in (CONSOLE_DIR / "templates").rglob("*.html"):
         assert template.read_text(encoding="utf-8").strip(), f"{template.name} is empty"
+
+
+def test_runs_from_before_environments_count_as_published():
+    # ADR-024 renamed the publish step (catalog__main -> catalog__publish); older runs keep their step name.
+    assert home.was_published({"catalog__main": "SUCCESS"})
+    assert home.was_published({"catalog__publish": "SUCCESS"})
+    assert not home.was_published({"catalog__publish": "SKIPPED"})
+
+
+
+def test_the_run_summary_names_the_environment_branch():
+    assert home.summarize_run(run_status(), now=NOW, branch="dev").headline.startswith("dev is up to date")

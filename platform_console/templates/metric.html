@@ -11,14 +11,14 @@
       <div><dt>Owner</dt><dd>{{ measure.owner }}</dd></div>
       <div><dt>Version</dt><dd class="id">{{ measure.version }}</dd></div>
       <div><dt>Aggregation</dt><dd class="id">{{ measure.type }}</dd></div>
-      <div><dt>Reads</dt><dd><span class="id">main</span> only</dd></div>
+      <div><dt>Reads</dt><dd>{% if env.is_production %}<span class="id">main</span>{% else %}<span class="id">{{ env.nessie_branch }}</span>, as a preview{% endif %}</dd></div>
     </dl>
   </header>
 
   <div class="asset-grid">
     <div class="asset-main">
       <section class="panel" aria-labelledby="value-heading">
-        <h2 id="value-heading">Value on <span class="id">main</span></h2>
+        <h2 id="value-heading">Value on <span class="id">{{ env.nessie_branch }}</span></h2>
         <form id="metric-form" class="metric-form" action="{{ measure.url }}" method="get"
               hx-get="{{ panel_url }}" hx-target="#metric-answer" hx-swap="innerHTML">
           <div class="field">

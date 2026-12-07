@@ -19,7 +19,7 @@
 <h1 class="headline">No pipeline run yet.</h1>
 <p class="lede">
   Start one with <code>run_job pipeline</code>, or from <a href="{{ links.tool('dagster') }}">Dagster{{ external() }}</a>.
-  The first run loads every table and publishes them to main.
+  The first run loads every table and publishes them to {{ env.nessie_branch }}.
 </p>
 {%- else %}
 <h1 class="headline">{{ run.headline }}</h1>
@@ -30,7 +30,7 @@
 </p>
 
 {%- set layers = run.layers | list %}
-<ol class="column" aria-label="The last run, layer by layer, from the sources to main">
+<ol class="column" aria-label="The last run, layer by layer, from the sources to {{ env.nessie_branch }}">
   <li class="stratum stratum-sources">
     <div class="stratum-name"><a href="/ingestion">Sources</a> <span class="stratum-role">Postgres changes through Debezium</span></div>
     <div class="stratum-fact">
@@ -66,12 +66,12 @@
   </li>
 
   <li class="stratum stratum-main {% if not run.published %}stratum-main-held{% endif %}">
-    <div class="stratum-name">main <span class="stratum-role">What dashboards, agents, and DuckDB read</span></div>
+    <div class="stratum-name">{{ env.nessie_branch }} <span class="stratum-role">{% if env.is_production %}What dashboards, agents, and DuckDB read{% else %}What the environment {{ env.name }} publishes{% endif %}</span></div>
     <div class="stratum-fact">
       {%- if run.running %}Waiting for the run to finish
       {%- elif run.published %}Published by this run{% if run.reconciled %}, measures match Gold{% elif run.reconciled is false %}, measures do not match Gold{% endif %}
       {%- else %}Unchanged: this run kept its own branch{% endif %}
-      <a href="{{ links.nessie_commits('main') }}">Commits{{ external() }}</a>
+      <a href="{{ links.nessie_commits(env.nessie_branch) }}">Commits{{ external() }}</a>
     </div>
     <div class="stratum-state">
       {%- if run.running %}{{ state("idle", "Running") }}

@@ -1359,3 +1359,14 @@ Changes to the decision:
   - `cdc-setup` sets `delete.retention.ms` on the `ops` topics (default 30 days, `NOVALAKE_CDC_DELETE_RETENTION`);
   - a blocking check stops an incremental Bronze load when the environment's offsets are older than that retention. That environment needs a full reload of Bronze, and phase 6.1 chooses the mechanism (a Debezium ad hoc snapshot is the first candidate).
 - **Storage:** no change for environments. Snapshot expiration is a separate maintenance item.
+
+### Addendum: Phase 6.1 Implementation Notes
+
+Date: 2026-12-07. Where phase 6.1 settled what the decision left open, or departed from it:
+
+- **The full Bronze reload is a rebuild from the compacted topic, not a blocking check.** Bronze records when it last read its topic (`novalake.cdc.loaded_at`). A load older than the delete retention (`NOVALAKE_CDC_DELETE_RETENTION_DAYS`, default 30) rebuilds Bronze from the start of the topic, which compaction keeps as the latest event of every live key, and records `novalake.cdc.rebuilt_at`. Silver rebuilds in full when its Bronze, or an ancestor's, was rebuilt after its watermark, because an incremental Silver never sees the keys a rebuild dropped. No run stops, and no Debezium snapshot is needed.
+- **The partition tag is Dagster's own** (`dagster/partition`), so the run filter `novalake/env` was not added. Runs from before environments have no partition and count as production's.
+- **Cube needs `contextToOrchestratorId` too.** Cube keeps one driver per orchestrator id; with `contextToAppId` alone every environment read through the first driver created, `main`'s.
+- **The publish asset is `catalog/publish`.** Its step was `catalog__main`; the console reads both.
+- **Environment branches cannot be deleted** through `core.catalog` (only `main` was protected before); features can.
+- **Deferred to phase 6.2:** the platform's code location loading from a `main` worktree. Phase 6.1 loads it from the project checkout, while each run executes its environment's worktree.

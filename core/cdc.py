@@ -13,6 +13,7 @@ This module has no Spark dependency: the MCP server, the evaluation harness, and
 """
 
 import json
+import os
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -29,6 +30,18 @@ PUBLICATION_NAME = "novalake_cdc"
 # Table properties written by the CDC jobs.
 OFFSETS_PROPERTY = "novalake.cdc.offsets"  # Bronze: {"topic": ..., "partitions": {"0": next offset}}
 WATERMARK_PROPERTY = "novalake.cdc.processed_through"  # Silver: Bronze _ingestion_timestamp already processed
+# Bronze (ADR-024): when it last read its topic (epoch milliseconds), and the latest _ingestion_timestamp of its
+# last rebuild (the format of the Silver watermark). An environment that has not read its topic for longer than
+# the delete retention may have missed tombstones, so it rebuilds; Silver rebuilds after a Bronze rebuild.
+LOADED_AT_PROPERTY = "novalake.cdc.loaded_at"
+# Spark date_format pattern of the watermark and of rebuilt_at: formatted and compared in the session time zone.
+WATERMARK_FORMAT = "yyyy-MM-dd HH:mm:ss.SSSSSS"
+REBUILT_AT_PROPERTY = "novalake.cdc.rebuilt_at"
+
+# How long Kafka keeps a deleted key's tombstone after compaction (ADR-024 spike addendum: 24 hours by default,
+# shorter than an environment may go without a run).
+DELETE_RETENTION_DAYS_ENV_VAR = "NOVALAKE_CDC_DELETE_RETENTION_DAYS"
+DEFAULT_DELETE_RETENTION_DAYS = 30
 
 RUNNING = "RUNNING"
 
@@ -41,12 +54,27 @@ def topic(entity: str) -> str:
     return f"{TOPIC_PREFIX}.{SOURCE_SCHEMA}.{entity}"
 
 
+def delete_retention_ms() -> int:
+    """How long compacted topics keep tombstones: ``NOVALAKE_CDC_DELETE_RETENTION_DAYS`` (default 30)."""
+    days = int(os.getenv(DELETE_RETENTION_DAYS_ENV_VAR, str(DEFAULT_DELETE_RETENTION_DAYS)))
+    if days < 1:
+        raise ValueError(f"{DELETE_RETENTION_DAYS_ENV_VAR} must be at least 1 day")
+    return days * 24 * 3600 * 1000
+
+
+def topic_settings() -> Dict[str, str]:
+    """Topic configuration the CDC topics must have (new topics get it from the connector, existing ones from
+    ``ensure_topic_settings``)."""
+    return {"delete.retention.ms": str(delete_retention_ms())}
+
+
 def connector_config(entities: Iterable[str], dsn: Optional[Dict[str, str]] = None) -> Dict[str, str]:
     """Debezium Postgres connector for the ``ops`` tables.
 
     - pgoutput and a filtered publication: no server plugin to install, only the contract tables.
     - decimals as strings, so NUMERIC(12,2) keeps its exact value; timestamps as microseconds since the epoch.
-    - compacted topics with infinite retention of the latest event per key: Bronze can always be rebuilt.
+    - compacted topics with infinite retention of the latest event per key: Bronze can always be rebuilt;
+      tombstones are kept ``delete_retention_ms`` (ADR-024), so an environment that loads within it sees deletes.
     """
     dsn = dsn or _dsn_parts()
     return {
@@ -75,6 +103,7 @@ def connector_config(entities: Iterable[str], dsn: Optional[Dict[str, str]] = No
         "topic.creation.default.replication.factor": "1",
         "topic.creation.default.partitions": "1",
         "topic.creation.default.cleanup.policy": "compact",
+        **{f"topic.creation.default.{key}": value for key, value in topic_settings().items()},
     }
 
 
@@ -182,6 +211,30 @@ def topic_offsets(topics: Iterable[str], bootstrap: str = KAFKA_BOOTSTRAP_SERVER
         return result
     finally:
         consumer.close()
+
+
+def ensure_topic_settings(topics: Iterable[str], bootstrap: str = KAFKA_BOOTSTRAP_SERVERS) -> List[str]:
+    """Apply ``topic_settings`` to the existing topics (incrementally: other topic settings, such as the
+    compact cleanup policy, are kept). Returns the topics changed."""
+    from kafka import KafkaAdminClient
+    from kafka.admin import ConfigResource, ConfigResourceType
+    from kafka.errors import KafkaError
+
+    existing = set(topic_offsets(topics, bootstrap))
+    names = [name for name in topics if name in existing]
+    if not names:
+        return []
+    try:
+        admin = KafkaAdminClient(bootstrap_servers=bootstrap, request_timeout_ms=15000)
+    except KafkaError as error:
+        raise CdcError(f"Kafka at {bootstrap} is unreachable: {error}") from error
+    try:
+        admin.alter_configs(
+            [ConfigResource(ConfigResourceType.TOPIC, name, configs=topic_settings()) for name in names]
+        )
+    finally:
+        admin.close()
+    return names
 
 
 def encode_offsets(topic_name: str, next_offsets: Dict[int, int]) -> str:

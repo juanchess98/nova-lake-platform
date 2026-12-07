@@ -331,11 +331,17 @@ def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def api_token(secret: str = CUBE_API_SECRET, lifetime_seconds: int = 300, now: Optional[float] = None) -> str:
-    """An HS256 JWT for Cube's REST API, signed with its API secret."""
+def api_token(
+    secret: str = CUBE_API_SECRET, lifetime_seconds: int = 300, now: Optional[float] = None, ref: Optional[str] = None
+) -> str:
+    """An HS256 JWT for Cube's REST API, signed with its API secret. ``ref`` is the Nessie branch Cube reads
+    (its security context, ADR-024); without it Cube reads ``main``."""
     issued = int(now if now is not None else time.time())
+    claims: Dict[str, Any] = {"iat": issued, "exp": issued + lifetime_seconds}
+    if ref:
+        claims["ref"] = ref
     header = _b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
-    payload = _b64(json.dumps({"iat": issued, "exp": issued + lifetime_seconds}, separators=(",", ":")).encode())
+    payload = _b64(json.dumps(claims, separators=(",", ":")).encode())
     signature = hmac.new(secret.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest()
     return f"{header}.{payload}.{_b64(signature)}"
 
@@ -343,24 +349,32 @@ def api_token(secret: str = CUBE_API_SECRET, lifetime_seconds: int = 300, now: O
 class CubeClient:
     """Cube REST API (``/cubejs-api/v1``). Cube answers ``Continue wait`` while a query runs; ``load`` waits."""
 
-    def __init__(self, url: str = CUBE_URL, secret: str = CUBE_API_SECRET, timeout_seconds: float = 300):
+    def __init__(
+        self,
+        url: str = CUBE_URL,
+        secret: str = CUBE_API_SECRET,
+        timeout_seconds: float = 300,
+        ref: Optional[str] = None,
+    ):
         self.url = url.rstrip("/")
         self.secret = secret
         self.timeout_seconds = timeout_seconds
+        self.ref = ref  # the environment's Nessie branch; None reads main
 
-    def load(self, query: Dict[str, Any], strict: bool = True) -> List[Dict[str, Any]]:
+    def load(self, query: Dict[str, Any], strict: bool = True, ref: Optional[str] = None) -> List[Dict[str, Any]]:
         """Rows of a query. Each cube's refresh key is the max ``_processed_timestamp`` of its table, so Cube's
         cache follows the published state: a new publish changes the key and the next query reads main again.
 
         ``strict`` refuses a result that reaches the query's limit (it may be truncated); callers that ask for
-        one row more than they need to detect truncation themselves pass ``strict=False``."""
+        one row more than they need to detect truncation themselves pass ``strict=False``. ``ref`` reads another
+        environment's branch than the client's own."""
         body = {"query": query}
         deadline = time.monotonic() + self.timeout_seconds
         while True:
             response = requests.post(
                 f"{self.url}/cubejs-api/v1/load",
                 json=body,
-                headers={"Authorization": api_token(self.secret)},
+                headers={"Authorization": api_token(self.secret, ref=ref or self.ref)},
                 timeout=self.timeout_seconds,
             )
             result = response.json()
@@ -390,16 +404,23 @@ def reconcile(
     return results
 
 
-def reconcile_main(client: Optional[CubeClient] = None) -> List[ReconciliationResult]:
-    """Reconcile Cube with the Gold products published on ``main`` (Gold read with DuckDB, read-only)."""
-    from core.config import DEFAULT_BRANCH
+def reconcile_ref(ref: str, client: Optional[CubeClient] = None) -> List[ReconciliationResult]:
+    """Reconcile Cube with the Gold products of one environment's branch (Gold read with DuckDB, read-only;
+    Cube asked for the same ref)."""
     from core.duck import connect
 
-    connection = connect(DEFAULT_BRANCH)
+    connection = connect(ref)
 
     def query_gold(sql: str) -> List[Dict[str, Any]]:
         cursor = connection.execute(sql)
         columns = [description[0] for description in cursor.description]
         return [dict(zip(columns, row)) for row in cursor.fetchall()]
 
-    return reconcile((client or CubeClient()).load, query_gold)
+    return reconcile((client or CubeClient(ref=ref)).load, query_gold)
+
+
+def reconcile_main(client: Optional[CubeClient] = None) -> List[ReconciliationResult]:
+    """Reconcile Cube with the Gold products published on ``main``."""
+    from core.config import DEFAULT_BRANCH
+
+    return reconcile_ref(DEFAULT_BRANCH, client)

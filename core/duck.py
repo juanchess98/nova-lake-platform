@@ -16,12 +16,11 @@ import sys
 from typing import Any, List, Optional
 
 from core.config import (
-    CATALOG_URI,
     ICEBERG_CATALOG,
     S3_ACCESS_KEY,
     S3_REGION,
     S3_SECRET_KEY,
-    catalog_ref,
+    catalog_uri,
     s3_endpoint_authority,
     s3_ssl_enabled,
 )
@@ -36,7 +35,7 @@ def _literal(value: str) -> str:
 
 def setup_statements(ref: str = "") -> List[str]:
     """SQL that gives a DuckDB connection MinIO access and attaches the catalog at ``ref`` (read-only)."""
-    endpoint = f"{CATALOG_URI}/{ref or catalog_ref()}"
+    endpoint = catalog_uri(ref)
     return [
         "CREATE OR REPLACE SECRET novalake_minio ("
         f"TYPE s3, KEY_ID {_literal(S3_ACCESS_KEY)}, SECRET {_literal(S3_SECRET_KEY)}, "

@@ -140,6 +140,11 @@ class NessieBranches:
     def delete(self, name: str) -> None:
         if name == DEFAULT_BRANCH:
             raise ValueError("Refusing to delete the default branch.")
+        from core.environments import load_environments
+
+        environment = load_environments().of_branch(name)
+        if environment is not None and not environment.is_feature:
+            raise ValueError(f"Refusing to delete {name}: it holds the data of the environment {environment.name}.")
         branch = self.get(name)
         self._request("DELETE", f"/trees/{self._ref(branch.name)}@{branch.hash}")
 

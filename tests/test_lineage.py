@@ -82,7 +82,18 @@ def test_publish_event_records_the_merge():
     assert event["job"]["name"] == "publish_main"
     assert [d["name"] for d in event["inputs"]] == ["gold.daily_revenue"]
     tags = {tag["key"]: tag["value"] for tag in event["run"]["facets"]["nessie"]["tags"]}
-    assert tags == {"branch": "run-1a2b3c4d", "main_hash": "abc123"}
+    assert tags == {"branch": "run-1a2b3c4d", "target": "main", "main_hash": "abc123"}
+    assert event["job"]["namespace"] == "novalake"
+
+
+def test_publish_event_reports_in_the_environment_namespace():
+    event = as_json(
+        lineage.publish_event(RUN_ID, "run-1a2b3c4d", "abc", ["gold.x"], target="dev", namespace="novalake-dev")
+    )
+
+    assert event["job"]["namespace"] == "novalake-dev"
+    assert event["inputs"][0]["namespace"] == "novalake-dev"
+    assert {t["key"]: t["value"] for t in event["run"]["facets"]["nessie"]["tags"]}["target"] == "dev"
 
 
 def test_emitter_is_disabled_without_a_url():

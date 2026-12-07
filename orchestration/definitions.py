@@ -1,22 +1,33 @@
-"""Dagster code location for NovaLake (loaded by ``orchestration/workspace.yaml``)."""
+"""Dagster code location for NovaLake (loaded by ``orchestration/workspace.yaml``).
+
+Every asset is partitioned by environment (ADR-024): a run of ``novalake_pipeline`` for the partition ``dev``
+runs dev's code on dev's data and publishes into dev. Schedules come from ``governance/environments.yaml``.
+"""
 
 import os
+from typing import List
 
 from dagster import (
     AssetSelection,
     DefaultScheduleStatus,
     Definitions,
     PipesSubprocessClient,
+    RunRequest,
     ScheduleDefinition,
+    ScheduleEvaluationContext,
     define_asset_job,
     multiprocess_executor,
+    schedule,
 )
 
+from core.environments import Environment, load_environments
 from orchestration.assets import (
+    KIND_TAG,
+    PIPELINE_KIND,
     PUBLISH_GROUP,
     SEMANTIC_GROUP,
     job_assets,
-    publish_main,
+    publish_environment,
     raw_source_specs,
     semantic_reconciliation,
 )
@@ -27,10 +38,11 @@ novalake_pipeline = define_asset_job(
     PIPELINE_JOB_NAME,
     selection=AssetSelection.groups("bronze", "silver", "quarantine", "gold", "model", PUBLISH_GROUP, SEMANTIC_GROUP),
     description=(
-        "Full refresh on a Nessie branch: raw CSV -> Bronze -> Silver (+ quarantine) -> Gold and the dimensional "
-        "model with table checks, "
-        "then publish to main if every blocking check passed, and reconcile the semantic layer (Cube) with Gold."
+        "Refresh of one environment (the run's partition) on a Nessie branch forked from it: sources -> Bronze -> "
+        "Silver (+ quarantine) -> Gold and the dimensional model with table checks, then publish into the "
+        "environment if every blocking check passed, and reconcile the semantic layer (Cube) with Gold."
     ),
+    tags={KIND_TAG: PIPELINE_KIND},
 )
 
 # Module 7 (ADR-018): fault-injection evaluations run the same steps without the publish step, so a run
@@ -44,19 +56,42 @@ novalake_eval = define_asset_job(
         "Evaluation run: the pipeline steps and checks on a Nessie branch, without publishing to main. "
         "The run tag novalake/raw_dir points the jobs at a modified copy of the raw files."
     ),
+    tags={KIND_TAG: PIPELINE_KIND},
 )
 
-daily_refresh = ScheduleDefinition(
-    name="novalake_daily_refresh",
-    job=novalake_pipeline,
-    cron_schedule="0 6 * * *",
-    default_status=DefaultScheduleStatus.STOPPED,
-)
+# The production schedule keeps the name it had before environments, so its state (started or stopped) carries over.
+PRODUCTION_SCHEDULE_NAME = "novalake_daily_refresh"
+
+
+def schedule_name(environment: Environment) -> str:
+    return PRODUCTION_SCHEDULE_NAME if environment.is_production else f"novalake_refresh_{environment.name}"
+
+
+def environment_schedule(environment: Environment) -> ScheduleDefinition:
+    """The refresh of one environment on its cron (``schedule`` in governance/environments.yaml). Stopped by
+    default: a person starts it in Dagster."""
+
+    @schedule(
+        name=schedule_name(environment),
+        job=novalake_pipeline,
+        cron_schedule=environment.schedule,
+        default_status=DefaultScheduleStatus.STOPPED,
+        description=f"Refresh of the environment {environment.name}.",
+    )
+    def _refresh(context: ScheduleEvaluationContext) -> RunRequest:
+        return RunRequest(partition_key=environment.name)
+
+    return _refresh
+
+
+def environment_schedules() -> List[ScheduleDefinition]:
+    return [environment_schedule(e) for e in load_environments().environments if e.schedule]
+
 
 defs = Definitions(
-    assets=[*raw_source_specs(), *job_assets(), publish_main, semantic_reconciliation],
+    assets=[*raw_source_specs(), *job_assets(), publish_environment, semantic_reconciliation],
     jobs=[novalake_pipeline, novalake_eval],
-    schedules=[daily_refresh],
+    schedules=environment_schedules(),
     resources={"pipes_subprocess_client": PipesSubprocessClient()},
     # Each step is one Spark application; cap parallel applications to what the local cluster can run.
     executor=multiprocess_executor.configured(

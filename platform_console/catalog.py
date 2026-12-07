@@ -201,13 +201,13 @@ def _facts(metadata: Dict[str, Any]) -> List[Tuple[str, Any]]:
     return facts[:6]
 
 
-def latest_checks(read: Any, asset: Asset) -> Checks:
+def latest_checks(read: Any, asset: Asset, env: str = DEFAULT_BRANCH) -> Checks:
     """The checks of the newest pipeline run that evaluated this table, merged with the declared checks.
 
     Evaluation runs (``novalake_eval``) never publish, so their results are not what ``main`` holds: only
-    ``novalake_pipeline`` runs count here."""
+    ``novalake_pipeline`` runs of the environment count here."""
     found: Dict[str, Any] = {"checks": []}
-    for run in read.list_runs(limit=CHECK_RUNS, job=home.PIPELINE_JOB)["runs"]:
+    for run in read.list_runs(limit=CHECK_RUNS, job=home.PIPELINE_JOB, env=env)["runs"]:
         found = read.get_asset_checks(asset.table, run["run_id"])
         if found.get("checks"):
             break
@@ -268,17 +268,19 @@ def table_location(manifest_list: str) -> str:
     return manifest_list.split("/metadata/", 1)[0]
 
 
-def on_main(read: Any, asset: Asset, now: Optional[datetime] = None) -> OnMain:
-    """What ``main`` holds for the table: the contract re-check, the last write, its folder, and a sample."""
+def on_main(read: Any, asset: Asset, now: Optional[datetime] = None, ref: str = DEFAULT_BRANCH) -> OnMain:
+    """What the environment's branch (``main`` for production) holds for the table: the contract re-check, the
+    last write, its folder, and a sample."""
     now = now or datetime.now(timezone.utc)
     identifier = f"novalake.{asset.table}"
-    quality = read.run_quality_check(asset.table)["checks"]
+    quality = read.run_quality_check(asset.table, ref=ref)["checks"]
     row_count = next((check.get("row_count") for check in quality if check["check"] == "not_empty"), None)
     if asset.layer == "quarantine":  # an empty quarantine is the good case; the rejections panel shows the rest
         quality = []
 
     snapshot = read.query(
         f"SELECT timestamp_ms, manifest_list FROM iceberg_snapshots('{identifier}') ORDER BY timestamp_ms DESC",
+        ref=ref,
         limit=1,
     )["rows"]
     written_at = _timestamp(snapshot[0][0]) if snapshot else None
@@ -299,7 +301,7 @@ def on_main(read: Any, asset: Asset, now: Optional[datetime] = None) -> OnMain:
     columns: List[str] = []
     rows: List[List[str]] = []
     if asset.layer != "quarantine":  # rejected rows show on the rejections panel, with their reasons
-        sample = read.query(f"SELECT * FROM {identifier}", limit=SAMPLE_ROWS)
+        sample = read.query(f"SELECT * FROM {identifier}", ref=ref, limit=SAMPLE_ROWS)
         columns = [column for column in sample["columns"] if column != "_raw_record"]
         keep = [index for index, column in enumerate(sample["columns"]) if column != "_raw_record"]
         rows = [[_cell(row[index]) for index in keep] for row in sample["rows"]]
@@ -335,11 +337,11 @@ class Neighbors:
     downstream_tables: List[str]
 
 
-def lineage(read: Any, asset: Asset, known: Optional[set] = None) -> Neighbors:
+def lineage(read: Any, asset: Asset, known: Optional[set] = None, env: str = DEFAULT_BRANCH) -> Neighbors:
     """Every table and raw file upstream, and every table downstream, from the OpenLineage events in Marquez.
 
     Only tables the contract knows get a page; others (an evaluation's scratch output) are left out."""
-    found = read.get_lineage(asset.table)
+    found = read.get_lineage(asset.table, env=env)
     up = found.get("upstream", {}).get("datasets", [])
     down = found.get("downstream", {}).get("datasets", [])
 

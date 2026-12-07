@@ -1,0 +1,47 @@
+# NovaLake environments (ADR-024, Module 11 phase 6). Loaded by core/environments.py.
+#
+# An environment pairs a git branch (the code it runs) with a Nessie branch (the data it owns). Each environment
+# owns its data: only its own pipeline runs write it, forking run-<id> from its Nessie branch and merging back
+# only when every blocking check passed. Promotion moves code (a pull request from `promoted_from`'s git branch);
+# the target environment then rebuilds its data with its own run. Data never moves between environments.
+#
+# Changing this file (an environment, its branches, its schedule) is the environment_change change type (L4).
+format: 1
+
+repository:
+  # The repository whose branches the environments name. A second repository would be a second entry
+  # (not supported yet; ADR-024 "Not in scope").
+  name: nova-lake-platform
+  remote: origin
+
+environments:
+  - name: main
+    description: Production. The data dashboards, agents, and governed measures read.
+    git_branch: main
+    nessie_branch: main
+    promoted_from: uat
+    schedule: "0 6 * * *"
+    lineage_namespace: novalake
+
+  - name: uat
+    description: Acceptance. Code promoted from dev, rebuilt and checked before it reaches production.
+    git_branch: uat
+    nessie_branch: uat
+    promoted_from: dev
+    schedule: null
+    lineage_namespace: novalake-uat
+
+  - name: dev
+    description: Development. Where features land; runs on demand.
+    git_branch: dev
+    nessie_branch: dev
+    promoted_from: null
+    schedule: null
+    lineage_namespace: novalake-dev
+
+features:
+  # A feature is created from an environment, with its own git branch and its own Nessie branch of the same
+  # name (feature/<name>). It runs its own code on its own data and never publishes into an environment.
+  prefix: feature/
+  created_from: dev
+  lineage_namespace_prefix: novalake-feature-

@@ -40,6 +40,8 @@ def test_connector_captures_the_contract_tables_with_exact_decimals():
     assert config["table.include.list"] == ",".join(f"ops.{entity}" for entity in entities)
     assert config["decimal.handling.mode"] == "string"
     assert config["topic.creation.default.cleanup.policy"] == "compact"
+    # ADR-024: tombstones outlive the 24-hour Kafka default, so environments that run less often see deletes.
+    assert config["topic.creation.default.delete.retention.ms"] == str(30 * 24 * 3600 * 1000)
     assert config["value.converter.schemas.enable"] == "false"
     assert cdc.topic("orders") == "novalake.ops.orders"
 
@@ -198,6 +200,33 @@ def test_read_plan_resumes_or_rebuilds():
     assert bronze.plan_read({0: 480}, partitions) == ({0: 480}, False)  # resume
     assert bronze.plan_read({0: 900}, partitions) == ({0: 0}, True)  # topic recreated: rebuild
     assert bronze.plan_read({0: 10}, {0: {"earliest": 50, "end": 500}}) == ({0: 50}, False)  # compacted head
+
+
+def test_a_load_older_than_the_delete_retention_rebuilds(monkeypatch):
+    # ADR-024: past the retention, the tombstone of a key deleted since may be gone; resuming would keep the row.
+    bronze = pytest.importorskip("ingestion.cdc.bronze")
+    partitions = {0: {"earliest": 0, "end": 500}}
+    day = 24 * 3600 * 1000
+    retention = cdc.delete_retention_ms()
+    assert retention == 30 * day
+    assert bronze.plan_read({0: 480}, partitions, loaded_at_ms=0, now_ms=29 * day, retention_ms=retention) == (
+        {0: 480}, False)
+    assert bronze.plan_read({0: 480}, partitions, loaded_at_ms=0, now_ms=31 * day, retention_ms=retention) == (
+        {0: 0}, True)
+    assert bronze.rebuild_reason({0: 480}, partitions, 0, 31 * day, retention) == "older_than_delete_retention"
+    assert bronze.rebuild_reason({0: 480}, partitions, None, 31 * day, retention) is None  # loaded before ADR-024
+    monkeypatch.setenv(cdc.DELETE_RETENTION_DAYS_ENV_VAR, "0")
+    with pytest.raises(ValueError):
+        cdc.delete_retention_ms()
+
+
+def test_silver_rebuilds_after_a_bronze_rebuild():
+    common = pytest.importorskip("transformations.bronze_to_silver.common")
+    watermark = "2026-12-01 06:00:00.000000"
+    assert not common.bronze_rebuilt_since([None, None], watermark)
+    assert not common.bronze_rebuilt_since(["2026-11-30 06:00:00.000000"], watermark)
+    assert common.bronze_rebuilt_since([None, "2026-12-07 06:00:00.000000"], watermark)  # an ancestor rebuilt
+    assert not common.bronze_rebuilt_since(["2026-12-07 06:00:00.000000"], None)  # no watermark: full rebuild anyway
 
 
 def test_merge_is_idempotent_and_keeps_deletes_as_marked_rows():

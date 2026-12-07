@@ -202,6 +202,33 @@ code { background: var(--current-soft); padding: 0 0.3em; border-radius: 3px; }
 .crumbs a:hover { color: var(--current); text-decoration: underline; }
 .crumbs [aria-current="page"] { color: var(--ink); font-weight: 600; }
 
+/* The environment (ADR-024): chosen in the top bar, named in a band under it on every page. */
+.env-switch { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; color: var(--ink-soft); }
+.env-switch select,
+.env-switch button {
+  padding: 0.3125rem var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--limestone);
+  color: var(--ink);
+  font: inherit;
+}
+.env-switch select:focus-visible,
+.env-switch button:focus-visible { border-color: var(--current); outline: none; box-shadow: 0 0 0 1px var(--current); }
+.env-switch button { cursor: pointer; }
+.env-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-6);
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-soft);
+}
+.env-production { background: var(--paper); }
+.env-preview { background: color-mix(in srgb, var(--warn) 10%, var(--paper)); border-bottom-color: color-mix(in srgb, var(--warn) 45%, var(--line)); color: var(--ink); }
+
 .search { position: relative; width: min(340px, 100%); }
 .search input {
   width: 100%;
@@ -271,6 +298,7 @@ main:focus { outline: none; }
 }
 .note p + p { margin-top: var(--space-2); color: var(--ink-soft); }
 .note-failed { border-left-color: var(--fail); }
+.note-warning { border-left-color: var(--warn); }
 
 /* --- Home ----------------------------------------------------------------------------------- */
 

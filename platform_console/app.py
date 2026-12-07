@@ -10,13 +10,14 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, Response
+from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 from core.config import DEFAULT_BRANCH, GATEWAY_DOMAIN
-from platform_console import catalog, governance, health, home, links, metrics, operations
+from core.environments import Environment
+from platform_console import catalog, environment, governance, health, home, links, metrics, operations
 from platform_console.read_tier import ReadTier
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -56,15 +57,46 @@ def create_app(
     templates.env.globals.update(links=links, tools=links.TOOLS, sections=SECTIONS, domain=GATEWAY_DOMAIN)
     templates.env.filters["lower_first"] = _lower_first
 
+    def branch_names() -> List[str]:
+        """Nessie's branches, main first. Without Nessie, only main can be asked for."""
+        try:
+            names = [branch["name"] for branch in read.list_branches()["branches"]]
+        except Exception:  # noqa: BLE001
+            names = []
+        return sorted(set(names) | {DEFAULT_BRANCH}, key=lambda name: (name != DEFAULT_BRANCH, name))
+
+    def current_environment(request: Request) -> Environment:
+        """The environment the person chose (ADR-024): ``?env=``, else the cookie, else production."""
+        return environment.choose(request.query_params, request.cookies, branch_names)
+
+    def remember(request: Request, response: Response, chosen: Environment) -> Response:
+        """A page opened with ``?env=`` keeps that environment for its panels and the next pages."""
+        if environment.requested(request.query_params) == chosen.name:
+            response.set_cookie(
+                environment.COOKIE, chosen.name, max_age=environment.COOKIE_MAX_AGE, httponly=True, samesite="lax"
+            )
+        return response
+
     def page(
         request: Request, template: str, section: str, crumbs: List[Crumb], status_code: int = 200, **context: Any
     ) -> Response:
-        """A full page. ``crumbs`` are (label, href) pairs after NovaLake; the last one is the page itself."""
-        return templates.TemplateResponse(
-            request, template, {"section": section, "crumbs": crumbs, **context}, status_code=status_code
+        """A full page. ``crumbs`` are (label, href) pairs after NovaLake; the last one is the page itself. Every
+        page shows the environment it reads and the selector to change it."""
+        env = context.pop("env", None) or current_environment(request)
+        here = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        response = templates.TemplateResponse(
+            request,
+            template,
+            {
+                "section": section, "crumbs": crumbs, "env": env, "env_options": environment.options(env),
+                "here": here, **context,
+            },
+            status_code=status_code,
         )
+        return remember(request, response, env)
 
     def panel(request: Request, template: str, **context: Any) -> Response:
+        context.setdefault("env", current_environment(request))
         return templates.TemplateResponse(request, template, context)
 
     def panel_error(request: Request, source: str, error: Exception) -> Response:
@@ -80,6 +112,16 @@ def create_app(
 
     def home_page(request: Request) -> Response:
         return page(request, "home.html", "home", [("Home", None)])
+
+    def choose_environment(request: Request) -> Response:
+        """The selector's form: remember the environment, then go back to the page it was chosen on. It changes
+        what the console shows, nothing on the platform."""
+        chosen = environment.choose({environment.PARAMETER: request.query_params.get("env", "")}, {}, branch_names)
+        response = RedirectResponse(environment.safe_next(request.query_params.get("next", "/")), status_code=303)
+        response.set_cookie(
+            environment.COOKIE, chosen.name, max_age=environment.COOKIE_MAX_AGE, httponly=True, samesite="lax"
+        )
+        return response
 
     def search_page(request: Request) -> Response:
         query = request.query_params.get("q", "").strip()
@@ -98,13 +140,14 @@ def create_app(
         if layer not in catalog.LAYER_NAMES:
             layer = ""
         crumbs = [("Catalog", None)]
+        env = current_environment(request)
         try:
             datasets = read.list_datasets()
         except Exception as error:  # noqa: BLE001
-            return page(request, "catalog.html", "catalog", crumbs, error=_service_error(error), query=query)
+            return page(request, "catalog.html", "catalog", crumbs, error=_service_error(error), query=query, env=env)
         run, run_error = None, ""
         try:
-            run = home.latest_run_status(read)
+            run = home.latest_run_status(read, env.name)
         except Exception as error:  # noqa: BLE001 - the catalog still lists the tables, without their states
             run_error = _service_error(error)
         everything = catalog.entries(datasets, run)
@@ -112,7 +155,8 @@ def create_app(
         return page(
             request, "catalog.html", "catalog", crumbs,
             query=query, layer=layer, layers=catalog.LAYERS, groups=catalog.by_layer(shown), total=len(everything),
-            shown=len(shown), run=home.summarize_run(run) if run else None, run_error=run_error,
+            shown=len(shown), run=home.summarize_run(run, branch=env.nessie_branch) if run else None, run_error=run_error,
+            env=env,
         )
 
     def find_asset(request: Request) -> Optional[catalog.Asset]:
@@ -121,30 +165,24 @@ def create_app(
         except catalog.UnknownTable:
             return None
 
-    def branch_names() -> List[str]:
-        """Nessie's branches, main first. Without Nessie, only main can be asked for."""
-        try:
-            names = [branch["name"] for branch in read.list_branches()["branches"]]
-        except Exception:  # noqa: BLE001
-            names = []
-        return sorted(set(names) | {DEFAULT_BRANCH}, key=lambda name: (name != DEFAULT_BRANCH, name))
-
-    def requested_ref(request: Request) -> Optional[str]:
-        """The ``ref`` parameter when it names an existing branch (main by default), else None."""
-        ref = request.query_params.get("ref", "") or DEFAULT_BRANCH
-        return ref if ref == DEFAULT_BRANCH or ref in branch_names() else None
+    def requested_ref(request: Request, env: Environment) -> Optional[str]:
+        """The ``ref`` parameter when it names an existing branch (the environment's branch by default), else
+        None."""
+        ref = request.query_params.get("ref", "") or env.nessie_branch
+        return ref if ref in (DEFAULT_BRANCH, env.nessie_branch) or ref in branch_names() else None
 
     def asset_page(request: Request) -> Response:
         asset = find_asset(request)
         if asset is None:
             table = request.path_params["table"]
             return not_found_page(request, f"{table} is not a table in the data contract.")
-        ref = requested_ref(request)
+        env = current_environment(request)
+        ref = requested_ref(request, env)
         if ref is None:
             return not_found_page(request, f"{request.query_params['ref']} is not a Nessie branch.")
         return page(
             request, "asset.html", "catalog", [("Catalog", "/catalog"), (asset.table, None)], asset=asset,
-            layer_name=catalog.LAYER_NAMES.get(asset.layer, asset.layer), ref=ref,
+            layer_name=catalog.LAYER_NAMES.get(asset.layer, asset.layer), ref=ref, env=env,
         )
 
     def runs_page(request: Request) -> Response:
@@ -152,11 +190,16 @@ def create_app(
         if job not in dict(operations.JOBS):
             job = ""
         crumbs = [("Runs", None)]
+        env = current_environment(request)
         try:
-            runs = read.list_runs(limit=operations.RUN_LIST_LIMIT, job=job)["runs"]
+            runs = read.list_runs(limit=operations.RUN_LIST_LIMIT, job=job, env=env.name)["runs"]
         except Exception as error:  # noqa: BLE001
-            return page(request, "runs.html", "runs", crumbs, error=_service_error(error), job=job, jobs=operations.JOBS)
-        return page(request, "runs.html", "runs", crumbs, rows=operations.run_rows(runs), job=job, jobs=operations.JOBS)
+            return page(
+                request, "runs.html", "runs", crumbs, error=_service_error(error), job=job, jobs=operations.JOBS, env=env
+            )
+        return page(
+            request, "runs.html", "runs", crumbs, rows=operations.run_rows(runs), job=job, jobs=operations.JOBS, env=env
+        )
 
     def run_page(request: Request) -> Response:
         run_id = request.path_params["run_id"]
@@ -186,16 +229,19 @@ def create_app(
         )
 
     def ingestion_page(request: Request) -> Response:
-        ref = request.query_params.get("ref", "main") or "main"
+        env = current_environment(request)
+        ref = request.query_params.get("ref", "") or env.nessie_branch
         crumbs = [("Ingestion", None)]
         names = branch_names()
-        if ref not in names:
+        if ref not in names and ref != env.nessie_branch:  # the environment's own branch is always asked for
             return not_found_page(request, f"{ref} is not a Nessie branch.")
         try:
             feed = operations.summarize_feed(read.get_ingestion_status(ref))
         except Exception as error:  # noqa: BLE001
-            return page(request, "ingestion.html", "ingestion", crumbs, error=_service_error(error), ref=ref, refs=names)
-        return page(request, "ingestion.html", "ingestion", crumbs, feed=feed, ref=ref, refs=names)
+            return page(
+                request, "ingestion.html", "ingestion", crumbs, error=_service_error(error), ref=ref, refs=names, env=env
+            )
+        return page(request, "ingestion.html", "ingestion", crumbs, feed=feed, ref=ref, refs=names, env=env)
 
     def load_measures() -> Tuple[Dict[str, Any], List[metrics.Measure], str]:
         """The listing, the measures with their dashboards and Gold columns, and why the dashboards are missing."""
@@ -264,18 +310,21 @@ def create_app(
         return panel(request, "panels/services.html", statuses=statuses)
 
     def run_panel(request: Request) -> Response:
+        env = current_environment(request)
         try:
-            status = home.latest_run_status(read)
+            status = home.latest_run_status(read, env.name)
         except Exception as error:  # noqa: BLE001
             return panel_error(request, "Dagster", error)
         try:
-            sources = home.summarize_sources(read.get_ingestion_status())
+            sources = home.summarize_sources(read.get_ingestion_status(env.nessie_branch))
         except Exception as error:  # noqa: BLE001 - the run still shows without the feed
             sources = home.Sources("UNREACHABLE", None, _service_error(error))
-        summary = home.summarize_run(status) if status else None
-        return panel(request, "panels/run.html", run=summary, sources=sources)
+        summary = home.summarize_run(status, branch=env.nessie_branch) if status else None
+        return panel(request, "panels/run.html", run=summary, sources=sources, env=env)
 
-    def asset_panel(template: str, source: str, build: Callable[[catalog.Asset, str], Dict[str, Any]]) -> Callable:
+    def asset_panel(
+        template: str, source: str, build: Callable[[catalog.Asset, str, Environment], Dict[str, Any]]
+    ) -> Callable:
         """A panel of a data asset page: the table must be in the contract, and a ``ref`` an existing branch;
         a failing service fails only it."""
 
@@ -283,14 +332,15 @@ def create_app(
             asset = find_asset(request)
             if asset is None:
                 return PlainTextResponse("Not a table in the data contract", status_code=404)
-            ref = requested_ref(request)
+            env = current_environment(request)
+            ref = requested_ref(request, env)
             if ref is None:
                 return PlainTextResponse("Not a Nessie branch", status_code=404)
             try:
-                context = build(asset, ref)
+                context = build(asset, ref, env)
             except Exception as error:  # noqa: BLE001
-                return panel_error(request, source, error)
-            return panel(request, template, asset=asset, ref=ref, **context)
+                return panel_error(request, source.format(branch=env.nessie_branch), error)
+            return panel(request, template, asset=asset, ref=ref, env=env, **context)
 
         return endpoint
 
@@ -298,18 +348,20 @@ def create_app(
         return set(catalog.table_index(read.list_datasets()))
 
     checks_panel = asset_panel(
-        "panels/asset_checks.html", "Dagster", lambda asset, _ref: {"checks": catalog.latest_checks(read, asset)}
+        "panels/asset_checks.html", "Dagster",
+        lambda asset, _ref, env: {"checks": catalog.latest_checks(read, asset, env.name)},
     )
     main_panel = asset_panel(
-        "panels/asset_main.html", "DuckDB on main", lambda asset, _ref: {"main": catalog.on_main(read, asset)}
+        "panels/asset_main.html", "DuckDB on {branch}",
+        lambda asset, _ref, env: {"main": catalog.on_main(read, asset, ref=env.nessie_branch)},
     )
     lineage_panel = asset_panel(
         "panels/asset_lineage.html", "Marquez",
-        lambda asset, _ref: {"neighbors": catalog.lineage(read, asset, known_tables())},
+        lambda asset, _ref, env: {"neighbors": catalog.lineage(read, asset, known_tables(), env.name)},
     )
     rejections_panel = asset_panel(
         "panels/asset_rejections.html", "DuckDB",
-        lambda asset, ref: {"rejections": catalog.rejections(read, asset, ref)},
+        lambda asset, ref, _env: {"rejections": catalog.rejections(read, asset, ref)},
     )
 
     def metric_query_panel(request: Request) -> Response:
@@ -327,7 +379,10 @@ def create_app(
             form = metrics.parse_form(request.query_params, listing, measure)
         except metrics.BadQuery as error:
             return panel(request, "panels/metric_query.html", bad_query=str(error), **context)
+        env = current_environment(request)
         arguments = metrics.tool_arguments(measure, form)
+        if not env.is_production:
+            arguments["env"] = env.name  # a preview on the environment's data, labelled as such
         try:
             answer = read.query_metric(**arguments)
         except ValueError as error:  # the tool refused the query: say why, as it does to agents
@@ -336,7 +391,8 @@ def create_app(
             return panel_error(request, "Cube", error)
         response = panel(
             request, "panels/metric_query.html", form=form, call=metrics.tool_call(arguments),
-            answer=metrics.summarize_answer(answer, measure, form, listing), **context,
+            answer=metrics.summarize_answer(answer, measure, form, listing), preview=answer.get("preview"),
+            env=env, **context,
         )
         if request.headers.get("HX-Trigger") == "metric-form":  # a submitted form, not the page's first load
             response.headers["HX-Push-Url"] = measure.url + form.query_string()
@@ -352,6 +408,7 @@ def create_app(
         routes=[
             Route("/", home_page),
             Route("/search", search_page),
+            Route("/env", choose_environment),
             Route("/catalog", catalog_page),
             Route("/datasets/{table}", asset_page),
             Route("/runs", runs_page),

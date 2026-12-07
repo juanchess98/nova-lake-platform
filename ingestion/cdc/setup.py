@@ -92,6 +92,12 @@ def main() -> int:
     wait_for("Kafka Connect", client.ready)
     status = register_connector(client)
     log(f"connector state: {status.summary()}")
+    # ADR-024: topics created before the connector set the delete retention keep Kafka's 24-hour default.
+    try:
+        changed = cdc.ensure_topic_settings([cdc.topic(entity) for entity in LOAD_ORDER])
+        log(f"topic settings {cdc.topic_settings()} applied to {len(changed)} topics")
+    except Exception as error:  # noqa: BLE001 - reported; the connector still runs
+        log(f"topic settings not applied: {error}")
     return 0 if status.running else 1
 
 
