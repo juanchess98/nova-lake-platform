@@ -32,7 +32,10 @@
       <p class="panel-note">Task {{ task.id }}: {{ task.state | lower }}{% if task.error %}: {{ task.error }}{% endif %}</p>
       {%- endfor %}
       {%- if feed.connector_state != "RUNNING" %}
-      <p class="panel-note">Postgres changes are not captured while the connector is not running. <code>cdc-setup</code> registers or resumes it.</p>
+      <p class="panel-note">Postgres changes are not captured while the connector is not running. <code>cdc-setup</code> registers it.</p>
+      {%- if feed.connector_state == "PAUSED" %}
+      <p class="check-links"><a href="/actions/resume_cdc">Resume the connector</a></p>
+      {%- endif %}
       {%- endif %}
     </section>
 

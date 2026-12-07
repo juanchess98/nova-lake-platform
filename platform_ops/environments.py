@@ -15,8 +15,10 @@ These commands never push, merge, or change a branch other than creating a missi
 """
 
 import argparse
+import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
@@ -129,6 +131,71 @@ class EnvironmentWorktrees:
             path.parent.mkdir(parents=True, exist_ok=True)
             self.git("worktree", "add", "--quiet", "--detach", str(path), source)
         return self.state(environment)
+
+    # --- Features (console actions, ADR-024) ---------------------------------------------------------------
+
+    def commit(self, path: Path) -> str:
+        return self.git("rev-parse", "HEAD", cwd=path)
+
+    def has_changes(self, path: Path) -> bool:
+        return bool(self.git("status", "--porcelain", cwd=path))
+
+    def local_branch_exists(self, branch: str) -> bool:
+        return self._verify(f"refs/heads/{branch}") is not None
+
+    def remote_branch_exists(self, branch: str) -> bool:
+        return self._verify(f"refs/remotes/{self.environments.remote}/{branch}") is not None
+
+    def create_feature(self, feature: Environment) -> WorktreeState:
+        """A worktree on the feature's own git branch (not detached: people commit there), created from the
+        branch of the environment features start from. An existing local branch is reused, never reset."""
+        path = self.path(feature)
+        if path.exists():
+            raise OperationError(f"{path} already exists: the feature {feature.name} has a worktree")
+        if self.local_branch_exists(feature.git_branch):
+            args = ["worktree", "add", "--quiet", str(path), feature.git_branch]
+        else:
+            base = self.environments.get(self.environments.features_created_from)
+            source = self.source(base)
+            if source is None:
+                raise OperationError(f"Branch {base.git_branch} does not exist. Run: python -m platform_ops.environments init")
+            args = ["worktree", "add", "--quiet", "--no-track", "-b", feature.git_branch, str(path), source]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.git(*args)
+        return self.state(feature)
+
+    def is_merged(self, feature: Environment) -> bool:
+        """Whether the feature's commits are all in the remote branch of the environment it promotes to."""
+        base = self.environments.get(self.environments.features_created_from)
+        target = self.source(base)
+        if target is None or not self.local_branch_exists(feature.git_branch):
+            return False
+        try:
+            self.git("merge-base", "--is-ancestor", f"refs/heads/{feature.git_branch}", target)
+            return True
+        except OperationError:
+            return False
+
+    def remove_feature(self, feature: Environment, attempts: int = 5, delay_seconds: float = 3.0) -> None:
+        """Remove the feature's worktree; refused when it has uncommitted changes. On Windows a file another
+        process just read (a container's bind mount, a sync client) can stay locked for a moment, so the removal
+        is retried before it fails."""
+        path = self.path(feature)
+        if (path / ".git").exists() and self.has_changes(path):
+            raise OperationError(f"The worktree of {feature.name} at {path} has uncommitted changes: commit or discard them first")
+        for attempt in range(1, attempts + 1):
+            try:
+                if (path / ".git").exists():
+                    # Checked clean above; --force also removes ignored files such as caches.
+                    self.git("worktree", "remove", "--force", str(path))
+                elif path.exists():
+                    shutil.rmtree(path)  # a removal that stopped halfway: git no longer lists it
+                break
+            except (OperationError, OSError) as error:
+                if attempt == attempts:
+                    raise OperationError(f"Could not remove {path}: {error}. Close what uses it, then retry.") from error
+                time.sleep(delay_seconds)
+        self.git("worktree", "prune")
 
 
 def _print_state(state: WorktreeState) -> None:

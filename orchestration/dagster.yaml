@@ -1,10 +1,14 @@
 # Dagster instance configuration, mounted into $DAGSTER_HOME by infra/docker-compose.yml.
 # Run history, event logs, and schedules live in the `dagster` database of the NovaLake Postgres service.
+# Host and port come from the environment (ADR-024): `postgres:5432` inside Docker, and the published port on the
+# host, where the novalake_ops code location runs its jobs (python -m platform_ops.server).
 storage:
   postgres:
     postgres_db:
-      hostname: postgres
-      port: 5432
+      hostname:
+        env: NOVALAKE_DAGSTER_PG_HOST
+      port:
+        env: NOVALAKE_DAGSTER_PG_PORT
       username:
         env: POSTGRES_USER
       password:

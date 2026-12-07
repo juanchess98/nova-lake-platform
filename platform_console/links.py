@@ -9,6 +9,7 @@ from typing import Optional
 from urllib.parse import quote, urlencode, urlparse
 
 from core.config import DEFAULT_BRANCH, gateway_url
+from core.environments import load_environments
 
 LINEAGE_NAMESPACE = "novalake"
 
@@ -101,3 +102,12 @@ def nessie_table(table: str, branch: str = DEFAULT_BRANCH) -> str:
 
 def nessie_commits(branch: str = DEFAULT_BRANCH) -> str:
     return gateway_url("catalog", f"/commits/{_segment(branch)}/")
+
+
+def pull_requests(head: str, base: str) -> Optional[str]:
+    """The repository's pull requests from one branch into another (promotions, ADR-024); None without a
+    repository url in governance/environments.yaml."""
+    url = load_environments().repository_url
+    if not url:
+        return None
+    return f"{url}/pulls?{urlencode({'q': f'is:pr head:{head} base:{base}'})}"

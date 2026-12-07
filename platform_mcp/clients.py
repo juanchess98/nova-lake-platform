@@ -122,6 +122,22 @@ mutation Launch($executionParams: ExecutionParams!) {
 }
 """
 
+RELOAD_MUTATION = """
+mutation Reload($location: String!) {
+  reloadRepositoryLocation(repositoryLocationName: $location) {
+    __typename
+    ... on WorkspaceLocationEntry { name }
+    ... on PythonError { message }
+    ... on RepositoryLocationNotFound { message }
+  }
+}
+"""
+
+LOCATIONS_QUERY = """
+{ workspaceOrError { __typename ... on Workspace { locationEntries { name loadStatus
+  locationOrLoadError { __typename ... on PythonError { message } } } } } }
+"""
+
 FINISHED_STATUSES = ("SUCCESS", "FAILURE", "CANCELED")
 
 
@@ -215,6 +231,24 @@ class DagsterClient:
         if result["__typename"] != "LaunchRunSuccess":
             raise ServiceError(f"Dagster did not launch {job}: {result.get('message') or result.get('errors')}")
         return result["run"]["runId"]
+
+    def locations(self) -> Dict[str, Dict[str, Any]]:
+        """Each code location: whether it loaded, and its error when it did not (a stopped gRPC server)."""
+        data = self._query(LOCATIONS_QUERY, {})["workspaceOrError"]
+        if data["__typename"] != "Workspace":
+            raise ServiceError("Dagster could not list its code locations")
+        result = {}
+        for entry in data["locationEntries"]:
+            loaded = entry.get("locationOrLoadError") or {}
+            error = loaded.get("message") if loaded.get("__typename") == "PythonError" else None
+            result[entry["name"]] = {"status": entry.get("loadStatus"), "loaded": loaded.get("__typename") == "RepositoryLocation", "error": error}
+        return result
+
+    def reload_location(self, name: str) -> None:
+        """Reload a code location (after the code it loads moved, ADR-024). Used by the novalake_ops actions."""
+        result = self._query(RELOAD_MUTATION, {"location": name})["reloadRepositoryLocation"]
+        if result["__typename"] != "WorkspaceLocationEntry":
+            raise ServiceError(f"Dagster did not reload {name}: {result.get('message', result['__typename'])}")
 
     def wait_for_run(self, run_id: str, timeout: float = 1800, poll: float = 5, sleep: Callable[[float], None] = time.sleep) -> str:
         """Wait until a run finishes. Returns its final status."""

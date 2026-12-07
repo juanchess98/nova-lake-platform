@@ -53,11 +53,19 @@ def requested(params: Mapping[str, str]) -> Optional[str]:
     return value or None
 
 
-def options(current: Environment) -> List[Option]:
-    """The selector's choices: the long-lived environments, plus the current feature when one is shown."""
-    environments = list(load_environments().environments)
-    if current.is_feature:
-        environments.append(current)
+def options(current: Environment, branches: Iterable[str] = ()) -> List[Option]:
+    """The selector's choices: the long-lived environments, then every feature (a Nessie branch named
+    ``feature/<name>``), and the current feature even when its branch is not listed."""
+    definition = load_environments()
+    environments = list(definition.environments)
+    features = sorted({name for name in branches if name.startswith(definition.feature_prefix)})
+    if current.is_feature and current.name not in features:
+        features.append(current.name)
+    for name in features:
+        try:
+            environments.append(definition.feature(name))
+        except ValueError:
+            continue  # a branch named like a feature that is not a valid feature name
     return [
         Option(environment.name, environment.description, environment.is_production, environment.name == current.name)
         for environment in environments

@@ -83,6 +83,10 @@ WORKSPACE_TAG = "novalake/workspace"
 WORKSPACE_JOBS = ("novalake_eval",)
 # Run tag of every job that runs Spark: the run queue runs one of them at a time (orchestration/dagster.yaml),
 # while other runs (phase 6.2 actions) do not wait behind them.
+# Module 11 phase 6.2 (ADR-024): the project checkout (the person's working copy, /opt/novalake in the containers).
+# This code location loads from main's worktree; evaluation runs without a workspace run the checkout instead,
+# because they evaluate the platform as it is being developed, and their fault copies live in its evals/.work.
+CHECKOUT_ENV_VAR = "NOVALAKE_CHECKOUT"
 KIND_TAG = "novalake/kind"
 PIPELINE_KIND = "pipeline"
 
@@ -205,14 +209,13 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
             workspace,
             environment,
         )
-        root = code_root_for(workspace, environment)
+        root = code_root_for(workspace, environment, context.job_name)
         branch = NessieBranches().ensure(run_branch_name(context.run_id), source=environment.nessie_branch)
         context.log.info(
             f"Environment {environment.name}: writing {', '.join(t.key for t in job.writes)} to Nessie branch "
             f"{branch.name}, forked from {environment.nessie_branch}"
         )
-        if root != PROJECT_ROOT:
-            context.log.info(f"Running code from {root}")
+        context.log.info(f"Running code from {root}")
         return pipes_subprocess_client.run(
             context=context,
             command=spark_submit_command(job.script, root),
@@ -223,14 +226,22 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
     return _job_asset
 
 
-def code_root_for(workspace: str, environment: Optional[Environment] = None) -> Path:
-    """The code a run executes: an agent workspace (``novalake/workspace`` tag), or the worktree of the run's
-    environment (production falls back to the project checkout until its worktree exists)."""
+def checkout_root() -> Path:
+    configured = os.getenv(CHECKOUT_ENV_VAR, "").strip()
+    return Path(configured) if configured else PROJECT_ROOT
+
+
+def code_root_for(workspace: str, environment: Optional[Environment] = None, job_name: str = "") -> Path:
+    """The code a run executes: an agent workspace (``novalake/workspace`` tag); the project checkout for an
+    evaluation run without one; or the worktree of the run's environment (production falls back to the code
+    this location loaded until its worktree exists)."""
     if workspace:
         root = workspace_root(workspace)
         if not (root / "core" / "config.py").is_file():
             raise ValueError(f"Agent workspace {workspace!r} not found at {root}")
         return root
+    if job_name in WORKSPACE_JOBS:
+        return checkout_root()
     if environment is None:
         return PROJECT_ROOT
     return code_root(environment, fallback=PROJECT_ROOT)
@@ -267,11 +278,12 @@ def run_env(
         env[SOURCE_ENV_VAR] = source
     if workspace and job_name not in WORKSPACE_JOBS:
         raise ValueError(f"Run tag {WORKSPACE_TAG} is only allowed on {', '.join(WORKSPACE_JOBS)}, not {job_name!r}")
-    root = code_root_for(workspace, environment)
+    root = code_root_for(workspace, environment, job_name)
+    # The job imports its own code first: an agent workspace's, the checkout's, or the environment's worktree
+    # (the services' PYTHONPATH names the checkout, which may not be the code the run executes).
+    python_path = [root.as_posix(), *os.getenv("PYTHONPATH", "").split(os.pathsep)]
+    env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(path for path in python_path if path))
     if root != PROJECT_ROOT:
-        # The job imports its own code first: an agent workspace's, or the environment's worktree.
-        python_path = [root.as_posix(), *os.getenv("PYTHONPATH", "").split(os.pathsep)]
-        env["PYTHONPATH"] = os.pathsep.join(path for path in python_path if path)
         # That registry may add checks Dagster has not declared: the job evaluates those itself.
         env[DECLARED_CHECKS_ENV_VAR] = json.dumps(declared_check_names())
     return env

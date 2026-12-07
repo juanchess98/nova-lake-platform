@@ -1,6 +1,8 @@
 -r requirements.txt
 ruff==0.8.6
 dagster==1.13.31
+# The novalake_ops code location on the host writes Dagster's storage (python -m platform_ops.server, ADR-024).
+dagster-postgres==0.29.31
 duckdb==2.0.1
 openlineage-python==1.55.0
 pillow==12.2.0

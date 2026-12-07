@@ -87,7 +87,8 @@ class FakeNessie:
     def list(self):
         return [Branch(name, "h") for name in self.branches]
 
-    def changed_tables(self, name):
+    def changed_tables(self, name, target="main"):
+        self.diffs = getattr(self, "diffs", []) + [(name, target)]
         return ["bronze.orders"]
 
 
@@ -549,10 +550,20 @@ def runs_response(*partitions):
     ]}}
 
 
+def eval_runs_response(*workspaces):
+    return {"runsOrError": {"__typename": "Runs", "results": [
+        {**RUN_DATA["runOrError"], "runId": f"{index:08d}-0000-0000-0000-000000000000", "jobName": "novalake_eval",
+         "tags": [{"key": "novalake/workspace", "value": w}] if w else []}
+        for index, w in enumerate(workspaces)
+    ]}}
+
+
 def test_list_environments_reports_branches_features_and_latest_runs():
+    nessie = FakeNessie(["main", "dev", "feature/orders-fix", "run-1a2b3c4d"])
     tools = make_tools(
-        [runs_response("uat", None), runs_response(), runs_response("dev"), runs_response()],
-        nessie=FakeNessie(["main", "dev", "feature/orders-fix", "run-1a2b3c4d"]),
+        [runs_response("uat", None), runs_response(), runs_response("dev"), runs_response(),
+         eval_runs_response("ws-1a2b3c4d", None, "ws-1a2b3c4d", "ws-5e6f7a8b")],
+        nessie=nessie,
     )
     result = tools.list_environments()
 
@@ -563,8 +574,24 @@ def test_list_environments_reports_branches_features_and_latest_runs():
     assert by_name["dev"]["latest_run"]["run_id"] == RUN_ID
     assert by_name["feature/orders-fix"]["kind"] == "feature"
     assert by_name["feature/orders-fix"]["lineage_namespace"] == "novalake-feature-orders-fix"
+    # A feature's data is compared with the environment it came from (ADR-024).
+    assert by_name["feature/orders-fix"]["created_from"] == "dev"
+    assert by_name["feature/orders-fix"]["changed_tables"] == ["bronze.orders"]
+    assert nessie.diffs == [("feature/orders-fix", "dev")]
+    # Agent workspaces are features owned by an agent: one entry each, with its latest validation run.
+    workspaces = result["agent_workspaces"]
+    assert [(w["id"], w["owner"], w["git_branch"]) for w in workspaces] == [
+        ("ws-1a2b3c4d", "agent", "agent/ws-1a2b3c4d"), ("ws-5e6f7a8b", "agent", "agent/ws-5e6f7a8b")]
+    assert workspaces[0]["latest_run"]["run_id"].startswith("00000000")
     sent = tools.dagster._open.sent
     assert sent[2]["variables"]["filter"]["tags"] == [{"key": "dagster/partition", "value": "dev"}]
+
+
+def test_console_actions_run_on_no_environment():
+    tools = make_tools([{"runsOrError": {"__typename": "Runs", "results": [
+        {**RUN_DATA["runOrError"], "jobName": "novalake_ops",
+         "tags": [{"key": "novalake/kind", "value": "ops"}, {"key": "novalake/action", "value": "resume_cdc"}]}]}}])
+    assert [run["environment"] for run in tools.list_runs()["runs"]] == ["platform"]
 
 
 def test_runs_report_their_environment_and_filter_by_it():

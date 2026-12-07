@@ -13,6 +13,8 @@ repository:
   # (not supported yet; ADR-024 "Not in scope").
   name: nova-lake-platform
   remote: origin
+  # Where people read the repository's pull requests (the console links promotions there).
+  url: https://github.com/juanchess98/nova-lake-platform
 
 environments:
   - name: main

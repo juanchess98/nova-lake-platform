@@ -142,7 +142,8 @@ WRITERS = ("platform_agent", "core.catalog", "core.jobs", "core.spark", "core.cd
 
 
 def test_console_imports_no_writer():
-    """The console reads through the read tier only: no module that writes tables, branches, runs, or files."""
+    """The console reads through the read tier only: no module that writes tables, branches, runs, or files. Its
+    one way to change the platform is operate.py, which asks Dagster for a novalake_ops run (ADR-024)."""
     for path in CONSOLE_DIR.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -155,6 +156,14 @@ def test_console_imports_no_writer():
                 assert not name.startswith(WRITERS), f"{path.name} imports {name}"
             if isinstance(node, ast.Attribute):
                 assert node.attr not in {"launch_run", "merge", "delete_branch"}, f"{path.name} uses {node.attr}"
+            if isinstance(node, ast.Name) and node.id == "LAUNCH_MUTATION":
+                assert path.name == "operate.py", f"{path.name} launches runs: only operate.py may"
+
+
+def test_the_operate_tier_names_no_job_but_novalake_ops():
+    source = (CONSOLE_DIR / "operate.py").read_text(encoding="utf-8")
+    assert "novalake_pipeline" not in source and "novalake_eval" not in source
+    assert '"jobName": actions.OPS_JOB' in source
 
 
 # --- Home page facts ----------------------------------------------------------------------------

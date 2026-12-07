@@ -43,3 +43,6 @@ pytest-cache-files-*/
 # Module 7 evaluations: injected raw files and local reports
 evals/.work/
 evals/reports/
+
+# Module 11 phase 6.2: the novalake_ops code location keeps its Dagster home here (python -m platform_ops.server)
+.dagster_ops/

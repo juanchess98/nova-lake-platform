@@ -24,12 +24,14 @@ from core.lineage import NAMESPACE_ENV_VAR, PARENT_JOB_ENV_VAR, PARENT_RUN_ENV_V
 from core.pipeline import ENTITIES, JOBS, tables  # noqa: E402
 from core.quality import ERROR  # noqa: E402
 from orchestration.assets import (  # noqa: E402
+    CHECKOUT_ENV_VAR,
     ENVIRONMENT_PARTITIONS,
     KIND_TAG,
     PIPELINE_KIND,
     PUBLISH_KEY,
     SEMANTIC_RECONCILIATION_KEY,
     WORKSPACE_TAG,
+    code_root_for,
     ensure_publishable,
     run_env,
     spark_submit_command,
@@ -202,7 +204,9 @@ def test_environment_runs_fork_their_branch_and_report_in_their_namespace(tmp_pa
     run_id = "1a2b3c4d-0000"
     main = run_env(run_id, "novalake_pipeline", environment=resolve("main"))
     assert main[CATALOG_REF_ENV_VAR] == "run-1a2b3c4d" and main[NAMESPACE_ENV_VAR] == "novalake"
-    assert "PYTHONPATH" not in main  # production runs the project checkout until its worktree exists
+    # Production runs the code this location loaded until its worktree exists; the job imports that code first.
+    assert main["PYTHONPATH"].split(os.pathsep)[0] == PROJECT_ROOT.as_posix()
+    assert DECLARED_CHECKS_ENV_VAR not in main
     with pytest.raises(ValueError, match="platform_ops.environments sync dev"):
         run_env(run_id, "novalake_pipeline", environment=resolve("dev"))
     (tmp_path / "dev" / "core").mkdir(parents=True)
@@ -211,3 +215,37 @@ def test_environment_runs_fork_their_branch_and_report_in_their_namespace(tmp_pa
     assert dev[NAMESPACE_ENV_VAR] == "novalake-dev"
     assert dev["PYTHONPATH"].split(os.pathsep)[0] == (tmp_path / "dev").as_posix()  # dev's code first
     assert DECLARED_CHECKS_ENV_VAR in dev
+
+
+def test_evaluation_runs_execute_the_checkout_not_an_environment(tmp_path, monkeypatch):
+    # Phase 6.2 (ADR-024): the location loads main's worktree, but evaluations test the platform being developed,
+    # whose fault copies live in the checkout's evals/.work.
+    checkout = tmp_path / "checkout"
+    monkeypatch.setenv(CHECKOUT_ENV_VAR, str(checkout))
+    monkeypatch.setenv(ENVIRONMENTS_DIR_ENV_VAR, str(tmp_path / "envs"))
+    env = run_env("1a2b3c4d-0000", "novalake_eval", "evals/.work/abcd/raw", environment=resolve("main"))
+    assert env["PYTHONPATH"].split(os.pathsep)[0] == checkout.as_posix()
+    assert code_root_for("", resolve("main"), "novalake_eval") == checkout
+    assert code_root_for("", resolve("main"), "novalake_pipeline") == PROJECT_ROOT  # no worktree: the loaded code
+
+
+def test_the_code_location_loads_main_worktree_when_it_exists(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("code_location_under_test", PROJECT_ROOT / "infra" / "dagster" / "code_location.py")
+    source = (PROJECT_ROOT / "infra" / "dagster" / "code_location.py").read_text(encoding="utf-8")
+    namespace = {"__file__": str(spec.origin), "__name__": "code_location_under_test"}
+    # Only the root choice: executing the import of the definitions is the location's job, not this test's.
+    exec(compile(source.split("ROOT = platform_root()")[0], spec.origin, "exec"), namespace)
+    platform_root = namespace["platform_root"]
+    checkout = tmp_path / "checkout"
+    assert platform_root(tmp_path / "envs", checkout) == checkout
+    (tmp_path / "envs" / "main" / "orchestration").mkdir(parents=True)
+    (tmp_path / "envs" / "main" / "orchestration" / "definitions.py").write_text("", encoding="utf-8")
+    assert platform_root(tmp_path / "envs", checkout) == tmp_path / "envs" / "main"
+    assert namespace["PRODUCTION_DIRECTORY"] == load_environments().production().directory
+    workspace = yaml.safe_load((PROJECT_ROOT / "orchestration" / "workspace.yaml").read_text(encoding="utf-8"))
+    entries = workspace["load_from"]
+    assert entries[0]["python_file"]["relative_path"] == "../infra/dagster/code_location.py"
+    assert entries[0]["python_file"]["location_name"] == "orchestration.definitions"  # the name runs were recorded with
+    assert entries[1]["grpc_server"] == {"host": "host.docker.internal", "port": 4266, "location_name": "novalake_ops"}

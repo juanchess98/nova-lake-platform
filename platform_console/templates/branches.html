@@ -46,6 +46,7 @@
         <a href="{{ links.nessie_tree(branch.name) }}">Tables in Nessie{{ external() }}</a>
         <a href="{{ links.nessie_commits(branch.name) }}">Commits{{ external() }}</a>
         <a href="/ingestion?ref={{ branch.name | urlencode }}">Change feed offsets</a>
+        {%- if branch.run_prefix and not (branch.run and branch.run.state == "running") %}<a class="link-danger" href="/actions/delete_run_branch?branch={{ branch.name | urlencode }}">Delete this branch</a>{% endif %}
       </p>
     </li>
     {%- endfor %}
@@ -54,7 +55,7 @@
   {%- if rows | length == 1 %}
   <p class="empty">No run branch is kept: every recent run published, or its branch was deleted after diagnosis.</p>
   {%- else %}
-  <p class="panel-note">Read a kept branch with <code>duck_query -Ref &lt;branch&gt;</code>, and delete it after diagnosis with <code>python -m core.catalog delete &lt;branch&gt;</code>. The console never changes a branch.</p>
+  <p class="panel-note">Read a kept branch with <code>duck_query -Ref &lt;branch&gt;</code>. Once its failure is diagnosed, delete it here: the deletion runs in Dagster as an action.</p>
   {%- endif %}
   {%- endif %}
 </div>
