@@ -1,6 +1,6 @@
 # Module 11 Phase 6 - Environments, Feature Branches, and Actions from the Console (Plan)
 
-Status: planned. Rationale and alternatives: ADR-024 in `docs/decisions.md` (proposed; accepted after the spike in phase 6.0).
+Status: planned; the spike (phase 6.0) is done and ADR-024 is accepted. Rationale, alternatives, and the spike results: ADR-024 in `docs/decisions.md`.
 
 Module 11 gave people one address and a read-only console. Phase 6 turns the console into a place to work end to end:
 
@@ -83,18 +83,30 @@ Answer the open questions of ADR-024 on the running stack, and record the result
 6. MinIO footprint of three environments, and whether garbage collection is needed.
 7. CDC deletes for an environment that has not run for weeks.
 
+Result (2026-12-07): accepted. Spark, DuckDB 2.0, and Cube's driver on DuckDB 2.0 read and write any branch, slashes included (URL-encoded); Dagster 1.13 keeps assets and checks apart per dynamic partition; a code location on the host runs git and `gh` and is recorded in Dagster. Changes for phase 6.1:
+- Nessie branches named like git (`feature/x`), URL-encoded in one place;
+- Cube's image overrides `@duckdb/node-api` with 2.0.x, and one instance serves every environment;
+- environments as Dagster dynamic partitions, and the platform's code location loading from a `main` worktree;
+- actions in a `novalake_ops` code location on the host, with Dagster's Postgres host and port from environment variables and a configurable published Postgres port;
+- `delete.retention.ms` of 30 days on the CDC topics, and a blocking check on offsets older than it.
+
+Details: the addendum to ADR-024.
+
 ### Phase 6.1 - Environments
 
 - `governance/environments.yaml`, loaded by `core/config.py`; `dev` and `uat` created from `main`.
-- Dagster: the `novalake/env` tag, the publish asset merging into the run's environment, the code root per environment, and one lineage namespace per environment.
+- Nessie refs URL-encoded in `core.config.catalog_uri` and `semantic/cube.js`, so feature branches keep their git names.
+- Dagster: environments as the dynamic partitions `novalake_env` on every asset and check (with the tag `novalake/env` for filters), the publish asset merging into the run's environment, the code root per environment, the platform's code location loading from a `main` worktree, concurrency by tag (`novalake/kind`), and one lineage namespace per environment.
 - MCP read tools: the environment as `ref` everywhere, `query_metric` included (previews outside `main`).
-- Cube per environment, as the spike decides.
+- Cube: `@duckdb/node-api` 2.0.x in its thin image, the ref from the security context, one cache per environment (`contextToAppId`), and the reconciliation run per environment.
+- CDC: `delete.retention.ms` of 30 days on the `ops` topics (`cdc-setup`), and a blocking check on environment offsets older than it, with a full Bronze reload.
 - Console: a global environment selector (sidebar and `?env=`), and every page reading the chosen environment, with the environment always visible.
 - CI on pull requests into `dev`, `uat`, and `main`; `check_contract.py` against the target branch.
 
 ### Phase 6.2 - Actions and features
 
-- `platform_console/operate.py` and the `novalake_ops` Dagster job, with the six actions, their confirmation and result pages.
+- The `novalake_ops` code location on the host (`python -m platform_ops.server`): worktrees outside the project, git, pushes, and pull requests with the person's own credentials. Dagster's Postgres host and port from environment variables, the published Postgres port configurable (`NOVALAKE_POSTGRES_HOST_PORT`), and `dagster-postgres` in the host requirements.
+- `platform_console/operate.py`, with the six actions, their confirmation and result pages; an action whose code location is down says how to start it.
 - The features page: each feature with its branch, its runs and checks, its diff against its environment, and its promotion state.
 - Agent workspaces listed as features owned by an agent.
 

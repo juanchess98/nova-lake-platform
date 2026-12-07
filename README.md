@@ -220,7 +220,7 @@ Module 2 behavior that remains unchanged:
 - Module 9 formal architecture: `docs/architecture/module_09_agent_builder.md`
 - Module 10 formal architecture: `docs/architecture/module_10_semantic_layer_bi.md`
 - Module 11 formal architecture: `docs/architecture/module_11_platform_console.md`
-- Module 11 phase 6 plan (environments, feature branches, and console actions, ADR-024 proposed): `docs/architecture/module_11_phase_6_environments.md`
+- Module 11 phase 6 plan (environments, feature branches, and console actions, ADR-024 accepted): `docs/architecture/module_11_phase_6_environments.md`
 - Data contract model and versioning rules: `core/contracts.py`
 - Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
