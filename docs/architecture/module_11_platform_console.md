@@ -1,0 +1,133 @@
+# Module 11 - Platform Gateway and Console (Plan)
+
+Status: planned. Rationale and alternatives: ADR-023 in `docs/decisions.md` (proposed; accepted after the spike in phase 0).
+
+Module 11 gives people what the MCP server gives agents: one place to answer the questions that span the platform's services, and one address to reach every tool. Microsoft Fabric, Databricks, and Snowflake do this with a workspace shell around a catalog. NovaLake does it with two components:
+
+- a **gateway** that gives every interface a name instead of a port;
+- the **NovaLake Console**, a read-only web application built on the same read tools as the MCP server.
+
+```
+Browser ──► Gateway: Caddy on the host loopback (*.novalake.localhost)
+              │
+              ├─ novalake.localhost ──► NovaLake Console (platform_console: FastAPI, Jinja2, htmx)
+              │                           │ in process: platform_mcp.tools.PlatformTools (read tier)
+              │                           ▼
+              │          contract · Dagster · Marquez · Nessie · DuckDB (main) · Kafka Connect · Cube
+              │
+              ├─ dagster.   ──► Dagster        ├─ bi.       ──► Superset
+              ├─ lineage.   ──► Marquez web    ├─ storage.  ──► MinIO console
+              ├─ catalog.   ──► Nessie         ├─ spark.    ──► Spark master
+              └─ lab.       ──► JupyterLab (profile lab)
+
+Console pages summarize what spans the services, then deep-link into the tool that owns the detail.
+Direct ports stay for scripts, CLIs, Cube's SQL API, the MCP server, and evaluations.
+```
+
+## What Changes
+
+| Area | Module 10 | Module 11 |
+| --- | --- | --- |
+| Reaching a tool | remember its port (nine web interfaces) | a name under `novalake.localhost`, linked from every console page |
+| "Which tables exist, and are they healthy?" | the contract file, Dagster, and DuckDB, side by side | the console catalog: one page per data asset |
+| From a failed check to its cause | Dagster, then Marquez, then DuckDB, copying names | the asset page, with links to the run, the lineage, and the rejected rows |
+| Measures and dashboards | Cube's REST API, Superset | the metrics page: owner, version, a `query_metric` form, and the dashboards that use each measure |
+| What people and agents see | different tools | the same read tier (`PlatformTools`) |
+
+## The Console
+
+### Principles
+
+- **Read-only by construction.** Every page gets its data from `PlatformTools`. There are no write endpoints and no free SQL. A test fails if the console calls anything outside the read tier.
+- **Summaries and links, never a copy of a tool.** The console shows what spans services, and the tool that owns the detail shows the rest. Deep link formats live in one module (`platform_console/links.py`), built from the gateway names in `core/config.py`.
+- **One design system.** It defines type, color, spacing, and components (sidebar, breadcrumb, status badges, tables, cards) as CSS tokens, before the pages are built. Every page uses it, with no page-specific styles. The `frontend-design` skill guides the visual direction.
+- **Stable URLs.** Every asset, run, branch, and measure has its own address (`/datasets/silver.orders`, `/runs/<id>`, `/metrics/orders.revenue`), so a link can be shared and bookmarked.
+
+### Pages
+
+| Page | Shows | Links to | Read tools |
+| --- | --- | --- | --- |
+| Home | health of every service, last pipeline run and whether it published, failing checks, CDC lag | each tool; the run; the failing assets | `list_runs`, `get_run_status`, `get_asset_checks`, `get_ingestion_status`, service health endpoints |
+| Catalog | every data asset by layer (Bronze, Silver, quarantine, Gold, model), with owner, version, and status; search | asset pages | `list_datasets` |
+| Data asset | contract schema, keys, owner, version, freshness, latest checks, upstream and downstream, row count and sample on `main`, quarantine reasons (Silver) | Dagster asset, Marquez dataset, MinIO path | `describe_dataset`, `get_asset_checks`, `get_lineage`, `run_quality_check`, `get_rejections`, `query` (fixed sample only) |
+| Runs | recent runs with status, branch, errors, and failed checks | Dagster run | `list_runs`, `get_run_status` |
+| Branches | Nessie branches, and what a `run-*` branch changed | Nessie branch, the run | `list_branches` |
+| Ingestion | connector state, replication slot, lag per table, Silver watermarks | Kafka Connect status | `get_ingestion_status` |
+| Metrics | governed measures with description, owner, and version; a query form; dashboards that use each measure | Superset dashboards | `list_metrics`, `query_metric` |
+| Governance | decision levels; the change policy of a path or change type | `docs/framework.md` | `get_change_policy` |
+
+## Phases
+
+### Phase 0 - Spike (decides ADR-023)
+
+Answer the ADR's open questions with a throwaway Caddyfile:
+
+1. Every interface on its subdomain:
+   - Superset login and dashboards;
+   - Dagster (including its live updates);
+   - Marquez web;
+   - MinIO console login;
+   - Nessie UI;
+   - Spark master and worker links;
+   - JupyterLab (kernels and websockets).
+2. The gateway port on this Windows host (80, or another default).
+3. Deep link formats for a Dagster asset and run, a Marquez dataset, a Superset dashboard, a MinIO path, and a Nessie branch.
+4. Latency of the home page's calls during a pipeline run.
+5. Licenses in the projects' own repositories (Caddy, FastAPI, htmx).
+
+Done when: the answers, and the interfaces that stay on their port if any, are recorded as an addendum to ADR-023, and it is accepted or rejected.
+
+### Phase 1 - Gateway, design system, and home
+
+- Compose: the `gateway` service (Caddy, `infra/gateway/Caddyfile`, loopback only) and the `console` service (`dagster` image, repository mounted read-only, like `mcp`).
+- `core/config.py`: the gateway names and port, with defaults in `.env.example`.
+- `platform_console/`: the application, the layout (sidebar, breadcrumb, search box), the design system, and the home page.
+- `platform_console/links.py`: deep links to every tool, with tests.
+- A health script (`scripts/platform_health`) that checks every gateway route.
+
+Done when: from a fresh stack, `http://novalake.localhost` shows the health of every service and opens every tool by name.
+
+### Phase 2 - Catalog and data asset pages
+
+- The catalog with search, and one page per data asset (table above).
+- Tests with a fake read tier: every page renders from the tool results, and links point where `links.py` says.
+
+Done when: every published table has a page, and a failed check can be followed to its run, lineage, and rejected rows without typing a port.
+
+### Phase 3 - Runs, branches, and ingestion
+
+- The runs, branches, and ingestion pages.
+
+Done when: a failed run, its branch, and its errors can be read in the console, and the CDC state matches `get_ingestion_status`.
+
+### Phase 4 - Metrics and governance
+
+- The metrics page with the `query_metric` form, and links from each measure to the dashboards that use it (read from `bi/dashboards`).
+- The governance page.
+
+Done when: a measure's value in the console matches its Superset tile, and the change policy of any path can be looked up.
+
+### Phase 5 - Framework and documentation
+
+- `governance/framework.yaml`: the item type `console` (L2) and the change type `new_console_page` (L2); render `docs/framework.md`.
+- CLAUDE.md: the layout, the commands, and the console's rules.
+- This document rewritten as the module's architecture, `docs/evolution.md`, and the D2 diagrams.
+
+## Definition of Done
+
+- A scripted demo:
+  1. Start the stack and open `http://novalake.localhost`.
+  2. Run the pipeline with an injected fault and follow it from the home page to the failed check, its run in Dagster, its lineage in Marquez, and the rejected rows.
+  3. Open a measure and its dashboard.
+
+  No step needs a port.
+- ADR-023 accepted, with the spike addendum.
+- CI: console page tests, the read-tier test, deep link tests, and framework tests.
+
+## Risks
+
+- **An interface does not work behind the gateway.** Mitigation: tested in phase 0. It stays on its port, and the console links to it there.
+- **Deep links break when a tool is upgraded.** Mitigation: one module for links, tests against the pinned versions, and `platform_health` opening each one.
+- **The console grows into a copy of the tools.** Mitigation: the "summaries and links" principle, written into the `new_console_page` change type.
+- **Slow pages when a service is slow or down.** Mitigation: timeouts per call, and partial pages (htmx) that load each panel on its own and show which service failed.
+- **Design quality.** Mitigation: the design system comes first (phase 1), and every page uses only its components.

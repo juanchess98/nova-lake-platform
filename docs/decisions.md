@@ -985,3 +985,142 @@ Date: 2026-12-05. A throwaway setup on the running stack: `cubejs/cube:latest` (
 Changes to the decision:
 - "Official images" becomes thin images derived from the official ones: Cube with the DuckDB extensions installed at build time, and Superset with `psycopg2-binary`. They run no platform Python code, so they stay outside `infra/spark/Dockerfile`.
 - The snapshot fallback is not needed.
+
+## ADR-023: A Platform Gateway and the NovaLake Console
+
+- Status: Proposed
+- Date: 2026-12-06
+- Becomes Accepted after the Module 11 spike (see "Open Questions"), with the results recorded in an addendum.
+
+### Context
+
+After Module 10, a person who operates NovaLake works across nine web interfaces, each on its own port:
+
+| Interface | Port |
+| --- | --- |
+| Dagster | 3000 |
+| Marquez | 3001 |
+| Superset | 8088 |
+| MinIO console | 9001 |
+| Nessie | 19120 |
+| Spark master and worker | 8080, 8081 |
+| JupyterLab | 8888 (profile `lab`) |
+| Kafka Connect (REST only) | 8083 |
+
+Cube serves only APIs, because its playground is off.
+
+Each interface answers one question well. No interface answers the questions that span them:
+
+- Which tables exist?
+- Is this table healthy, and why not?
+- Where did it come from?
+- Which measures and dashboards use it?
+
+To answer one of those, a person remembers ports, copies table names from one tool to another, and rebuilds the context by hand.
+
+Microsoft Fabric, Databricks, and Snowflake each solve this with a workspace shell and a catalog at the center:
+
+- one address and one navigation;
+- a page per data asset with its schema, quality, lineage, and usage;
+- links into the specialized tools for the detail.
+
+Agents already have a NovaLake equivalent: the MCP server (ADR-018) answers those questions with fifteen read-only tools that span every service. People have nothing comparable.
+
+### Decision
+
+Add two components in Module 11:
+
+1. a **gateway**, so every interface has a stable name;
+2. the **NovaLake Console**, a read-only web application that is the platform's home for people.
+
+The console is built on the same read tools as the MCP server.
+
+- **Gateway: Caddy (official image).**
+  - One reverse proxy on the host loopback, port `NOVALAKE_GATEWAY_PORT` (default 80).
+  - It routes subdomains of `novalake.localhost`:
+    - `novalake.localhost`: the console;
+    - `dagster.`, `lineage.` (Marquez web), `bi.` (Superset), `storage.` (MinIO console), `catalog.` (Nessie), `spark.`;
+    - `lab.`, when the `lab` profile runs.
+  - Browsers resolve `*.localhost` to the loopback by themselves, so no hosts file or DNS change is needed.
+  - Subdomains, not paths: most of these applications assume they own the root path. Serving them under a path prefix needs each one to support a prefix, and several do not.
+  - The direct ports stay. Scripts, CLIs, Cube's SQL API, the MCP server, and evaluations keep using them. Restricting them to the loopback is a separate change.
+  - The gateway's names come from `core/config.py`, like every other address. The console builds its links from them.
+- **Console: `platform_console/`, a Python web application.**
+  - Server-rendered pages: FastAPI with Jinja2 templates, and htmx for partial updates. The htmx file is vendored, with no CDN, because the platform is local-first.
+  - It runs from the `dagster` stage of `infra/spark/Dockerfile`, like the MCP server, because it runs the platform's Python code (`platform_mcp.tools`).
+  - **Read-only by construction.** Every page gets its data from `platform_mcp.tools.PlatformTools`, the read tier, so the console and agents see the same facts and cannot disagree. The console has:
+    - no write endpoints;
+    - no free SQL editor (exploration stays in JupyterLab, `duck_query`, and Superset);
+    - no tool call outside the read tier.
+
+    A test enforces this.
+  - **Summaries and links, never a copy of a tool.** A console page shows what spans services and links to the tool that owns the detail:
+    - a failed check links to its run in Dagster;
+    - a dataset links to its lineage graph in Marquez;
+    - a measure links to the dashboards that use it.
+
+    Deep link formats live in one module, tested against the pinned tool versions.
+  - **Pages:**
+    - Home: health of every service, the last pipeline run and whether it published, failing checks, CDC lag, and links to every tool.
+    - Catalog and data asset pages (Bronze, Silver, quarantine, Gold, model): contract schema, owner, version, freshness, latest checks, upstream and downstream datasets, row count, a sample from `main`, and quarantine reasons for Silver entities.
+    - Runs and branches: recent runs with errors and failed checks; Nessie branches, and what a `run-*` branch changed.
+    - Ingestion: connector state, replication slot, and lag per table.
+    - Metrics: the governed measures with owner and version, a form that runs `query_metric`, and the dashboards that use each measure.
+    - Governance: decision levels, and the change policy of a path or a change type.
+  - **Design.** A small design system of its own (type, color, spacing, and components as CSS tokens), designed before the pages are built and used by every page. Navigation is persistent: a sidebar with the sections, a breadcrumb, and a search over datasets, measures, and runs.
+  - **Access.** No login. Like every NovaLake service, it is local-only and served on the loopback. Tools that have their own login (Superset) keep it.
+- **Framework (ADR-021).**
+  - New item type `console`: `platform_console/*`, L2. It reads the read tier and changes no data or meaning.
+  - New change type `new_console_page`: L2. Its rules:
+    - it uses only read tools;
+    - it links to detail instead of copying it;
+    - it comes with a page test.
+  - The gateway's configuration (`infra/gateway/`) is `platform_technology` (`infra/*`, L4), like every other service's: a new service behind it still needs an ADR.
+- **Not in scope:**
+  - Embedding tools in iframes. Superset's embedded dashboards may be evaluated later for the metrics pages.
+  - Authentication, single sign-on, and roles.
+  - Writes or actions, such as launching a run, merging a branch, or publishing a proposal. Actions stay in Dagster, the CLIs, and pull requests, where they are recorded.
+  - A page for agent workspaces: they live on the host (ADR-020), outside the containers.
+
+### Open Questions (the spike settles them before acceptance)
+
+1. **Does every interface work behind the gateway on its subdomain?** Check:
+   - login and redirects (Superset);
+   - websockets (Dagster, JupyterLab);
+   - static assets and API calls (Marquez web, MinIO console, Nessie);
+   - links between Spark UIs.
+
+   An interface that does not work stays on its port, linked from the console, with the reason recorded.
+2. **Is the gateway port free on a typical Windows host?** Port 80 may be taken, for example by IIS. If it is, choose another default.
+3. **Deep link formats:**
+   - a Dagster asset and a run;
+   - a Marquez dataset;
+   - a Superset dashboard by slug;
+   - a MinIO table path;
+   - a Nessie branch.
+
+   Each one must be stable on the pinned versions.
+4. **Latency.** The home page calls several services. Measure it with the stack under a pipeline run, and decide whether health and run summaries need a short cache.
+5. **Licenses.** Verify against the projects' own license files. Expected: Caddy, Apache 2.0; FastAPI, MIT; htmx, BSD.
+
+### Alternatives Considered
+
+- **A dashboard launcher (Homepage, Homarr, Heimdall).** Configuration only, with tiles and service status. It solves remembering ports and nothing else: there is no catalog and no navigation between tools by data asset.
+- **A shell with every tool in iframes.** It looks closest to a commercial workspace. Several of these applications refuse to be framed, logins inside frames break on cookie rules, and each tool's own navigation fights the shell. It would be fragile to keep working across upgrades.
+- **Backstage.** A developer portal with a software catalog and plugins. It is a Node application with its own database and catalog format. It would duplicate the contract, and it is built for software ownership, not data assets.
+- **OpenMetadata or DataHub.** Data catalogs with lineage, quality, and search, close to what the catalog pages do. They need their own stores (Elasticsearch, a database, Kafka for DataHub), ingest metadata into a second copy, and bring their own model of ownership and quality. NovaLake's contract, framework, and MCP tools are already the source of truth. Revisit if the catalog outgrows the console.
+- **A single-page application (React and TypeScript).** Richer interactions, but a second language, a Node build, and a second test toolchain in CI. Server-rendered pages keep the console in Python, testable with the same pytest suite, and calling the read tier in process. Revisit if the pages need client-side state that htmx cannot handle well, such as an interactive lineage graph.
+- **Streamlit.** Fast to build and in Python, but it is made for single data apps, not a multi-page product with stable URLs and its own design.
+- **Paths instead of subdomains on the gateway.** One host name is simpler. But Superset, MinIO console, Marquez web, and the Spark UIs would need path prefix support or rewriting, and some do not support it.
+
+### Consequences
+
+- Positive:
+  - One address for the whole platform. Every interface has a name instead of a port.
+  - People get what agents already have: one place to answer the questions that span the services. Because it is the same read tier, both see the same facts.
+  - The console adds no state and no copy of metadata: it reads the contract, Dagster, Marquez, Nessie, DuckDB, Kafka Connect, and Cube live.
+  - Navigation by data asset, with deep links into the tool that owns each detail.
+- Negative:
+  - Two new services (the gateway and the console) and a web application to maintain: templates, styles, and deep links that can break when a tool is upgraded.
+  - The console's pages are only as fast as the slowest service they call.
+  - Direct ports and gateway names coexist, so there are two ways to reach each tool.

@@ -546,6 +546,7 @@ If you want the shortest safe sequence:
 - Module 8: CDC Ingestion (Debezium, Kafka, incremental Bronze and Silver)
 - Module 9: Agent Builder and Operator (branch-write tools, code-fix and data product build evaluations)
 - Module 10: Semantic Layer and BI (dimensional model, Cube, Apache Superset, governed measures for agents) (current baseline)
-- Module 11: Streaming Analytics (optional)
+- Module 11: Platform Gateway and Console (one address for every tool, a read-only console over the MCP read tier) (planned, ADR-023 proposed)
+- Module 12: Streaming Analytics (optional)
 
 Details and rationale: `docs/roadmap.md` and ADR-010 in `docs/decisions.md`.
