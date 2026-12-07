@@ -263,6 +263,7 @@ services:
       - dagster-webserver
       - marquez
       - nessie
+      - cube  # list_metrics and query_metric (Module 10)
     environment:
       PYTHONPATH: /opt/novalake:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
       NOVALAKE_DAGSTER_URL: http://dagster-webserver:3000/graphql

@@ -3,27 +3,37 @@
 Every tool reads; none writes. They answer the questions an operator asks about a failed or
 suspicious run: what should exist (contract, registry), what happened (Dagster runs, checks, step
 errors), where data came from (OpenLineage in Marquez), what a run left behind (Nessie branches,
-quarantine), and what the data looks like now (DuckDB, read-only).
+quarantine), and what the data looks like now (DuckDB, read-only). Business questions (revenue, orders,
+rates) go through the governed measures of the semantic layer (Cube, Module 10): ``list_metrics`` and
+``query_metric``.
 
 ``platform_mcp.server`` registers these methods as MCP tools.
 """
 
 import csv
 import itertools
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from core import cdc
+from core import cdc, semantic
 from core.catalog import RUN_BRANCH_PREFIX, NessieBranches, run_branch_name
 from core.config import DEFAULT_BRANCH, PROJECT_ROOT, QUARANTINE_NAMESPACE, resolve_raw_dir
 from core.contracts import ENTITY, MODEL_TABLE, Contract, Dataset, load_contract
 from core.governance import change_policy
 from core.pipeline import JOBS, tables
+from core.semantic import CubeClient
 from platform_mcp.clients import RAW_NAMESPACE, DagsterClient, MarquezClient
 from platform_mcp.readonly_sql import QueryResult, run_query
 
 RAW_DIR_TAG = "novalake/raw_dir"
 SOURCE_SAMPLE_ROWS = 3
 REJECTION_SAMPLES = 5
+# query_metric (Module 10): Cube's time granularities and filter operators, and the largest answer it returns.
+METRIC_ROW_LIMIT = 1000
+METRIC_GRANULARITIES = ("day", "week", "month", "quarter", "year")
+METRIC_FILTER_OPERATORS = (
+    "equals", "notEquals", "contains", "notContains", "gt", "gte", "lt", "lte", "set", "notSet",
+    "inDateRange", "notInDateRange", "beforeDate", "afterDate",
+)
 
 QueryRunner = Callable[..., QueryResult]
 
@@ -56,6 +66,17 @@ def _identifier(table: str) -> str:
     return "novalake." + ".".join(parts)
 
 
+def _number(value: Any) -> Any:
+    """Cube returns measure values as strings; agents compare numbers."""
+    if not isinstance(value, str):
+        return value
+    try:
+        number = float(value)
+    except ValueError:
+        return value
+    return int(number) if number.is_integer() and "." not in value else number
+
+
 def _scalar_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
     """Keep what helps a diagnosis (counts, reasons, refs); drop schemas and other bulky entries."""
     kept = {}
@@ -77,6 +98,7 @@ class PlatformTools:
         query_runner: Optional[QueryRunner] = None,
         contract: Optional[Contract] = None,
         cdc_probe: Optional[cdc.CdcProbe] = None,
+        cube: Optional[CubeClient] = None,
     ) -> None:
         self.dagster = dagster or DagsterClient()
         self.marquez = marquez or MarquezClient()
@@ -84,6 +106,7 @@ class PlatformTools:
         self._query = query_runner or run_query
         self.contract = contract or load_contract()
         self.cdc = cdc_probe or cdc.CdcProbe()
+        self.cube = cube or CubeClient(timeout_seconds=120)
 
     # --- What should exist -------------------------------------------------------------------
 
@@ -444,3 +467,129 @@ class PlatformTools:
         report["entities"] = entities
         report["total_lag_events"] = sum(row.get("lag_events", 0) for row in entities)
         return report
+
+    # --- Business questions: the semantic layer (Module 10, ADR-022) ---------------------------
+
+    def _semantic(self) -> Tuple[Dict[str, semantic.SemanticCube], Dict[str, semantic.SemanticView]]:
+        model = semantic.load_semantic_model()
+        return model, semantic.load_views()
+
+    def list_metrics(self) -> Dict[str, Any]:
+        """The governed measures, the dimensions to group and filter them by, the joins between cubes, and the
+        flat views for BI tools, from ``semantic/model``. Measures are defined once (description, owner,
+        version) and reconciled with the Gold data products; ``query_metric`` queries them on ``main``."""
+        model, views = self._semantic()
+        measures, dimensions = [], {}
+        for cube in model.values():
+            for name, measure in cube.measures.items():
+                meta = measure.get("meta", {})
+                measures.append({
+                    "name": f"{cube.name}.{name}",
+                    "description": measure.get("description", ""),
+                    "type": measure.get("type"),
+                    "owner": meta.get("owner"),
+                    "version": str(meta.get("version", "")),
+                    "also_in_views": semantic.measure_aliases(views, cube.name, name)[1:],
+                })
+            dimensions[cube.name] = [
+                {"name": f"{cube.name}.{name}", "type": dimension.get("type")}
+                for name, dimension in cube.dimensions.items()
+                if semantic.resolve_member(model, views, f"{cube.name}.{name}") is not None
+            ]
+        return {
+            "ref": DEFAULT_BRANCH,
+            "measures": measures,
+            "dimensions": dimensions,
+            "joins": {cube.name: [join.cube for join in cube.joins] for cube in model.values()},
+            "views": [
+                {"name": view.name, "measures": view.measures(model), "members": sorted(view.members)}
+                for view in views.values()
+            ],
+            "time_granularities": list(METRIC_GRANULARITIES),
+            "filter_operators": list(METRIC_FILTER_OPERATORS),
+        }
+
+    def query_metric(
+        self,
+        measures: Sequence[str],
+        dimensions: Sequence[str] = (),
+        filters: Sequence[Dict[str, Any]] = (),
+        time_range: Optional[Dict[str, Any]] = None,
+        order: Optional[Dict[str, str]] = None,
+        limit: int = 100,
+    ) -> Dict[str, Any]:
+        """Governed measures grouped by dimensions, through Cube's REST API on ``main`` (published data only).
+
+        - measures, dimensions: member names from ``list_metrics`` (``cube.member`` or ``view.member``);
+        - filters: ``{"member", "operator", "values"}`` with an operator of ``list_metrics``;
+        - time_range: ``{"dimension": a time dimension, "date_range": ["2025-01-01", "2025-12-31"] or "last year",
+          "granularity": "day" | "week" | "month" | "quarter" | "year"}`` (each key but dimension optional);
+        - order: ``{member: "asc" | "desc"}``; limit: at most ``METRIC_ROW_LIMIT`` rows.
+
+        Returns the Cube query, the rows (measure values as numbers), whether they were truncated, and each
+        governed measure's description, owner, and version."""
+        model, views = self._semantic()
+
+        def resolve(member: Any, kinds: Sequence[str], role: str) -> Tuple[str, str, str]:
+            resolved = semantic.resolve_member(model, views, str(member))
+            if resolved is None or resolved[2] not in kinds:
+                raise ValueError(f"{member!r} is not a {role}. list_metrics lists the governed measures and dimensions.")
+            return resolved
+
+        if isinstance(measures, str):
+            measures = [measures]
+        if not measures:
+            raise ValueError("Ask for at least one measure. list_metrics lists them.")
+        if not 1 <= int(limit) <= METRIC_ROW_LIMIT:
+            raise ValueError(f"limit must be between 1 and {METRIC_ROW_LIMIT}.")
+        governed = {}
+        for member in measures:
+            cube_name, name, _ = resolve(member, [semantic.MEASURE], "measure")
+            measure = model[cube_name].measures[name]
+            governed[member] = {
+                "measure": f"{cube_name}.{name}",
+                "description": measure.get("description", ""),
+                "owner": measure.get("meta", {}).get("owner"),
+                "version": str(measure.get("meta", {}).get("version", "")),
+            }
+        for member in dimensions:
+            resolve(member, [semantic.DIMENSION, semantic.TIME], "dimension")
+        query: Dict[str, Any] = {"measures": list(measures), "dimensions": list(dimensions)}
+        if time_range:
+            resolve(time_range.get("dimension"), [semantic.TIME], "time dimension")
+            time_dimension: Dict[str, Any] = {"dimension": time_range["dimension"]}
+            if time_range.get("date_range"):
+                time_dimension["dateRange"] = time_range["date_range"]
+            granularity = time_range.get("granularity")
+            if granularity:
+                if granularity not in METRIC_GRANULARITIES:
+                    raise ValueError(f"granularity must be one of {', '.join(METRIC_GRANULARITIES)}.")
+                time_dimension["granularity"] = granularity
+            query["timeDimensions"] = [time_dimension]
+        if filters:
+            query["filters"] = []
+            for item in filters:
+                resolve(item.get("member"), [semantic.MEASURE, semantic.DIMENSION, semantic.TIME], "member")
+                if item.get("operator") not in METRIC_FILTER_OPERATORS:
+                    raise ValueError(f"filter operator must be one of {', '.join(METRIC_FILTER_OPERATORS)}.")
+                cube_filter = {"member": item["member"], "operator": item["operator"]}
+                if item.get("values") is not None:
+                    values = item["values"] if isinstance(item["values"], list) else [item["values"]]
+                    cube_filter["values"] = [str(value) for value in values]
+                query["filters"].append(cube_filter)
+        if order:
+            selected = set(measures) | set(dimensions) | ({time_range["dimension"]} if time_range else set())
+            for member, direction in order.items():
+                if member not in selected or direction not in ("asc", "desc"):
+                    raise ValueError("order is {member: 'asc' | 'desc'} over the measures and dimensions of the query.")
+            query["order"] = dict(order)
+        # One row more than asked tells a complete answer from a truncated one.
+        rows = self.cube.load({**query, "limit": int(limit) + 1}, strict=False)
+        numeric = set(measures)
+        return {
+            "ref": DEFAULT_BRANCH,
+            "query": {**query, "limit": int(limit)},
+            "rows": [{key: _number(value) if key in numeric else value for key, value in row.items()} for row in rows[: int(limit)]],
+            "truncated": len(rows) > int(limit),
+            "measures": governed,
+        }

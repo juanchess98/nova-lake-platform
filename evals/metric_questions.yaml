@@ -1,0 +1,112 @@
+# Business questions for agents (Module 10, ADR-022): the right answer comes from the governed measures.
+#
+# Each question is asked in business words. The agent answers with rows of {key, value} (one row with a null key
+# for a single number) and the query_metric arguments that produced them. The harness (evals/metric_run.py):
+#
+# - computes the expected answer from the Gold data products on main (gold: one SELECT returning key and value,
+#   run through the read-only query tool), so the answer follows the published data;
+# - re-runs the agent's query_metric arguments, which must use the question's governed measure (directly or
+#   through a view) and reproduce the agent's answer.
+#
+# measure: the governed measure (cube.measure) the answer must come from.
+# tolerance: the largest accepted absolute difference per value (Gold rounds rates and averages).
+# reference: the query_metric arguments of the baseline agent, which must answer every question.
+questions:
+  - id: revenue_2025_by_currency
+    question: What was our revenue in 2025, in each currency?
+    measure: orders.revenue
+    gold: |
+      SELECT currency AS key, sum(daily_revenue) AS value
+      FROM novalake.gold.daily_revenue
+      WHERE order_date BETWEEN DATE '2025-01-01' AND DATE '2025-12-31'
+      GROUP BY currency
+    tolerance: 0.01
+    reference:
+      measures: [orders.revenue]
+      dimensions: [orders.currency]
+      time_range: {dimension: orders.order_date, date_range: ["2025-01-01", "2025-12-31"]}
+
+  - id: completed_orders_q1_2025
+    question: How many completed orders did we have in the first quarter of 2025 (January to March)?
+    measure: orders.order_count
+    gold: |
+      SELECT NULL AS key, sum(order_count) AS value
+      FROM novalake.gold.daily_revenue
+      WHERE order_date BETWEEN DATE '2025-01-01' AND DATE '2025-03-31'
+    tolerance: 0
+    reference:
+      measures: [orders.order_count]
+      time_range: {dimension: orders.order_date, date_range: ["2025-01-01", "2025-03-31"]}
+
+  - id: completed_orders_2025_by_country
+    question: How many completed orders did customers of each country place in 2025?
+    measure: orders.order_count
+    gold: |
+      SELECT country AS key, sum(order_count) AS value
+      FROM novalake.gold.sales_by_country
+      WHERE order_date BETWEEN DATE '2025-01-01' AND DATE '2025-12-31'
+      GROUP BY country
+    tolerance: 0
+    reference:
+      measures: [sales.order_count]
+      dimensions: [sales.country]
+      time_range: {dimension: sales.order_date, date_range: ["2025-01-01", "2025-12-31"]}
+
+  - id: avg_order_value_2024_by_currency
+    question: What was the average order value in 2024, in each currency?
+    measure: orders.avg_order_value
+    gold: |
+      SELECT currency AS key, sum(daily_revenue) / sum(order_count) AS value
+      FROM novalake.gold.daily_revenue
+      WHERE order_date BETWEEN DATE '2024-01-01' AND DATE '2024-12-31'
+      GROUP BY currency
+    tolerance: 0.005
+    reference:
+      measures: [orders.avg_order_value]
+      dimensions: [orders.currency]
+      time_range: {dimension: orders.order_date, date_range: ["2024-01-01", "2024-12-31"]}
+
+  - id: top_5_products_usd
+    question: Which five products brought in the most revenue in USD, over all time? Give each product id and its revenue.
+    measure: order_items.product_revenue
+    gold: |
+      SELECT product_id AS key, product_revenue AS value
+      FROM novalake.gold.top_products
+      WHERE currency = 'USD'
+      ORDER BY product_revenue DESC
+      LIMIT 5
+    tolerance: 0.01
+    reference:
+      measures: [order_items.product_revenue]
+      dimensions: [order_items.product_id]
+      filters: [{member: order_items.currency, operator: equals, values: [USD]}]
+      order: {order_items.product_revenue: desc}
+      limit: 5
+
+  - id: payment_success_rate_2025_by_method
+    question: In 2025, what share of payment attempts succeeded for each payment method (a rate between 0 and 1)?
+    measure: payments.payment_success_rate
+    gold: |
+      SELECT payment_method AS key, sum(success_count) / sum(attempt_count) AS value
+      FROM novalake.gold.payment_success_rate
+      WHERE payment_date BETWEEN DATE '2025-01-01' AND DATE '2025-12-31'
+      GROUP BY payment_method
+    tolerance: 0.0001
+    reference:
+      measures: [payments.payment_success_rate]
+      dimensions: [payments.payment_method]
+      time_range: {dimension: payments.payment_date, date_range: ["2025-01-01", "2025-12-31"]}
+
+  - id: delivery_rate_2025_by_carrier
+    question: In 2025, what share of each carrier's shipments was delivered (a rate between 0 and 1)?
+    measure: shipments.delivery_rate
+    gold: |
+      SELECT carrier AS key, sum(delivered_count) / sum(shipment_count) AS value
+      FROM novalake.gold.shipment_delivery_summary
+      WHERE shipment_date BETWEEN DATE '2025-01-01' AND DATE '2025-12-31'
+      GROUP BY carrier
+    tolerance: 0.0001
+    reference:
+      measures: [shipment_operations.delivery_rate]
+      dimensions: [shipment_operations.carrier]
+      time_range: {dimension: shipment_operations.shipment_date, date_range: ["2025-01-01", "2025-12-31"]}

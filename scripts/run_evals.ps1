@@ -1,9 +1,13 @@
 param(
+    # diagnosis: fault-injection scenarios (evals/scenarios.yaml), each runs the pipeline.
+    # metrics: business questions (evals/metric_questions.yaml, Module 10), answered from main; no pipeline run.
+    [ValidateSet("diagnosis", "metrics")]
+    [string]$Suite = "diagnosis",
     # baseline: rule-based agent (no LLM), runs in the Dagster container.
     # claude: Claude Code in headless mode, runs on this machine (needs the claude CLI; uses your plan).
     [ValidateSet("baseline", "claude")]
     [string]$Agent = "baseline",
-    # Scenario ids from evals/scenarios.yaml (-Scenarios a,b or "a,b"), or "all".
+    # Scenario ids from evals/scenarios.yaml, or question ids with -Suite metrics (-Scenarios a,b or "a,b"), or "all".
     [string[]]$Scenarios = @("all"),
     # Model for the claude agent (for example claude-sonnet-5-5). Empty: Claude Code's default.
     [string]$Model = "",
@@ -22,10 +26,15 @@ if (-not (Test-Path $envFile)) {
     exit 1
 }
 
-$evalArgs = @("-m", "evals.run", "--agent", $Agent, "--scenarios", ($Scenarios -join ","))
+if ($Suite -eq "metrics") {
+    $evalArgs = @("-m", "evals.metric_run", "--agent", $Agent, "--questions", ($Scenarios -join ","))
+}
+else {
+    $evalArgs = @("-m", "evals.run", "--agent", $Agent, "--scenarios", ($Scenarios -join ","))
+    if ($Keep) { $evalArgs += "--keep" }
+}
 if ($Model) { $evalArgs += @("--model", $Model) }
 if ($ClaudeBin) { $evalArgs += @("--claude-bin", $ClaudeBin) }
-if ($Keep) { $evalArgs += "--keep" }
 
 if ($Agent -eq "baseline") {
     & docker compose --env-file .env -f infra/docker-compose.yml exec -T -e NOVALAKE_MCP_URL=http://mcp:8765/mcp dagster-webserver python @evalArgs

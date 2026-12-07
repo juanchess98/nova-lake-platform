@@ -366,6 +366,15 @@ changes:
     together: [metadata/definitions/<product>.yaml]
     enforced_by: [tests/test_product_definitions.py]
 
+  - id: change_measure_meaning
+    title: Change what a governed measure computes (semantic layer)
+    level: L3
+    version_bump: major
+    note: A measure a Gold product also computes changes with the product's meaning (change_kpi_meaning), or the reconciliation fails on main.
+    items: [semantic_model]
+    together: [semantic/model/cubes/<table>.yml, semantic/reconciliation.yaml]
+    enforced_by: [tests/test_semantic_model.py, orchestration/assets.py::semantic_reconciliation]
+
   - id: new_table_check
     title: New table check
     level: L2
