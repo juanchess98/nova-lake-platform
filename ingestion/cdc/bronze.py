@@ -14,6 +14,7 @@ Technical columns, added after ``_ingestion_timestamp`` and ``_source_file``:
 ``_ingestion_timestamp`` is the time the row last changed in Bronze: incremental Silver uses it as its watermark.
 """
 
+import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from pyspark.sql import Column, DataFrame, SparkSession
@@ -193,15 +194,41 @@ def merge_statement(target: str, source_view: str, key: Sequence[str], columns: 
     )
 
 
-def plan_read(
-    stored: Optional[Dict[int, int]], partitions: Dict[int, Dict[str, int]]
-) -> Tuple[Dict[int, int], bool]:
-    """Starting offset per partition, and whether Bronze must be rebuilt from the start of the topic.
+def rebuild_reason(
+    stored: Optional[Dict[int, int]],
+    partitions: Dict[int, Dict[str, int]],
+    loaded_at_ms: Optional[int] = None,
+    now_ms: Optional[int] = None,
+    retention_ms: Optional[int] = None,
+) -> Optional[str]:
+    """Why Bronze must be rebuilt from the start of the topic, or None to resume from its offsets.
 
-    Rebuild when nothing was consumed yet, or when a stored offset is past the end of its partition
-    (the topic was recreated, for example after Kafka's volume was reset).
+    - nothing was consumed yet;
+    - a stored offset is past the end of its partition (the topic was recreated, for example after Kafka's
+      volume was reset);
+    - the last load is older than the topic's delete retention (ADR-024): compaction may have removed the
+      tombstone of a key deleted since, so resuming would keep the deleted row. Environments other than
+      production can go that long without a run.
     """
-    if stored is None or any(stored.get(p, 0) > offsets["end"] for p, offsets in partitions.items()):
+    if stored is None:
+        return "first_load"
+    if any(stored.get(p, 0) > offsets["end"] for p, offsets in partitions.items()):
+        return "topic_recreated"
+    if None not in (loaded_at_ms, now_ms, retention_ms) and now_ms - loaded_at_ms > retention_ms:
+        return "older_than_delete_retention"
+    return None
+
+
+def plan_read(
+    stored: Optional[Dict[int, int]],
+    partitions: Dict[int, Dict[str, int]],
+    loaded_at_ms: Optional[int] = None,
+    now_ms: Optional[int] = None,
+    retention_ms: Optional[int] = None,
+) -> Tuple[Dict[int, int], bool]:
+    """Starting offset per partition, and whether Bronze must be rebuilt from the start of the topic
+    (``rebuild_reason``)."""
+    if rebuild_reason(stored, partitions, loaded_at_ms, now_ms, retention_ms) is not None:
         return {p: offsets["earliest"] for p, offsets in partitions.items()}, True
     return {p: max(stored.get(p, offsets["earliest"]), offsets["earliest"]) for p, offsets in partitions.items()}, False
 
@@ -222,6 +249,20 @@ def read_topic(spark: SparkSession, topic_name: str, start: Dict[int, int], end:
         .option("failOnDataLoss", "false")
         .load()
     )
+
+
+def _int_or_none(text: Optional[str]) -> Optional[int]:
+    try:
+        return int(text) if text else None
+    except ValueError:
+        return None
+
+
+def rebuilt_at(spark: SparkSession, identifier: str) -> str:
+    """The latest ``_ingestion_timestamp`` of a rebuilt Bronze table, in the Silver watermark's format (the time
+    of the rebuild when the table is empty)."""
+    stamp = spark.table(identifier).agg(F.date_format(F.max("_ingestion_timestamp"), cdc.WATERMARK_FORMAT)).collect()[0][0]
+    return stamp or spark.sql(f"SELECT date_format(current_timestamp(), '{cdc.WATERMARK_FORMAT}')").collect()[0][0]
 
 
 def event_counts(events: DataFrame) -> Dict[str, int]:
@@ -246,10 +287,14 @@ def ingest_cdc_to_bronze(entity: str) -> None:
                 f"and has not captured ops.{entity} (run the cdc-setup service)."
             )
 
-        stored = None
+        stored, loaded_at = None, None
         if table_exists(job.spark, identifier) and CDC_OP in job.spark.table(identifier).columns:
             stored = cdc.decode_offsets(table_property(job.spark, identifier, cdc.OFFSETS_PROPERTY), topic_name)
-        start, rebuild = plan_read(stored, offsets)
+            loaded_at = _int_or_none(table_property(job.spark, identifier, cdc.LOADED_AT_PROPERTY))
+        now_ms = int(time.time() * 1000)
+        retention_ms = cdc.delete_retention_ms()
+        reason = rebuild_reason(stored, offsets, loaded_at, now_ms, retention_ms)
+        start, rebuild = plan_read(stored, offsets, loaded_at, now_ms, retention_ms)
         end = {p: o["end"] for p, o in offsets.items()}
 
         events = change_events(read_topic(job.spark, topic_name, start, end), entity).cache()
@@ -259,12 +304,17 @@ def ingest_cdc_to_bronze(entity: str) -> None:
 
         if rebuild:
             ensure_namespace(job.spark, "bronze")
-            write_iceberg_table(batch.filter(~F.col(CDC_DELETED)).select(*columns), "bronze", entity)
+            live = batch.filter(~F.col(CDC_DELETED)).select(*columns)
+            write_iceberg_table(live, "bronze", entity)
+            # Silver compares this with its watermark: rows deleted by the rebuild are gone from Bronze, so an
+            # incremental Silver would never see them (transformations/bronze_to_silver/common.py).
+            set_table_property(job.spark, identifier, cdc.REBUILT_AT_PROPERTY, rebuilt_at(job.spark, identifier))
         elif sum(counts.values()):
             add_missing_columns(job.spark, identifier, batch.select(*columns))
             batch.select(*columns).createOrReplaceTempView("cdc_batch")
             job.spark.sql(merge_statement(identifier, "cdc_batch", dataset.key, columns))
         set_table_property(job.spark, identifier, cdc.OFFSETS_PROPERTY, cdc.encode_offsets(topic_name, end))
+        set_table_property(job.spark, identifier, cdc.LOADED_AT_PROPERTY, str(now_ms))
         events.unpersist()
 
         after = cdc.topic_offsets([topic_name]).get(topic_name, offsets)
@@ -272,6 +322,7 @@ def ingest_cdc_to_bronze(entity: str) -> None:
             "source": "cdc",
             "topic": topic_name,
             "mode": "rebuild" if rebuild else "incremental",
+            "rebuild_reason": reason,
             "offsets_from": {str(p): o for p, o in start.items()},
             "offsets_to": {str(p): o for p, o in end.items()},
             "events": sum(counts.values()),

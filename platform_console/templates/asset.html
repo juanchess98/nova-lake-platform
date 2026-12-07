@@ -44,17 +44,17 @@
       </section>
 
       <section class="panel" aria-labelledby="main-heading">
-        <h2 id="main-heading">On <span class="id">main</span></h2>
-        <div hx-get="{{ base }}/main" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the published table with DuckDB.") }}</div>
+        <h2 id="main-heading">On <span class="id">{{ env.nessie_branch }}</span></h2>
+        <div hx-get="{{ base }}/main" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the table on " ~ env.nessie_branch ~ " with DuckDB.") }}</div>
       </section>
 
       {%- if asset.quarantine_table %}
       <section class="panel" id="rejections" aria-labelledby="rejections-heading">
-        <h2 id="rejections-heading">Rejected rows{% if ref != "main" %} on <span class="id">{{ ref }}</span>{% endif %}</h2>
-        {%- if ref != "main" %}
-        <p class="panel-note">A run kept this branch because it did not publish. <a href="/datasets/{{ asset.table }}#rejections">The rejected rows on main</a></p>
+        <h2 id="rejections-heading">Rejected rows{% if ref != env.nessie_branch %} on <span class="id">{{ ref }}</span>{% endif %}</h2>
+        {%- if ref != env.nessie_branch %}
+        <p class="panel-note">A run kept this branch because it did not publish. <a href="/datasets/{{ asset.table }}#rejections">The rejected rows on {{ env.nessie_branch }}</a></p>
         {%- endif %}
-        <div hx-get="{{ base }}/rejections{% if ref != 'main' %}?ref={{ ref | urlencode }}{% endif %}" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the quarantine on " ~ ref ~ ".") }}</div>
+        <div hx-get="{{ base }}/rejections{% if ref != env.nessie_branch %}?ref={{ ref | urlencode }}{% endif %}" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the quarantine on " ~ ref ~ ".") }}</div>
       </section>
       {%- endif %}
 

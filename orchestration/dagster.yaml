@@ -11,13 +11,18 @@ storage:
         env: POSTGRES_PASSWORD
       db_name: dagster
 
-# Runs are queued and launched by the daemon. One pipeline run at a time: every run fully replaces the
-# tables, so overlapping runs would race on the same Iceberg tables.
+# Runs are queued and launched by the daemon. One pipeline run at a time (tag novalake/kind=pipeline, every
+# environment included): each run is several Spark applications on the one local cluster, and a run of the same
+# environment would race on its tables. Other runs (phase 6.2 console actions) do not wait behind them.
 run_coordinator:
   module: dagster.core.run_coordinator
   class: QueuedRunCoordinator
   config:
-    max_concurrent_runs: 1
+    max_concurrent_runs: 4
+    tag_concurrency_limits:
+      - key: novalake/kind
+        value: pipeline
+        limit: 1
 
 telemetry:
   enabled: false

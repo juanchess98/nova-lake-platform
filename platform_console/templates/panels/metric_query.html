@@ -1,10 +1,13 @@
+{%- if preview and not bad_query %}
+<div class="note note-warning" role="note"><p><strong>A preview.</strong> {{ preview }}</p></div>
+{%- endif %}
 {%- if bad_query %}
 <div class="note note-failed" role="alert"><p><strong>The query was not sent.</strong> {{ bad_query }}</p></div>
 {%- else %}
 {%- if answer.total is not none %}
 <p class="metric-total num-large">{{ answer.total }}</p>
 <p class="panel-note">
-  {{ measure.member | replace("_", " ") | capitalize }} on <span class="id">main</span>,
+  {{ measure.member | replace("_", " ") | capitalize }} on <span class="id">{{ env.nessie_branch }}</span>,
   {%- if form.start or form.end %} {{ form.time.split(".")[1] | replace("_", " ") }} from {{ form.start or "the first" }} to {{ form.end or "the last" }}{% else %} every date{% endif %}.
 </p>
 {%- elif not answer.rows %}

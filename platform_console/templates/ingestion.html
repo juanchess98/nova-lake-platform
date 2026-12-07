@@ -11,7 +11,7 @@
   {%- if refs | length > 1 %}
   <nav class="chip-links" aria-label="Offsets on a branch">
     {%- for name in refs %}
-    <a class="chip-link id" href="/ingestion{% if name != 'main' %}?ref={{ name }}{% endif %}" {% if name == ref %}aria-current="true"{% endif %}>{{ name }}</a>
+    <a class="chip-link id" href="/ingestion{% if name != env.nessie_branch %}?ref={{ name | urlencode }}{% endif %}" {% if name == ref %}aria-current="true"{% endif %}>{{ name }}</a>
     {%- endfor %}
   </nav>
   {%- endif %}

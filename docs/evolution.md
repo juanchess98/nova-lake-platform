@@ -54,12 +54,12 @@ flowchart LR
     cube -->|"query_metric"| agents["Agents (MCP)"]
 ```
 
-1. Dagster starts a run and creates the Nessie branch `run-<run id>`.
+1. Dagster starts a run for one environment (`main`, `uat`, `dev`, or a feature: the run's partition), runs that environment's code from its worktree, and creates the Nessie branch `run-<run id>` from the environment's branch.
 2. Bronze jobs read the Kafka events that arrived since the offsets stored on the branch and `MERGE` them into Bronze by key (deletes are kept as marked rows), then store the new offsets on the branch. Evaluation and CLI runs load the raw CSV files instead. Every Bronze table checks its columns against the contract, and CDC tables check that the connector runs.
 3. Silver jobs recompute only the keys whose rows or parent rows changed since their watermark, standardize types, apply the rules generated from the contract plus cross-column and reference rules, and send rejected rows to quarantine with their reasons.
 4. Gold jobs build six data products from Silver, and model jobs build the dimensional model (four facts, three dimensions) from Silver.
 5. Every table is checked after it is written (row counts, keys, schema against the contract, KPI ranges). A failed blocking check stops everything downstream, and a failed job logs its error to the run.
-6. If every check passed, `catalog/main` merges the branch into `main` in one atomic commit. Otherwise `main` is unchanged and the branch stays for diagnosis. After the merge, `semantic/reconciliation` asks Cube for every measure that a Gold product also computes and fails if any row differs.
+6. If every check passed, `catalog/publish` merges the branch into the environment's branch (`main` for production) in one atomic commit. Otherwise the environment is unchanged and the branch stays for diagnosis. After the merge, `semantic/reconciliation` asks Cube, on the same environment, for every measure that a Gold product also computes and fails if any row differs.
 7. Each job reports what it read and wrote to Marquez, with schemas, snapshots, and check results.
 8. An operator, human or agent, diagnoses the run through the MCP tools: run status and errors, failed checks, quarantine, source files, ingestion lag and connector state, lineage, and the branch's data.
 9. An agent that fixes the cause, or builds a new data product, does it in its own workspace. Its validation is the same run on its code (`novalake_eval`, tag `novalake/workspace`), which never publishes. A validated change becomes a proposal commit on `agent/<id>`, and a human publishes it as a pull request.
@@ -204,6 +204,7 @@ flowchart LR
 - **Why these tools:** Caddy routes names to services with a few lines of configuration. Server-rendered Python pages keep the console in the same language, image, and test suite as the platform, and calling the read tools in process means people and agents read the same facts. A dashboard launcher, a shell of iframes, Backstage, OpenMetadata or DataHub, a single-page application, and Streamlit were considered (ADR-023).
 - **Value:** no port to remember. A failed check leads to its run, its check in Dagster, its lineage in Marquez, and its rejected rows on the run's branch without typing a name. A measure's value in the console matches its Superset tile to the cent, and anyone can look up who decides a change.
 - **Made possible:** pages for what comes next, such as streaming lag and agent proposals, built on the same read tier and design system.
+- **Phase 6.1, environments (ADR-024):** `dev`, `uat`, and `main` each pair a git branch (code, a worktree outside the project) with a Nessie branch of the same name (data). Dagster partitions every asset and check by environment, so a run of `dev` executes `dev`'s code, forks from `dev`'s data, and publishes only into `dev`. Each environment reports lineage in its own Marquez namespace, Cube reads any environment through DuckDB 2.0 (one driver and cache per ref), the MCP read tools take the environment, and the console shows the chosen one on every page, with its numbers labelled as previews outside production. CDC tombstones are kept 30 days, and an environment idle longer rebuilds Bronze and Silver. Value: a change can run end to end on real data before it reaches `main`, and production data changes only through production's own runs.
 
 ## Capability Growth
 

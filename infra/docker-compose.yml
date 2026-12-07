@@ -149,6 +149,8 @@ services:
       - ../:/opt/novalake
       # Agent workspaces (Module 9): executors read the raw files of a workspace run from its worktree.
       - ${NOVALAKE_AGENT_WORKSPACES_HOST:-../../novalake-agent-workspaces}:/opt/novalake-agents:ro
+      # Environments (Module 11, ADR-024): the worktree of each environment's code, kept by platform_ops on the host.
+      - ${NOVALAKE_ENVIRONMENTS_HOST:-../../novalake-environments}:/opt/novalake-envs:ro
     working_dir: /opt/novalake
 
   # Module 4: Dagster orchestrates the pipeline as software-defined assets (ADR-012).
@@ -180,6 +182,8 @@ services:
       # Module 9 (ADR-020): agent workspaces (git worktrees outside the project), for evaluation runs tagged
       # novalake/workspace=<id> and for the agents' test runs. Mounted read-only.
       NOVALAKE_AGENT_WORKSPACES: /opt/novalake-agents
+      # Module 11 (ADR-024): environment worktrees (dev, uat, main, features). A run of partition dev runs dev's code.
+      NOVALAKE_ENVIRONMENTS: /opt/novalake-envs
     entrypoint:
       - /bin/bash
       - -c
@@ -189,6 +193,7 @@ services:
     volumes:
       - ../:/opt/novalake
       - ${NOVALAKE_AGENT_WORKSPACES_HOST:-../../novalake-agent-workspaces}:/opt/novalake-agents:ro
+      - ${NOVALAKE_ENVIRONMENTS_HOST:-../../novalake-environments}:/opt/novalake-envs:ro
       - dagster_home:/opt/dagster/home
       - ../orchestration/dagster.yaml:/opt/dagster/home/dagster.yaml:ro
     working_dir: /opt/novalake
@@ -199,7 +204,10 @@ services:
     entrypoint:
       - /bin/bash
       - -c
-      - python -m orchestration.bootstrap_storage && exec dagster-daemon run -w orchestration/workspace.yaml
+      # Module 11 (ADR-024): each environment's Nessie branch and Dagster partition (never fails the start).
+      - >-
+        python -m orchestration.bootstrap_storage && python -m orchestration.bootstrap_environments &&
+        exec dagster-daemon run -w orchestration/workspace.yaml
     ports: []
 
   # Module 6 (ADR-015): Marquez stores OpenLineage events (API :5000) and shows the lineage graph (UI :3001).

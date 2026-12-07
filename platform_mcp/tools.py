@@ -18,13 +18,19 @@ from core import cdc, semantic
 from core.catalog import RUN_BRANCH_PREFIX, NessieBranches, run_branch_name
 from core.config import DEFAULT_BRANCH, PROJECT_ROOT, QUARANTINE_NAMESPACE, resolve_raw_dir
 from core.contracts import ENTITY, MODEL_TABLE, Contract, Dataset, load_contract
+from core.environments import load_environments
+from core.environments import resolve as resolve_environment
 from core.governance import change_policy
 from core.pipeline import JOBS, tables
 from core.semantic import CubeClient
-from platform_mcp.clients import RAW_NAMESPACE, DagsterClient, MarquezClient
+from platform_mcp.clients import PARTITION_TAG, RAW_NAMESPACE, DagsterClient, MarquezClient
 from platform_mcp.readonly_sql import QueryResult, run_query
 
 RAW_DIR_TAG = "novalake/raw_dir"
+PIPELINE_JOB = "novalake_pipeline"
+# Production's runs are filtered after reading (see PlatformTools._runs): read this many times more, up to a cap.
+PRODUCTION_RUN_FACTOR = 5
+RUN_SCAN_LIMIT = 200
 SOURCE_SAMPLE_ROWS = 3
 REJECTION_SAMPLES = 5
 # query_metric (Module 10): Cube's time granularities and filter operators, and the largest answer it returns.
@@ -75,6 +81,11 @@ def _number(value: Any) -> Any:
     except ValueError:
         return value
     return int(number) if number.is_integer() and "." not in value else number
+
+
+def _run_environment(run: Dict[str, Any]) -> str:
+    """A run's environment: its partition (ADR-024). Runs from before environments ran on main."""
+    return run.get("tags", {}).get(PARTITION_TAG) or DEFAULT_BRANCH
 
 
 def _scalar_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
@@ -212,11 +223,54 @@ class PlatformTools:
             "tables": table_details,
         }
 
+    # --- Environments (ADR-024) ----------------------------------------------------------------
+
+    def list_environments(self) -> Dict[str, Any]:
+        """The environments (main, uat, dev) and the features that exist as Nessie branches: for each its git and
+        Nessie branch, where it is promoted from, its schedule and lineage namespace, whether its data branch
+        exists, and its latest pipeline run."""
+        environments = load_environments()
+        branches = {branch.name: branch.hash for branch in self.nessie.list()}
+        features = sorted(name for name in branches if name.startswith(environments.feature_prefix))
+        entries = []
+        for environment in [*environments.environments, *(environments.feature(name) for name in features)]:
+            runs = self._runs(1, PIPELINE_JOB, environment.name)
+            entries.append({
+                "name": environment.name,
+                "kind": environment.kind,
+                "production": environment.is_production,
+                "description": environment.description,
+                "git_branch": environment.git_branch,
+                "nessie_branch": environment.nessie_branch,
+                "nessie_hash": branches.get(environment.nessie_branch),
+                "promoted_from": environment.promoted_from,
+                "schedule": environment.schedule,
+                "lineage_namespace": environment.lineage_namespace,
+                "latest_run": runs[0] if runs else None,
+            })
+        return {
+            "production": environments.production().name,
+            "features": {"prefix": environments.feature_prefix, "created_from": environments.features_created_from},
+            "environments": entries,
+        }
+
     # --- What happened -----------------------------------------------------------------------
 
-    def list_runs(self, limit: int = 10, job: str = "") -> Dict[str, Any]:
-        """Recent Dagster runs, newest first."""
-        return {"runs": self.dagster.runs(limit=max(1, min(limit, 50)), job=job)}
+    def _runs(self, limit: int, job: str = "", env: str = "") -> List[Dict[str, Any]]:
+        """Newest runs, of one environment when ``env`` is given. Production's runs from before environments
+        have no partition tag, so production is filtered after reading (from a few more runs) instead of by tag."""
+        if not env:
+            return self.dagster.runs(limit=limit, job=job)
+        environment = resolve_environment(env)
+        if not environment.is_production:
+            return self.dagster.runs(limit=limit, job=job, tags={PARTITION_TAG: environment.name})
+        runs = self.dagster.runs(limit=min(limit * PRODUCTION_RUN_FACTOR, RUN_SCAN_LIMIT), job=job)
+        return [run for run in runs if _run_environment(run) == environment.name][:limit]
+
+    def list_runs(self, limit: int = 10, job: str = "", env: str = "") -> Dict[str, Any]:
+        """Recent Dagster runs, newest first; ``env`` keeps the runs of one environment."""
+        runs = self._runs(max(1, min(limit, 50)), job, env)
+        return {"runs": [{**run, "environment": _run_environment(run)} for run in runs]}
 
     def get_run_status(self, run_id: str) -> Dict[str, Any]:
         """One run: status, step results, step errors, failed and warning checks, and row counts."""
@@ -227,6 +281,7 @@ class PlatformTools:
         return {
             "run_id": run["run_id"],
             "job": run["job"],
+            "environment": _run_environment(run),
             "status": run["status"],
             "start_time": run["start_time"],
             "end_time": run["end_time"],
@@ -248,10 +303,11 @@ class PlatformTools:
     def _branch_exists(self, branch: str) -> bool:
         return any(existing.name == branch for existing in self.nessie.list())
 
-    def get_asset_checks(self, table: str, run_id: str = "") -> Dict[str, Any]:
-        """Check results for one table (``silver.orders``) in a run (default: its latest run)."""
+    def get_asset_checks(self, table: str, run_id: str = "", env: str = "") -> Dict[str, Any]:
+        """Check results for one table (``silver.orders``) in a run (default: its latest run, in ``env`` if
+        given)."""
         asset = _identifier(table).removeprefix("novalake.").replace(".", "/")
-        candidates = [run_id] if run_id else [run["run_id"] for run in self.dagster.runs(limit=10)]
+        candidates = [run_id] if run_id else [run["run_id"] for run in self._runs(10, env=env)]
         for candidate in candidates:
             run = self.dagster.run(candidate)
             checks = [check for check in run["checks"] if check["asset"] == asset]
@@ -260,19 +316,29 @@ class PlatformTools:
         return {"table": table, "checks": [], "note": "No recent run evaluated checks on this table."}
 
     def list_branches(self) -> Dict[str, Any]:
-        """Nessie branches. Failed or unpublished runs keep their run-<id> branch; main is published data."""
+        """Nessie branches. main is published production data; each environment (uat, dev) and feature has its
+        own branch; failed or unpublished runs keep their run-<id> branch."""
+        environments = load_environments()
         branches = []
         for branch in self.nessie.list():
             entry: Dict[str, Any] = {"name": branch.name, "hash": branch.hash}
-            if branch.name.startswith(RUN_BRANCH_PREFIX):
+            environment = environments.of_branch(branch.name)
+            if environment is not None:
+                entry["environment"] = environment.name
+                entry["kind"] = environment.kind
+            elif branch.name.startswith(RUN_BRANCH_PREFIX):
+                entry["kind"] = "run"
                 entry["changed_tables"] = self.nessie.changed_tables(branch.name)
+            else:
+                entry["kind"] = "other"
             branches.append(entry)
         return {"default_branch": DEFAULT_BRANCH, "branches": branches}
 
-    def get_lineage(self, dataset: str, depth: int = 10) -> Dict[str, Any]:
+    def get_lineage(self, dataset: str, depth: int = 10, env: str = DEFAULT_BRANCH) -> Dict[str, Any]:
         """Upstream and downstream of a table (``gold.daily_revenue``) or raw file (``data/raw/orders.csv``),
-        from the OpenLineage events in Marquez."""
-        namespace = RAW_NAMESPACE if dataset.endswith(".csv") else "novalake"
+        from the OpenLineage events in Marquez, in the environment's lineage namespace."""
+        environment = resolve_environment(env)
+        namespace = RAW_NAMESPACE if dataset.endswith(".csv") else environment.lineage_namespace
         node_id = f"dataset:{namespace}:{dataset}"
         graph = self.marquez.lineage(dataset, depth=max(1, min(depth, 30)), namespace=namespace).get("graph", [])
         parents: Dict[str, List[str]] = {}
@@ -283,6 +349,7 @@ class PlatformTools:
                 children.setdefault(edge["origin"], []).append(edge["destination"])
         return {
             "dataset": dataset,
+            "environment": environment.name,
             "upstream": self._walk(node_id, parents),
             "downstream": self._walk(node_id, children),
         }
@@ -517,8 +584,11 @@ class PlatformTools:
         time_range: Optional[Dict[str, Any]] = None,
         order: Optional[Dict[str, str]] = None,
         limit: int = 100,
+        env: str = DEFAULT_BRANCH,
     ) -> Dict[str, Any]:
-        """Governed measures grouped by dimensions, through Cube's REST API on ``main`` (published data only).
+        """Governed measures grouped by dimensions, through Cube's REST API on ``main`` (published data), or on
+        another environment's branch as a preview (``env``: uat, dev, a feature): numbers to check a change
+        with, never to report as the business's.
 
         - measures, dimensions: member names from ``list_metrics`` (``cube.member`` or ``view.member``);
         - filters: ``{"member", "operator", "values"}`` with an operator of ``list_metrics``;
@@ -584,12 +654,24 @@ class PlatformTools:
                     raise ValueError("order is {member: 'asc' | 'desc'} over the measures and dimensions of the query.")
             query["order"] = dict(order)
         # One row more than asked tells a complete answer from a truncated one.
-        rows = self.cube.load({**query, "limit": int(limit) + 1}, strict=False)
+        environment = resolve_environment(env)
+        load = {**query, "limit": int(limit) + 1}
+        if environment.is_production:
+            rows = self.cube.load(load, strict=False)
+        else:
+            rows = self.cube.load(load, strict=False, ref=environment.nessie_branch)
         numeric = set(measures)
-        return {
-            "ref": DEFAULT_BRANCH,
+        result: Dict[str, Any] = {
+            "ref": environment.nessie_branch,
+            "environment": environment.name,
             "query": {**query, "limit": int(limit)},
             "rows": [{key: _number(value) if key in numeric else value for key, value in row.items()} for row in rows[: int(limit)]],
             "truncated": len(rows) > int(limit),
             "measures": governed,
         }
+        if not environment.is_production:
+            result["preview"] = (
+                f"Numbers of the environment {environment.name}, not published production data: use them to check "
+                "a change, never as the business's figures."
+            )
+        return result

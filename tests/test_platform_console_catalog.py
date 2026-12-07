@@ -108,7 +108,7 @@ class FakeRead:
     def describe_dataset(self, name):
         return DESCRIPTIONS[name]
 
-    def list_runs(self, limit=10, job=""):
+    def list_runs(self, limit=10, job="", env="main"):
         self._maybe_fail("list_runs")
         assert job == home.PIPELINE_JOB  # evaluation runs never publish: only pipeline runs count
         return {"runs": self.runs[:limit]}
@@ -155,7 +155,7 @@ class FakeRead:
     def list_metrics(self):
         return {"measures": []}
 
-    def get_lineage(self, dataset, depth=10):
+    def get_lineage(self, dataset, depth=10, env="main"):
         self._maybe_fail("get_lineage")
         return {"dataset": dataset,
                 "upstream": {"datasets": ["bronze.orders", "data/raw/orders.csv", "silver.customers"], "jobs": ["x"]},

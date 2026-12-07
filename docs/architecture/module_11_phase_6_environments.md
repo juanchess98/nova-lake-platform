@@ -1,6 +1,6 @@
 # Module 11 Phase 6 - Environments, Feature Branches, and Actions from the Console (Plan)
 
-Status: planned; the spike (phase 6.0) is done and ADR-024 is accepted. Rationale, alternatives, and the spike results: ADR-024 in `docs/decisions.md`.
+Status: phase 6.1 (environments) done; phases 6.2 to 6.5 planned. ADR-024 is accepted. Rationale, alternatives, and the spike results: ADR-024 in `docs/decisions.md`.
 
 Module 11 gave people one address and a read-only console. Phase 6 turns the console into a place to work end to end:
 
@@ -12,14 +12,14 @@ Module 11 gave people one address and a read-only console. Phase 6 turns the con
 
 ```
                  git (code)                           Nessie (data)
-feature/x ──PR──► dev ──PR──► uat ──PR──► main        feature-x   dev   uat   main
+feature/x ──PR──► dev ──PR──► uat ──PR──► main        feature/x   dev   uat   main
     │              │           │           │              ▲        ▲     ▲      ▲
     │              │           │           │              │ fork   │     │      │
     └── worktree ──┴── worktree┴── worktree┘              │        │     │      │
           │              │           │                    │        │     │      │
           ▼              ▼           ▼                    │        │     │      │
      Dagster run ─► run-<id> forked from the environment's branch ─► checks ─► publish into it
-                    (tag novalake/env; code from the environment's worktree)
+                    (partition = environment; code from the environment's worktree)
 
 Each environment owns its data: written only by its own runs, with its own CDC offsets.
 Promotion moves code (a pull request); the target environment then rebuilds and publishes.
@@ -30,10 +30,10 @@ Promotion moves code (a pull request); the target environment then rebuilds and 
 | Area | Module 11 | Phase 6 |
 | --- | --- | --- |
 | Where a change lives before production | an evaluation run that never publishes, or nowhere | a feature, then `dev`, then `uat`, each with its own data |
-| What a run publishes into | `main` | the environment named by `novalake/env` |
+| What a run publishes into | `main` | the run's environment (its Dagster partition) |
 | Which code a run executes | the project checkout | the worktree of the run's environment or feature |
 | How a change reaches production | a pull request into `main`, then the next scheduled run | pull requests `feature` to `dev` to `uat` to `main`, with a run in each environment that must pass |
-| What the console shows | `main` | the environment chosen in the sidebar, on every page |
+| What the console shows | `main` | the environment chosen in the top bar, on every page |
 | What a person can do from the console | read, and follow links | read, and six confirmed actions recorded in Dagster |
 | Lineage | one namespace | one namespace per environment |
 | Measures | `main` | `main`, and previews in `dev`, `uat`, and features |
@@ -47,7 +47,7 @@ Promotion moves code (a pull request); the target environment then rebuilds and 
 | `main` (production) | `main` | `main` | `uat` | daily | `novalake` |
 | `uat` | `uat` | `uat` | `dev` | on demand | `novalake-uat` |
 | `dev` | `dev` | `dev` | features | on demand | `novalake-dev` |
-| feature | `feature/<name>` | `feature-<name>` (or `feature/<name>`, see the spike) | none | on demand | `novalake-feature-<name>` |
+| feature | `feature/<name>` | `feature/<name>` | none | on demand | `novalake-feature-<name>` |
 
 Rules:
 
@@ -61,7 +61,7 @@ Rules:
 | Action | What it changes | Recorded as |
 | --- | --- | --- |
 | Create a feature | a git branch and worktree, and a Nessie branch forked from the environment | a `novalake_ops` run |
-| Run the pipeline | a `run-<id>` branch, and the environment's data if every blocking check passes | a `novalake_pipeline` run tagged `novalake/env` |
+| Run the pipeline | a `run-<id>` branch, and the environment's data if every blocking check passes | a `novalake_pipeline` run of the environment's partition |
 | Open a promotion pull request | a pull request between the environments' git branches | a `novalake_ops` run, and the pull request |
 | Delete a feature | its worktree, its git branch once merged, and its Nessie branch | a `novalake_ops` run |
 | Delete a diagnosed run branch | one `run-*` Nessie branch | a `novalake_ops` run |
@@ -92,7 +92,19 @@ Result (2026-12-07): accepted. Spark, DuckDB 2.0, and Cube's driver on DuckDB 2.
 
 Details: the addendum to ADR-024.
 
-### Phase 6.1 - Environments
+### Phase 6.1 - Environments (done)
+
+What was built, and where it differs from the plan below:
+
+- `governance/environments.yaml` (item `environments`, L4, change type `environment_change`), loaded by `core/environments.py` (not `core/config.py`, which stays free of the definition). `dev` and `uat` are local git branches created from `main` by `python -m platform_ops.environments init`, which also keeps one worktree per environment in `../novalake-environments` (`sync <env>|--all`, `list`). Pushing them is a person's decision.
+- Dagster: every asset and check is partitioned by `novalake_env`. The run's partition is its environment, and Dagster's own tag `dagster/partition` replaces the planned `novalake/env` for filters. `orchestration/bootstrap_environments.py` creates the environments' Nessie branches and partitions when the daemon starts. The publish asset is `catalog/publish` (the console still reads `catalog__main` in older runs). Runs of production fall back to the project checkout until `main`'s worktree exists; other environments need theirs.
+- Deferred to phase 6.2: the platform's code location loading from a `main` worktree. It still loads from the project checkout, while each run executes its environment's worktree.
+- Cube needed `contextToOrchestratorId` as well as `contextToAppId`: without it every ref read through the first driver, `main`'s.
+- CDC: instead of a blocking check on old offsets, Bronze rebuilds itself from the compacted topic when its last load (`novalake.cdc.loaded_at`) is older than the delete retention, and records `novalake.cdc.rebuilt_at`. Silver rebuilds in full when Bronze, or an ancestor's Bronze, was rebuilt after its watermark: an incremental Silver never saw the keys a rebuild dropped.
+- Console: the selector is in the top bar, and a band under it names the environment on every page; outside production it says the numbers are previews.
+- Production's runs from before environments have no partition tag, so the read tools count untagged runs as `main`'s.
+
+The plan:
 
 - `governance/environments.yaml`, loaded by `core/config.py`; `dev` and `uat` created from `main`.
 - Nessie refs URL-encoded in `core.config.catalog_uri` and `semantic/cube.js`, so feature branches keep their git names.

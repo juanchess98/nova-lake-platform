@@ -48,7 +48,7 @@ class FakeDagster:
         self.launched = []
         self.result = {"status": status, "failed_checks": list(failed), "warning_checks": list(warnings)}
 
-    def launch_run(self, job, tags=None):
+    def launch_run(self, job, tags=None, partition="main"):
         self.launched.append((job, dict(tags or {})))
         return f"run-{len(self.launched)}"
 

@@ -39,10 +39,14 @@ Read-only tools for operating the NovaLake lakehouse (Spark + Iceberg + Nessie, 
 Pipeline: sources -> bronze (as loaded) -> silver (validated; rejected rows go to quarantine with
 reasons) -> gold (data products). Scheduled runs load bronze from the operational Postgres through change
 data capture (Debezium -> Kafka, merged incrementally); CSV runs and fault-injection evaluations load the
-raw CSV files instead (the run's bronze metadata says "source": "cdc" or "csv"). Each orchestrated run
-writes to its own Nessie branch run-<first 8 chars of the run id> and is merged into main only when every
-blocking (ERROR) check passed. Evaluation runs (job novalake_eval) never publish. metadata/datasets.yaml
-is the data contract.
+raw CSV files instead (the run's bronze metadata says "source": "cdc" or "csv").
+
+Environments (list_environments): main is production; uat and dev, and features (feature/<name>), each pair
+a git branch (code) with a Nessie branch (data) of the same name. A pipeline run refreshes one environment:
+it writes to its own Nessie branch run-<first 8 chars of the run id>, forked from the environment's branch,
+and is merged into that environment only when every blocking (ERROR) check passed. Evaluation runs (job
+novalake_eval) never publish. Tools take env (or ref) to look at an environment; the default is main.
+metadata/datasets.yaml is the data contract.
 
 To diagnose a run: get_run_status first (step errors, failed and warning checks, row counts), then follow
 the evidence with describe_dataset, inspect_source_file (CSV runs), get_ingestion_status (CDC runs),
@@ -50,7 +54,8 @@ get_rejections, run_quality_check, get_lineage, and query (DuckDB, one SELECT, o
 
 Business questions (revenue, orders, average order value, payment success, delivery rates): list_metrics,
 then query_metric. They answer with the governed measures of the semantic layer (Cube), defined once,
-reconciled with the Gold data products, and read from main only. Do not recompute a KPI with query: an
+reconciled with the Gold data products, and read from main. query_metric with env previews another
+environment's numbers to check a change; never report them as the business's. Do not recompute a KPI with query: an
 aggregate written by hand can count what the measure excludes (for example orders that are not completed).
 
 Before changing anything (a file, the contract, a check), ask get_change_policy who decides it and what must
@@ -92,35 +97,44 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         hold it, each table's checks (ERROR blocks downstream, WARN does not), and the job that writes it."""
         return platform.describe_dataset(name)
 
-    def list_runs(limit: int = 10, job: str = "") -> Dict[str, Any]:
-        """List recent Dagster runs, newest first: run id, job (novalake_pipeline or novalake_eval),
-        status, times, and tags."""
-        return platform.list_runs(limit, job)
+    def list_environments() -> Dict[str, Any]:
+        """The environments (main is production, uat, dev) and the features (feature/<name>) that exist: each
+        one's git branch (code) and Nessie branch (data), where it is promoted from, its schedule, its lineage
+        namespace, and its latest pipeline run. Pass an environment's name as env to the other tools."""
+        return platform.list_environments()
+
+    def list_runs(limit: int = 10, job: str = "", env: str = "") -> Dict[str, Any]:
+        """List recent Dagster runs, newest first: run id, job (novalake_pipeline or novalake_eval), the
+        environment it ran in, status, times, and tags. env (main, uat, dev, feature/<name>) keeps one
+        environment's runs."""
+        return platform.list_runs(limit, job, env)
 
     def get_run_status(run_id: str) -> Dict[str, Any]:
         """Status of one run (full id or the 8-character prefix): step results, step failures and the
         error each job logged (its exception), failed blocking checks, warning checks, row counts and rejection counts per table, the run's
-        Nessie branch and whether it still exists."""
+        environment, its Nessie branch and whether it still exists."""
         return platform.get_run_status(run_id)
 
-    def get_asset_checks(table: str, run_id: str = "") -> Dict[str, Any]:
+    def get_asset_checks(table: str, run_id: str = "", env: str = "") -> Dict[str, Any]:
         """Check results for one table, such as "silver.orders" or "bronze.products", in a run
-        (default: the latest run that checked it)."""
-        return platform.get_asset_checks(table, run_id)
+        (default: the latest run that checked it, in the environment env if given)."""
+        return platform.get_asset_checks(table, run_id, env)
 
     def list_branches() -> Dict[str, Any]:
-        """Nessie branches: main (published data) and run-<id> branches kept by failed or unpublished
-        runs, with the tables each run branch changed."""
+        """Nessie branches: main (published production data), each environment's and feature's branch (marked
+        with its environment), and run-<id> branches kept by failed or unpublished runs, with the tables each
+        run branch changed."""
         return platform.list_branches()
 
-    def get_lineage(dataset: str, depth: int = 10) -> Dict[str, Any]:
+    def get_lineage(dataset: str, depth: int = 10, env: str = "main") -> Dict[str, Any]:
         """Upstream and downstream datasets and jobs of a table ("silver.orders") or raw file
-        ("data/raw/orders.csv"), from OpenLineage events collected by Marquez."""
-        return platform.get_lineage(dataset, depth)
+        ("data/raw/orders.csv"), from OpenLineage events collected by Marquez, in one environment (each
+        environment reports in its own namespace)."""
+        return platform.get_lineage(dataset, depth, env)
 
     def query(sql: str, ref: str = "main", limit: int = 100) -> Dict[str, Any]:
-        """Run one read-only SQL SELECT with DuckDB over the Iceberg tables at a Nessie ref ("main" or a
-        run branch such as "run-1a2b3c4d"). Tables are novalake.<layer>.<table>, for example
+        """Run one read-only SQL SELECT with DuckDB over the Iceberg tables at a Nessie ref ("main", an
+        environment such as "dev", or a run branch such as "run-1a2b3c4d"). Tables are novalake.<layer>.<table>, for example
         novalake.silver.orders. DESCRIBE, SHOW, and SUMMARIZE work too. At most 500 rows."""
         return platform.query(sql, ref, limit)
 
@@ -170,17 +184,21 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         time_range: Optional[Dict[str, Any]] = None,
         order: Optional[Dict[str, str]] = None,
         limit: int = 100,
+        env: str = "main",
     ) -> Dict[str, Any]:
-        """Answer a business question with governed measures, on main (published data). Members are names from
+        """Answer a business question with governed measures, on main (published data). env (uat, dev, a
+        feature) previews the same measures on that environment's data, to check a change: never report those
+        numbers as the business's. Members are names from
         list_metrics, such as "orders.revenue" or "customers.country" (a measure can be grouped by the
         dimensions of the cubes its cube joins). filters: [{"member": "orders.currency", "operator": "equals",
         "values": ["USD"]}]. time_range: {"dimension": "orders.order_date", "date_range": ["2025-01-01",
         "2025-12-31"], "granularity": "month"} (date_range and granularity optional). order: {"orders.revenue":
         "desc"}. limit: at most 1000 rows; "truncated" says whether more rows exist. Revenue measures count
         completed orders only, in each order's currency: group or filter by currency before adding amounts."""
-        return platform.query_metric(measures, dimensions or [], filters or [], time_range, order, limit)
+        return platform.query_metric(measures, dimensions or [], filters or [], time_range, order, limit, env)
 
     for tool in (
+        list_environments,
         list_datasets,
         describe_dataset,
         list_runs,
