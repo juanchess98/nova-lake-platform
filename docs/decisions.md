@@ -1189,9 +1189,8 @@ Changes to the decision:
 
 ## ADR-024: Environments, Feature Branches, and Actions from the Console
 
-- Status: Proposed
+- Status: Accepted (2026-12-07, after the spike of Module 11 phase 6; see "Addendum: Spike Results (Module 11, Phase 6.0)")
 - Date: 2026-12-07
-- Becomes Accepted after the spike of Module 11 phase 6 (see "Open Questions"), with the results recorded in an addendum.
 - Amends ADR-013 (write-audit-publish publishes into an environment, not only into `main`), ADR-020 (worktree code may publish into its own feature branch), and ADR-023 (the console gets a closed set of actions).
 
 ### Context
@@ -1310,3 +1309,53 @@ Introduce **environments**: named pairs of a git branch (code) and a Nessie bran
   - Every component must follow the environment (Dagster, Marquez, Cube, the MCP tools, the console). A component that keeps reading `main` shows wrong facts for an environment.
   - The console stops being read-only by construction: its actions are a new attack surface, acceptable only while the platform is local and single-user.
   - More moving parts per change: a feature, a pull request, a run per environment.
+
+### Addendum: Spike Results (Module 11, Phase 6.0)
+
+Date: 2026-12-07. The spike ran on the running stack with throwaway Nessie branches (`spike/slash`, `spike-dash`), a throwaway Dagster code location on the host, and a temporary Postgres port forwarder. Every temporary change was reverted and every spike branch deleted. Nothing was committed except this addendum.
+
+1. **Cube on a branch: it works, but only with DuckDB 2.0.**
+   - Cube `v1.8.37`, the latest release, bundles `@duckdb/node-api` 1.5.6. Attached at `<catalog>/<ref>`, it fails for every ref, `main` included, with an empty `Invalid Configuration Error`. Attached at the catalog root, it reads the default branch only: Nessie's `/v1/config` returns the prefix `main|novalake`, and `?warehouse=<ref>|novalake` is rejected as an unknown warehouse.
+   - `@duckdb/node-api` 2.0.1 reads `main`, `spike-dash`, and `spike%2Fslash` from the same `ATTACH`. Cube's own driver (`@cubejs-backend/duckdb-driver` 1.8.37) runs unchanged on it: `driver.query` returned the same revenue on `main` and on the branch, and saw the table that only the branch had.
+   - Every 1.8.x release of the driver pins 1.5.6, so no Cube release brings DuckDB 2.0 yet.
+2. **Branch names with a slash: they work, URL-encoded.**
+   - Nessie accepts `spike/slash`. In the Iceberg REST prefix a raw slash returns 404, and `|` returns 400; `spike%2Fslash` works.
+   - Spark 3.5 created a table and read it on `spike%2Fslash` and on `spike-dash`. Nessie's diff showed the table only on those branches, and DuckDB on `main` did not see it.
+   - DuckDB 2.0.1 (the platform image) reads `spike%2Fslash`.
+3. **Dagster per environment: dynamic partitions.**
+   - Dagster 1.13.31 accepts `partitions_def` on `AssetCheckSpec` and `@asset_check`. In an in-memory test, a `multi_asset` with a `DynamicPartitionsDefinition` and a partitioned check kept the materialization and the check result of each environment apart (`dev` failed its check while `main` passed). A partition added at run time (`feature/x`) ran like the others.
+   - The platform's code location loads from the project checkout, whatever branch the person has checked out. During the spike Dagster was serving `feature/adr-024-spike`.
+   - The run queue allows one run at a time, so an action would wait behind a pipeline run.
+4. **Worktrees and git: a code location on the host.**
+   - The Dagster images have no git, and agent workspaces are created on the host and mounted read-only (ADR-020). The host has git and the GitHub CLI, signed in.
+   - A Dagster code location served from the host (`dagster api grpc`, port 4266) and registered as a `grpc_server` at `host.docker.internal:4266` loaded in the webserver. A run launched through GraphQL from a container ran on the host: it created a worktree on a new branch, listed it, removed it and its branch, and found `gh` signed in. Dagster recorded the run and its logs.
+   - The run on the host writes to Dagster's storage with the instance configuration of the daemon. Postgres's host and port must therefore come from environment variables: `postgres:5432` inside Docker, and the published port on the host.
+   - On this host, port 5432 also belongs to a native Windows PostgreSQL, which answers on IPv4 and on `::1`. Host processes reached NovaLake's Postgres only through another port (a temporary forwarder on 55432).
+   - The host needed `dagster-postgres`, installed from wheels downloaded in a container, because pip downloads fail on this host.
+5. **Pull requests: from the host.** With the code location on the host, `git push` and `gh pr create` use the person's own credentials. No token goes into a container.
+6. **Storage: environments are cheap; history is not.**
+   - The current data of `main` takes 4.0 MiB in 31 tables: Bronze 1.4, Silver 1.2, model 1.2, Gold 0.2, and quarantine 0.
+   - MinIO holds 224 MiB, almost all of it snapshot history from earlier runs and kept branches.
+   - Two more environments add about 8 MiB of current data, plus the history of their own runs. Expiring snapshots is maintenance the platform needs anyway; environments do not change it.
+7. **CDC deletes: a real risk.**
+   - The six `novalake.ops.*` topics are compacted, with `delete.retention.ms` of 24 hours, `segment.ms` of 7 days, and `min.compaction.lag.ms` of 0.
+   - After compaction, only a deleted key's tombstone is left, and it is removed 24 hours later. An environment whose offsets are older than that never sees the delete, and keeps the row. With these settings, that can happen about eight days after the delete.
+
+Changes to the decision:
+- **Nessie branch names match the git names** (`feature/x`). `core.config.catalog_uri` URL-encodes the ref, and `semantic/cube.js` builds its endpoint the same way. That is the only place a ref becomes a path.
+- **Cube reads environments with DuckDB 2.0.** The thin image (`infra/cube/Dockerfile`) overrides `@duckdb/node-api` with a pinned 2.0.x. One Cube instance serves every environment: the ref comes from the request's security context, and `contextToAppId` keeps a cache per environment. Phase 6.1 validates it end to end, reconciliation included. If it fails, the fallback is one Cube instance per long-lived environment.
+- **Environments are Dagster dynamic partitions** (`novalake_env`) on every asset and check. A run's partition key is its environment, and the tag `novalake/env` stays for filters. An asset that only an environment's or a feature's code defines is not in Dagster's graph until it reaches the code location's checkout. Its job still writes it, and the console shows it from Nessie.
+- **The platform's code location loads from a `main` worktree**, not from the person's working copy.
+- **Concurrency by tag:** pipeline runs (`novalake/kind=pipeline`) run one at a time, and action runs (`novalake/kind=ops`) do not wait behind them.
+- **Actions run in a code location on the host** (`novalake_ops`), which owns git, worktrees, pushes, and pull requests.
+  - It is started like the branch-write server, with `python -m platform_ops.server`. When it is not running, its location shows as unavailable, and each action says how to start it.
+  - Environment and feature worktrees live outside the project, like agent workspaces. Dagster mounts them read-only as code roots.
+  - It runs no Spark and no data jobs, so it is not an image and the Python version rule does not apply. The branch-write server on the host follows the same rule.
+- **Postgres is reachable from the host on a configurable port:**
+  - Dagster's instance configuration reads Postgres's host and port from environment variables (`NOVALAKE_DAGSTER_PG_HOST`, `NOVALAKE_DAGSTER_PG_PORT`);
+  - Postgres's published port comes from `NOVALAKE_POSTGRES_HOST_PORT` (default 5432), so a host whose port 5432 is taken uses another;
+  - `dagster-postgres` joins the host requirements.
+- **CDC deletes are protected:**
+  - `cdc-setup` sets `delete.retention.ms` on the `ops` topics (default 30 days, `NOVALAKE_CDC_DELETE_RETENTION`);
+  - a blocking check stops an incremental Bronze load when the environment's offsets are older than that retention. That environment needs a full reload of Bronze, and phase 6.1 chooses the mechanism (a Debezium ad hoc snapshot is the first candidate).
+- **Storage:** no change for environments. Snapshot expiration is a separate maintenance item.
