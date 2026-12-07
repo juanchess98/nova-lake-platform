@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_macros.html" import external, run_state %}
+{% block content %}
+<div class="ops">
+  <h1 class="page-title">Runs</h1>
+  <p class="lede">
+    The newest {{ rows | length if rows else "" }} Dagster runs. Pipeline runs publish to main when every blocking check passes;
+    evaluation runs test faults and agent changes and never publish.
+    <a href="{{ links.dagster_runs() }}">Every run in Dagster{{ external() }}</a>
+  </p>
+
+  <nav class="chip-links" aria-label="Filter runs by job">
+    {%- for key, label in jobs %}
+    <a class="chip-link" href="/runs{% if key %}?job={{ key }}{% endif %}" {% if key == job %}aria-current="true"{% endif %}>{{ label }}</a>
+    {%- endfor %}
+  </nav>
+
+  {%- if error %}
+  <div class="note note-failed" role="alert"><p><strong>Dagster did not answer.</strong> {{ error }}</p></div>
+  {%- elif not rows %}
+  <p class="empty">No runs yet. Start the pipeline with <code>run_job pipeline</code>.</p>
+  {%- else %}
+  <table class="data-table runs-table">
+    <thead>
+      <tr>
+        <th scope="col">Run</th>
+        <th scope="col">Outcome</th>
+        <th scope="col">Job</th>
+        <th scope="col">Source</th>
+        <th scope="col">Started</th>
+        <th scope="col" class="num">Took</th>
+        <th scope="col"><span class="visually-hidden">Dagster</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {%- for row in rows %}
+      <tr>
+        <th scope="row"><a class="id" href="{{ row.url }}">{{ row.short_id }}</a></th>
+        <td>{{ run_state(row.state, row.status) }}</td>
+        <td>{{ row.job_label }}{% if row.workspace %} <span class="cell-note id">{{ row.workspace }}</span>{% endif %}</td>
+        <td class="id">{{ row.source }}</td>
+        <td>{{ row.started_ago }} ago</td>
+        <td class="num">{{ row.took }}</td>
+        <td class="row-links"><a href="{{ links.dagster_run(row.run_id) }}">Dagster{{ external() }}</a></td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  {%- endif %}
+</div>
+{% endblock %}

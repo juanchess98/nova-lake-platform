@@ -25,13 +25,14 @@
 <h1 class="headline">{{ run.headline }}</h1>
 <p class="lede">
   {{ run.detail }}
-  <a href="{{ run.dagster_url }}">Open the run in Dagster{{ external() }}</a>
+  <a href="/runs/{{ run.run_id }}">Open the run</a>
+  <a href="{{ run.dagster_url }}">In Dagster{{ external() }}</a>
 </p>
 
 {%- set layers = run.layers | list %}
 <ol class="column" aria-label="The last run, layer by layer, from the sources to main">
   <li class="stratum stratum-sources">
-    <div class="stratum-name">Sources <span class="stratum-role">Postgres changes through Debezium</span></div>
+    <div class="stratum-name"><a href="/ingestion">Sources</a> <span class="stratum-role">Postgres changes through Debezium</span></div>
     <div class="stratum-fact">
       {%- if sources.connector_state == "RUNNING" %}
         Connector running{% if sources.lag_events is not none %}, {{ sources.lag_events }} {{ "event" if sources.lag_events == 1 else "events" }} waiting for the next run{% endif %}

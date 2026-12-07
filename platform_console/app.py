@@ -16,7 +16,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 from core.config import GATEWAY_DOMAIN
-from platform_console import catalog, health, home, links
+from platform_console import catalog, health, home, links, operations
 from platform_console.read_tier import ReadTier
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -24,7 +24,13 @@ SEARCH_RESULT_LIMIT = 25
 Crumb = Tuple[str, Optional[str]]
 
 # The sidebar's sections. Each phase of Module 11 adds its pages here.
-SECTIONS = (("home", "Home", "/"), ("catalog", "Catalog", "/catalog"))
+SECTIONS = (
+    ("home", "Home", "/"),
+    ("catalog", "Catalog", "/catalog"),
+    ("runs", "Runs", "/runs"),
+    ("branches", "Branches", "/branches"),
+    ("ingestion", "Ingestion", "/ingestion"),
+)
 
 
 def _service_error(error: Exception) -> str:
@@ -117,6 +123,59 @@ def create_app(
             layer_name=catalog.LAYER_NAMES.get(asset.layer, asset.layer),
         )
 
+    def runs_page(request: Request) -> Response:
+        job = request.query_params.get("job", "")
+        if job not in dict(operations.JOBS):
+            job = ""
+        crumbs = [("Runs", None)]
+        try:
+            runs = read.list_runs(limit=operations.RUN_LIST_LIMIT, job=job)["runs"]
+        except Exception as error:  # noqa: BLE001
+            return page(request, "runs.html", "runs", crumbs, error=_service_error(error), job=job, jobs=operations.JOBS)
+        return page(request, "runs.html", "runs", crumbs, rows=operations.run_rows(runs), job=job, jobs=operations.JOBS)
+
+    def run_page(request: Request) -> Response:
+        run_id = request.path_params["run_id"]
+        if not operations.is_run_id(run_id):
+            return not_found_page(request, f"{run_id} is not a run id.")
+        crumbs = [("Runs", "/runs"), (run_id[:8], None)]
+        try:
+            status = read.get_run_status(run_id)
+        except Exception as error:  # noqa: BLE001 - an unknown run is Dagster's answer, shown as it says
+            return page(request, "run.html", "runs", crumbs, error=_service_error(error), run_id=run_id)
+        return page(request, "run.html", "runs", crumbs, run=operations.summarize(status))
+
+    def branches_page(request: Request) -> Response:
+        crumbs = [("Branches", None)]
+        try:
+            branches = read.list_branches()
+        except Exception as error:  # noqa: BLE001
+            return page(request, "branches.html", "branches", crumbs, error=_service_error(error))
+        runs, runs_error = [], ""
+        try:
+            runs = read.list_runs(limit=50)["runs"]
+        except Exception as error:  # noqa: BLE001 - the branches still show, without their runs
+            runs_error = _service_error(error)
+        return page(
+            request, "branches.html", "branches", crumbs,
+            rows=operations.branch_rows(branches, runs), runs_error=runs_error,
+        )
+
+    def ingestion_page(request: Request) -> Response:
+        ref = request.query_params.get("ref", "main") or "main"
+        crumbs = [("Ingestion", None)]
+        try:
+            names = sorted((branch["name"] for branch in read.list_branches()["branches"]), key=lambda n: (n != "main", n))
+        except Exception:  # noqa: BLE001 - without Nessie, only main can be asked for
+            names = ["main"]
+        if ref not in names:
+            return not_found_page(request, f"{ref} is not a Nessie branch.")
+        try:
+            feed = operations.summarize_feed(read.get_ingestion_status(ref))
+        except Exception as error:  # noqa: BLE001
+            return page(request, "ingestion.html", "ingestion", crumbs, error=_service_error(error), ref=ref, refs=names)
+        return page(request, "ingestion.html", "ingestion", crumbs, feed=feed, ref=ref, refs=names)
+
     # --- Panels (htmx) -------------------------------------------------------------------------
 
     def services_panel(request: Request) -> Response:
@@ -183,6 +242,10 @@ def create_app(
             Route("/search", search_page),
             Route("/catalog", catalog_page),
             Route("/datasets/{table}", asset_page),
+            Route("/runs", runs_page),
+            Route("/runs/{run_id}", run_page),
+            Route("/branches", branches_page),
+            Route("/ingestion", ingestion_page),
             Route("/panels/services", services_panel),
             Route("/panels/run", run_panel),
             Route("/panels/datasets/{table}/checks", checks_panel),
