@@ -1,0 +1,23 @@
+{%- from "_macros.html" import external -%}
+{%- if not (neighbors.upstream_tables or neighbors.upstream_files or neighbors.downstream_tables) %}
+<p class="empty">Marquez has no lineage for this table yet. A pipeline run records it.</p>
+{%- else %}
+<h3>Upstream</h3>
+{%- if neighbors.upstream_tables or neighbors.upstream_files %}
+<ul class="table-list">
+  {%- for table in neighbors.upstream_tables %}<li><a class="id" href="/datasets/{{ table }}">{{ table }}</a></li>{% endfor %}
+  {%- for file in neighbors.upstream_files %}<li class="id">{{ file }}</li>{% endfor %}
+</ul>
+{%- else %}
+<p class="panel-note">Nothing: this table starts the flow.</p>
+{%- endif %}
+<h3>Downstream</h3>
+{%- if neighbors.downstream_tables %}
+<ul class="table-list">
+  {%- for table in neighbors.downstream_tables %}<li><a class="id" href="/datasets/{{ table }}">{{ table }}</a></li>{% endfor %}
+</ul>
+{%- else %}
+<p class="panel-note">Nothing reads this table.</p>
+{%- endif %}
+{%- endif %}
+<p class="panel-note"><a href="{{ links.marquez_dataset(asset.table) }}">The graph in Marquez{{ external() }}</a></p>

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% from "_macros.html" import state, external %}
+
+{%- macro entry_state(entry) -%}
+  {%- if entry.state == "failed" %}{{ state("failed", "Failed") }}
+  {%- elif entry.state == "warning" %}{{ state("warning", "Needs attention") }}
+  {%- elif entry.state == "ok" %}{{ state("ok", "Passed") }}
+  {%- else %}{{ state("idle", "Not written") }}{% endif -%}
+{%- endmacro -%}
+
+{% block content %}
+<div class="catalog">
+  <h1 class="page-title">Catalog</h1>
+
+  {%- if error %}
+  <div class="note note-failed" role="alert"><p><strong>The contract could not be read.</strong> {{ error }}</p></div>
+  {%- else %}
+  <p class="lede">
+    Every table the data contract promises, in the order data flows.
+    {%- if run %} States come from the last pipeline run, which ended {{ run.ended_ago }} ago{% if not run.published %} and did not publish{% endif %}.
+    <a href="{{ run.dagster_url }}">Open the run{{ external() }}</a>
+    {%- elif run_error %} Dagster did not answer, so the states are missing: {{ run_error }}
+    {%- else %} No pipeline run yet, so no table has a state.{% endif %}
+  </p>
+
+  <form class="filter" action="/catalog" method="get" role="search"
+        hx-get="/catalog" hx-target="#catalog-results" hx-select="#catalog-results" hx-swap="outerHTML"
+        hx-trigger="input changed delay:250ms from:#catalog-q, change" hx-push-url="true">
+    <label class="filter-label" for="catalog-q">Filter tables</label>
+    <input id="catalog-q" name="q" type="search" value="{{ query }}" placeholder="Name, description, or owner" autocomplete="off">
+    <fieldset class="layer-picker">
+      <legend class="visually-hidden">Layer</legend>
+      <label class="chip"><input type="radio" name="layer" value="" {% if not layer %}checked{% endif %}><span>All layers</span></label>
+      {%- for key, name, _role in layers %}
+      <label class="chip chip-{{ key }}"><input type="radio" name="layer" value="{{ key }}" {% if layer == key %}checked{% endif %}><span>{{ name }}</span></label>
+      {%- endfor %}
+    </fieldset>
+    <noscript><button type="submit">Filter</button></noscript>
+  </form>
+
+  <div id="catalog-results" aria-live="polite">
+    {%- if query or layer %}
+    <p class="filter-count">{{ shown }} of {{ total }} tables{% if query %} match “{{ query }}”{% endif %}{% if layer %} in {{ layer | capitalize }}{% endif %}. <a href="/catalog">Show every table</a></p>
+    {%- endif %}
+
+    {%- if not groups %}
+    <p class="empty">No table matches. Try part of a name, such as <span class="id">order</span>, or another layer.</p>
+    {%- endif %}
+
+    {%- for key, name, role, items in groups %}
+    <section class="layer-group layer-group-{{ key }}" aria-labelledby="layer-{{ key }}">
+      <h2 id="layer-{{ key }}">{{ name }} <span class="layer-role">{{ role }}</span></h2>
+      <table class="catalog-table">
+        <thead>
+          <tr>
+            <th scope="col">Table</th>
+            <th scope="col">What it holds</th>
+            <th scope="col">Owner</th>
+            <th scope="col">Version</th>
+            <th scope="col" class="num">Rows</th>
+            <th scope="col">Last run</th>
+          </tr>
+        </thead>
+        <tbody>
+          {%- for entry in items %}
+          <tr>
+            <th scope="row"><a class="id" href="{{ entry.url }}">{{ entry.table }}</a></th>
+            <td class="catalog-description">{{ entry.description }}</td>
+            <td class="catalog-owner">{{ entry.owner }}</td>
+            <td class="id">{{ entry.version }}</td>
+            <td class="num">{% if entry.row_count is not none %}{{ "{:,}".format(entry.row_count) }}{% endif %}</td>
+            <td>{{ entry_state(entry) }}</td>
+          </tr>
+          {%- endfor %}
+        </tbody>
+      </table>
+    </section>
+    {%- endfor %}
+  </div>
+  {%- endif %}
+</div>
+{% endblock %}

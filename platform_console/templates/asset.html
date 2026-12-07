@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% from "_macros.html" import external, loading %}
+
+{%- macro constraint(column) -%}
+  {%- set parts = [] %}
+  {%- if column.pattern %}{% set _ = parts.append("matches " ~ column.pattern) %}{% endif %}
+  {%- if column.allowed_values %}{% set _ = parts.append("one of " ~ column.allowed_values | join(", ")) %}{% endif %}
+  {%- if column.minimum is defined %}{% set _ = parts.append("at least " ~ column.minimum) %}{% endif %}
+  {%- if column.exclusive_minimum is defined %}{% set _ = parts.append("above " ~ column.exclusive_minimum) %}{% endif %}
+  {%- if column.maximum is defined %}{% set _ = parts.append("at most " ~ column.maximum) %}{% endif %}
+  {{- parts | join("; ") -}}
+{%- endmacro -%}
+
+{% block content %}
+{%- set d = asset.dataset %}
+{%- set base = "/panels/datasets/" ~ asset.table %}
+<article class="asset asset-{{ asset.layer }}">
+  <header class="asset-head">
+    <p class="asset-layer"><span class="layer-swatch" aria-hidden="true"></span>{{ layer_name }} table of
+      {% if asset.is_entity %}the entity{% elif d.kind == "data_product" %}the data product{% else %}the model table{% endif %}
+      <span class="id">{{ d.name }}</span></p>
+    <h1 class="asset-title id">{{ asset.table }}</h1>
+    {%- if d.description %}<p class="lede">{{ d.description }}</p>{% endif %}
+    <dl class="asset-facts">
+      <div><dt>Owner</dt><dd>{{ d.owner }}</dd></div>
+      <div><dt>Contract version</dt><dd class="id">{{ d.version }}</dd></div>
+      <div><dt>{{ asset.key_label }}</dt><dd class="id">{{ asset.keys | join(", ") or "None" }}</dd></div>
+      {%- if d.freshness_hours %}
+      <div><dt>Freshness</dt><dd>warn after {{ d.freshness_hours.warn_after | round | int }} h, fail after {{ d.freshness_hours.fail_after | round | int }} h</dd></div>
+      {%- endif %}
+    </dl>
+    <ul class="tool-links" aria-label="Open this table in a tool">
+      <li><a href="{{ links.dagster_asset(asset.table) }}">Asset in Dagster{{ external() }}</a></li>
+      <li><a href="{{ links.marquez_dataset(asset.table) }}">Lineage in Marquez{{ external() }}</a></li>
+      <li><a href="{{ links.nessie_table(asset.table) }}">Catalog entry in Nessie{{ external() }}</a></li>
+    </ul>
+  </header>
+
+  <div class="asset-grid">
+    <div class="asset-main">
+      <section class="panel" aria-labelledby="checks-heading">
+        <h2 id="checks-heading">Checks</h2>
+        <div hx-get="{{ base }}/checks" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the latest checks from Dagster.") }}</div>
+      </section>
+
+      <section class="panel" aria-labelledby="main-heading">
+        <h2 id="main-heading">On <span class="id">main</span></h2>
+        <div hx-get="{{ base }}/main" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the published table with DuckDB.") }}</div>
+      </section>
+
+      {%- if asset.quarantine_table %}
+      <section class="panel" id="rejections" aria-labelledby="rejections-heading">
+        <h2 id="rejections-heading">Rejected rows</h2>
+        <div hx-get="{{ base }}/rejections" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the quarantine on main.") }}</div>
+      </section>
+      {%- endif %}
+
+      <section class="panel" aria-labelledby="schema-heading">
+        <h2 id="schema-heading">Columns in the contract</h2>
+        {%- if asset.layer == "bronze" %}
+        <p class="panel-note">Bronze keeps every column as text, as the source sent it. The types are what Silver casts to, and the rules are what Silver checks.</p>
+        {%- elif asset.layer == "quarantine" %}
+        <p class="panel-note">Quarantine rows keep the source values as they came, plus <span class="id">_raw_record</span> and <span class="id">_rejection_reasons</span>: the rules each row failed.</p>
+        {%- endif %}
+        <table class="schema">
+          <thead>
+            <tr><th scope="col">Column</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col">Constraint{% if asset.is_entity %} and the rule when it fails{% endif %}</th></tr>
+          </thead>
+          <tbody>
+            {%- for column in d.columns %}
+            <tr>
+              <th scope="row" class="id">{{ column.name }}{% if column.name in asset.keys %} <span class="key-mark" title="Part of the {{ asset.key_label | lower }}">key</span>{% endif %}</th>
+              <td class="id">{{ column.type }}</td>
+              <td>{{ "No" if column.nullable else "Yes" }}</td>
+              <td class="constraint">
+                {%- set text = constraint(column) %}
+                {%- if text %}<span class="constraint-text">{{ text }}</span>{% endif %}
+                {%- if asset.is_entity and column.rules %}<span class="id constraint-rule">{{ column.rules | join(", ") }}</span>{% endif %}
+              </td>
+            </tr>
+            {%- endfor %}
+          </tbody>
+        </table>
+      </section>
+    </div>
+
+    <aside class="asset-side">
+      <section class="panel" aria-labelledby="job-heading">
+        <h2 id="job-heading">Written by</h2>
+        <p><span class="id">{{ asset.detail.job }}</span></p>
+        <p class="panel-note id">{{ asset.detail.script }}</p>
+        {%- if asset.detail.reads %}
+        <h3>Reads</h3>
+        <ul class="table-list">
+          {%- for table in asset.detail.reads %}
+          <li><a class="id" href="/datasets/{{ table }}">{{ table }}</a></li>
+          {%- endfor %}
+        </ul>
+        {%- elif d.source_file %}
+        <h3>Reads</h3>
+        <p class="id">{{ d.source_file }}</p>
+        <p class="panel-note">Or the change feed of the Postgres table, when the run loads from CDC.</p>
+        {%- endif %}
+      </section>
+
+      {%- if d.foreign_keys %}
+      <section class="panel" aria-labelledby="refs-heading">
+        <h2 id="refs-heading">References</h2>
+        <ul class="table-list">
+          {%- for fk in d.foreign_keys %}
+          {%- set target = asset.reference_table(fk.references) %}
+          <li>
+            <span class="id">{{ fk.column }}</span> points to
+            {% if target %}<a class="id" href="/datasets/{{ target }}">{{ target }}</a>{% else %}<span class="id">{{ fk.references }}</span>{% endif %}
+            <span class="panel-note">enforced by <span class="id">{{ fk.reference_rule or fk.reference_check }}</span></span>
+          </li>
+          {%- endfor %}
+        </ul>
+      </section>
+      {%- endif %}
+
+      <section class="panel" aria-labelledby="lineage-heading">
+        <h2 id="lineage-heading">Lineage</h2>
+        <div hx-get="{{ base }}/lineage" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading lineage from Marquez.") }}</div>
+      </section>
+    </aside>
+  </div>
+</article>
+{% endblock %}

@@ -92,7 +92,7 @@
     <tbody>
       {%- for check in attention %}
       <tr>
-        <td class="id">{{ check.table }}</td>
+        <td><a class="id" href="/datasets/{{ check.table }}">{{ check.table }}</a></td>
         <td class="id">{{ check.name }}</td>
         <td>{% if check.severity == "ERROR" %}{{ state("failed", "Blocks publishing") }}{% else %}{{ state("warning", "Warning") }}{% endif %}</td>
         <td class="row-links">

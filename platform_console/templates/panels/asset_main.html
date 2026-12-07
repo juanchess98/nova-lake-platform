@@ -1,0 +1,58 @@
+{%- from "_macros.html" import state, external -%}
+<dl class="main-facts">
+  <div>
+    <dt>Rows</dt>
+    <dd class="num-large">{{ "{:,}".format(main.row_count) if main.row_count is not none else "Unknown" }}</dd>
+  </div>
+  <div>
+    <dt>Last written</dt>
+    <dd>
+      {%- if main.written_ago %}{{ main.written_ago }} ago{% else %}Never{% endif %}
+      {%- if main.freshness == "failed" %} {{ state("failed", "Stale") }}
+      {%- elif main.freshness == "warning" %} {{ state("warning", "Getting stale") }}
+      {%- elif main.freshness == "ok" %} {{ state("ok", "Fresh") }}{% endif %}
+    </dd>
+  </div>
+  {%- if main.quality %}
+  <div>
+    <dt>Re-check against the contract</dt>
+    <dd>
+      {%- if main.quality_failed %}{{ state("failed", main.quality_failed | length ~ " of " ~ main.quality | length ~ " failed") }}
+      {%- else %}{{ state("ok", "All " ~ main.quality | length ~ " passed") }}{% endif %}
+    </dd>
+  </div>
+  {%- endif %}
+</dl>
+
+{%- if main.quality_failed %}
+<ul class="quality-failures">
+  {%- for check in main.quality_failed %}
+  <li>
+    <span class="id">{{ check.check }}</span>
+    {%- for key, value in check.items() if key not in ("check", "passed") and value not in ([], {}, none) %}
+    <span class="quality-fact">{{ key | replace("_", " ") }}: <span class="id">{{ value }}</span></span>
+    {%- endfor %}
+  </li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+
+{%- if main.storage_url %}
+<p class="panel-note"><a href="{{ main.storage_url }}">The table's files in MinIO{{ external() }}</a></p>
+{%- endif %}
+
+{%- if main.sample_rows %}
+<h3>First {{ main.sample_rows | length }} rows</h3>
+<div class="sample-scroll" tabindex="0" role="region" aria-label="Sample rows of {{ asset.table }}">
+  <table class="sample">
+    <thead><tr>{% for column in main.sample_columns %}<th scope="col" class="id">{{ column }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {%- for row in main.sample_rows %}
+      <tr>{% for value in row %}<td class="id">{{ value }}</td>{% endfor %}</tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+</div>
+{%- elif asset.layer != "quarantine" %}
+<p class="empty">The table on main has no rows.</p>
+{%- endif %}

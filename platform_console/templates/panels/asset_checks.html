@@ -1,0 +1,48 @@
+{%- from "_macros.html" import state, external -%}
+{%- if checks.run_id %}
+<p class="panel-note">
+  From pipeline run <a class="id" href="{{ checks.run_url }}">{{ checks.run_id[:8] }}{{ external() }}</a>,
+  which ended in {{ checks.run_status | lower }}.
+  <a href="{{ links.dagster_asset(asset.table, 'checks') }}">Check history in Dagster{{ external() }}</a>
+</p>
+{%- else %}
+<p class="panel-note">No recent pipeline run checked this table. The checks below are what the next run evaluates.</p>
+{%- endif %}
+
+{%- if not checks.rows %}
+<p class="empty">The registry declares no checks for this table.</p>
+{%- else %}
+<ul class="check-list">
+  {%- for row in checks.rows %}
+  <li class="check check-{{ row.state }}">
+    <div class="check-head">
+      <span class="check-state">
+        {%- if row.state == "passed" %}{{ state("ok", "Passed") }}
+        {%- elif row.state == "failed" %}{{ state("failed", "Failed") }}
+        {%- elif row.state == "warning" %}{{ state("warning", "Warning") }}
+        {%- else %}{{ state("idle", "Not evaluated") }}{% endif -%}
+      </span>
+      <span class="id check-name">{{ row.name }}</span>
+      <span class="check-effect">{{ "Blocks publishing" if row.severity == "ERROR" else "Warns only" }}</span>
+    </div>
+    {%- if row.description %}<p class="check-description">{{ row.description }}</p>{% endif %}
+    {%- if row.state in ("failed", "warning") and row.facts %}
+    <dl class="check-facts">
+      {%- for label, value in row.facts %}
+      <div><dt>{{ label }}</dt><dd class="id">{{ value }}</dd></div>
+      {%- endfor %}
+    </dl>
+    {%- endif %}
+    {%- if row.state in ("failed", "warning") %}
+    <p class="check-links">
+      <a href="{{ checks.run_url }}">The run{{ external() }}</a>
+      <a href="{{ links.marquez_dataset(asset.table) }}">Lineage{{ external() }}</a>
+      {%- if asset.quarantine_table %}
+      <a href="{% if asset.layer == 'quarantine' %}#rejections{% else %}/datasets/{{ asset.quarantine_table }}#rejections{% endif %}">Rejected rows</a>
+      {%- endif %}
+    </p>
+    {%- endif %}
+  </li>
+  {%- endfor %}
+</ul>
+{%- endif %}
