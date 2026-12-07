@@ -75,6 +75,9 @@
               <a href="{{ check.page }}">The table</a>
               <a href="{{ check.dagster_url }}">Check in Dagster{{ external() }}</a>
               <a href="{{ links.marquez_dataset(check.table) }}">Lineage{{ external() }}</a>
+              {%- if check.rejected %}
+              <a href="{{ check.rejected[0] }}">{{ check.rejected[1] }}</a>
+              {%- endif %}
             </p>
           </li>
           {%- endfor %}

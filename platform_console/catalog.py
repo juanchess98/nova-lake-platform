@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.config import DEFAULT_BRANCH
 from platform_console import home, links
 
 # Layers in the order data flows. Quarantine sits after Silver: it holds the rows Silver rejected.
@@ -314,11 +315,11 @@ class Rejections:
     samples: List[Dict[str, Any]]
 
 
-def rejections(read: Any, asset: Asset) -> Optional[Rejections]:
-    """Rows Silver rejected for the table's entity, on ``main`` (Silver and quarantine pages only)."""
+def rejections(read: Any, asset: Asset, ref: str = DEFAULT_BRANCH) -> Optional[Rejections]:
+    """Rows Silver rejected for the table's entity, on ``main`` or a kept run branch (Silver and quarantine pages)."""
     if not asset.quarantine_table:
         return None
-    found = read.get_rejections(asset.dataset["name"])
+    found = read.get_rejections(asset.dataset["name"], ref=ref)
     by_reason = sorted(found.get("rejections_by_reason", {}).items(), key=lambda item: (-item[1], item[0]))
     samples = [
         {"reasons": sample.get("reasons") or [], "raw_record": _cell(sample.get("raw_record"))}

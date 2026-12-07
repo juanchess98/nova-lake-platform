@@ -1,0 +1,17 @@
+# NovaLake after Module 11. Starts from the current platform (platform.d2) and highlights in green what this
+# module added (nothing is faded: Module 11 is the current baseline).
+# Rendered to docs/diagrams/evolution/m11.svg by scripts/render_diagrams.
+...@platform
+
+title: |md
+  # Module 11 · Platform gateway and console
+  Added: a gateway with one name per tool, and the NovaLake Console over the MCP read tier · Value: people follow a run, a table, a measure, or a change policy in one place, without ports, with the same facts agents read
+|
+services.gateway: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+services.console: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+services.(gateway -> console)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+services.(console -> mcp)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+(data.serve.people -> services.gateway)[0]: {style.stroke: "#15803D"; style.stroke-width: 3}
+
+legend.grid-columns: 6
+legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}

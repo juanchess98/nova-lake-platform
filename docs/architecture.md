@@ -17,9 +17,9 @@ Start with `docs/evolution.md`: the current architecture and data flow, and how 
 - Module 8 formal architecture: `docs/architecture/module_08_cdc_ingestion.md`
 - Module 9 formal architecture: `docs/architecture/module_09_agent_builder.md`
 - Module 10 formal architecture: `docs/architecture/module_10_semantic_layer_bi.md`
-- Module 11 plan (platform gateway and console, ADR-023 accepted): `docs/architecture/module_11_platform_console.md`
+- Module 11 formal architecture: `docs/architecture/module_11_platform_console.md`
 
-Module 10 (Semantic Layer and BI) is the current baseline of the project.
+Module 11 (Platform Gateway and Console) is the current baseline of the project.
 
 Architecture diagrams (D2, ADR-017):
 - Current platform: `docs/diagrams/platform.svg` (source `docs/diagrams/src/platform.d2`)

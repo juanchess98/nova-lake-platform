@@ -2,7 +2,33 @@
 
 NovaLake is a modular, local-first lakehouse platform that demonstrates how a modern data platform evolves module by module, toward an **agent-operable data platform** that AI agents can build and operate safely under human control (see ADR-010 and `docs/roadmap.md`).
 
-**Current baseline:** Module 10 - Semantic Layer and BI.
+**Current baseline:** Module 11 - Platform Gateway and Console.
+
+## Module 11 Deliverables
+
+Module 11 gives people what the MCP server gives agents: one address for every tool, and one place to follow what spans the platform's services (ADR-023):
+
+- **Gateway (Caddy):** every web interface has a name under `novalake.localhost` instead of a port: `dagster.`, `lineage.`, `bi.`, `storage.`, `catalog.`, `spark.`, and `lab.novalake.localhost`. It listens only on the host loopback (port 80). The direct ports stay for scripts and CLIs.
+- **NovaLake Console** (`http://novalake.localhost`): read-only pages whose only access to platform data is the MCP read tier, so people and agents read the same facts.
+  - Home: the last pipeline run as layers from the sources to `main`, the checks that need attention, the CDC feed, and every service's health.
+  - Catalog: every table the contract promises, and one page per data asset with its contract, checks, data on `main`, rejected rows, and lineage.
+  - Runs, branches, and ingestion: a failed run's errors and checks, the branch it kept, its rejected rows on that branch, and the CDC state.
+  - Metrics: each governed measure, a form that asks `query_metric`, the dashboard tiles that use it, and the Gold columns it reconciles with.
+  - Governance: the decision levels, and the change policy of any path or change type.
+- **Links, not copies:** every page links into the tool that owns the detail (Dagster, Marquez, Superset, MinIO, Nessie).
+- **Health:** `.\scripts\platform_health.ps1` checks every service and gateway route.
+
+Try it:
+
+```powershell
+.\scripts\platform_health.ps1
+.\scripts
+un_evals.ps1 -Agent baseline -Scenarios invalid_values_payments -Keep
+```
+
+Then open `http://novalake.localhost`, go to **Runs**, and follow the evaluation run to its warning, its lineage, and its rejected rows.
+
+Upgrading from Module 10: `run_job up` starts the `console` and `gateway` services and restarts Spark with its reverse proxy. No `reset` is needed. If port 80 is taken, set `NOVALAKE_GATEWAY_PORT` in `.env`.
 
 ## Module 10 Deliverables
 
@@ -193,6 +219,7 @@ Module 2 behavior that remains unchanged:
 - Module 8 formal architecture: `docs/architecture/module_08_cdc_ingestion.md`
 - Module 9 formal architecture: `docs/architecture/module_09_agent_builder.md`
 - Module 10 formal architecture: `docs/architecture/module_10_semantic_layer_bi.md`
+- Module 11 formal architecture: `docs/architecture/module_11_platform_console.md`
 - Data contract model and versioning rules: `core/contracts.py`
 - Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
@@ -275,7 +302,7 @@ Bash:
 
 Service endpoints after startup:
 
-- NovaLake console: `http://novalake.localhost` (the home of the platform: service health, the last pipeline run, search, and every tool by name through the gateway: `dagster.`, `lineage.`, `bi.`, `storage.`, `catalog.`, `spark.`, and `lab.novalake.localhost`). `.\scripts\platform_health.ps1` checks every service and route. The direct ports below stay for scripts and CLIs.
+- NovaLake console: `http://novalake.localhost` (the home of the platform: service health, the last pipeline run, the catalog and a page per data asset, runs, branches, ingestion, measures, governance, search, and every tool by name through the gateway: `dagster.`, `lineage.`, `bi.`, `storage.`, `catalog.`, `spark.`, and `lab.novalake.localhost`). `.\scripts\platform_health.ps1` checks every service and route. The direct ports below stay for scripts and CLIs.
 - Dagster UI: `http://localhost:3000`
 - Marquez lineage UI: `http://localhost:3001` (API: `http://localhost:5000/api/v1`)
 - NovaLake MCP server (read-only tools for agents): `http://localhost:8765/mcp`
@@ -533,6 +560,7 @@ If you want the shortest safe sequence:
 6. Run `SELECT * FROM novalake.gold.daily_revenue ORDER BY order_date` (Spark SQL or `duck_query`)
 7. Check MinIO at `http://localhost:9001`
 8. Open the dashboards at `http://localhost:8088`
+9. Open the console at `http://novalake.localhost`: every tool by name, and the last run, the catalog, the measures, and the change policies in one place
 
 ## Module Evolution
 
@@ -546,8 +574,8 @@ If you want the shortest safe sequence:
 - Module 7: Platform MCP Server and Read-Only Agent Operator (read-only MCP tools, fault-injection evaluations)
 - Module 8: CDC Ingestion (Debezium, Kafka, incremental Bronze and Silver)
 - Module 9: Agent Builder and Operator (branch-write tools, code-fix and data product build evaluations)
-- Module 10: Semantic Layer and BI (dimensional model, Cube, Apache Superset, governed measures for agents) (current baseline)
-- Module 11: Platform Gateway and Console (one address for every tool, a read-only console over the MCP read tier) (in progress, ADR-023 accepted)
+- Module 10: Semantic Layer and BI (dimensional model, Cube, Apache Superset, governed measures for agents)
+- Module 11: Platform Gateway and Console (one address for every tool, a read-only console over the MCP read tier) (current baseline)
 - Module 12: Streaming Analytics (optional)
 
 Details and rationale: `docs/roadmap.md` and ADR-010 in `docs/decisions.md`.

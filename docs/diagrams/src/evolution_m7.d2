@@ -3,6 +3,13 @@
 # Rendered to docs/diagrams/evolution/m7.svg by scripts/render_diagrams.
 ...@platform
 
+# Module 11 (not built yet)
+services.gateway.style.opacity: 0.1
+services.console.style.opacity: 0.1
+services.(gateway -> console)[0].style.opacity: 0.1
+services.(console -> mcp)[0].style.opacity: 0.1
+(data.serve.people -> services.gateway)[0].style.opacity: 0.1
+
 # Module 10 (not built yet)
 control.spec.semantic.style.opacity: 0.1
 control.orchestration.recon.style.opacity: 0.1
