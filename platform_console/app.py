@@ -6,7 +6,7 @@ functions (Starlette runs them in its thread pool) because the read tools are sy
 """
 
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -16,14 +16,15 @@ from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 from core.config import GATEWAY_DOMAIN
-from platform_console import health, home, links
+from platform_console import catalog, health, home, links
 from platform_console.read_tier import ReadTier
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 SEARCH_RESULT_LIMIT = 25
+Crumb = Tuple[str, Optional[str]]
 
 # The sidebar's sections. Each phase of Module 11 adds its pages here.
-SECTIONS = (("home", "Home", "/"),)
+SECTIONS = (("home", "Home", "/"), ("catalog", "Catalog", "/catalog"))
 
 
 def _service_error(error: Exception) -> str:
@@ -41,9 +42,12 @@ def create_app(
     templates = Jinja2Templates(directory=str(PACKAGE_DIR / "templates"))
     templates.env.globals.update(links=links, tools=links.TOOLS, sections=SECTIONS, domain=GATEWAY_DOMAIN)
 
-    def page(request: Request, template: str, section: str, crumbs: List[str], **context: Any) -> Response:
+    def page(
+        request: Request, template: str, section: str, crumbs: List[Crumb], status_code: int = 200, **context: Any
+    ) -> Response:
+        """A full page. ``crumbs`` are (label, href) pairs after NovaLake; the last one is the page itself."""
         return templates.TemplateResponse(
-            request, template, {"section": section, "crumbs": crumbs, **context}
+            request, template, {"section": section, "crumbs": crumbs, **context}, status_code=status_code
         )
 
     def panel(request: Request, template: str, **context: Any) -> Response:
@@ -52,10 +56,16 @@ def create_app(
     def panel_error(request: Request, source: str, error: Exception) -> Response:
         return panel(request, "panels/error.html", source=source, message=_service_error(error))
 
+    def not_found_page(request: Request, message: str = "") -> Response:
+        return page(
+            request, "not_found.html", "", [("Not found", None)], status_code=404, path=request.url.path,
+            message=message,
+        )
+
     # --- Pages ---------------------------------------------------------------------------------
 
     def home_page(request: Request) -> Response:
-        return page(request, "home.html", "home", ["Home"])
+        return page(request, "home.html", "home", [("Home", None)])
 
     def search_page(request: Request) -> Response:
         query = request.query_params.get("q", "").strip()
@@ -66,7 +76,46 @@ def create_app(
                 results = search(read, query)
             except Exception as exc:  # noqa: BLE001 - the page says what failed
                 error = _service_error(exc)
-        return page(request, "search.html", "", ["Search"], query=query, results=results, error=error)
+        return page(request, "search.html", "", [("Search", None)], query=query, results=results, error=error)
+
+    def catalog_page(request: Request) -> Response:
+        query = request.query_params.get("q", "").strip()
+        layer = request.query_params.get("layer", "").strip()
+        if layer not in catalog.LAYER_NAMES:
+            layer = ""
+        crumbs = [("Catalog", None)]
+        try:
+            datasets = read.list_datasets()
+        except Exception as error:  # noqa: BLE001
+            return page(request, "catalog.html", "catalog", crumbs, error=_service_error(error), query=query)
+        run, run_error = None, ""
+        try:
+            run = home.latest_run_status(read)
+        except Exception as error:  # noqa: BLE001 - the catalog still lists the tables, without their states
+            run_error = _service_error(error)
+        everything = catalog.entries(datasets, run)
+        shown = catalog.filter_entries(everything, query, layer)
+        return page(
+            request, "catalog.html", "catalog", crumbs,
+            query=query, layer=layer, layers=catalog.LAYERS, groups=catalog.by_layer(shown), total=len(everything),
+            shown=len(shown), run=home.summarize_run(run) if run else None, run_error=run_error,
+        )
+
+    def find_asset(request: Request) -> Optional[catalog.Asset]:
+        try:
+            return catalog.resolve(read, request.path_params["table"])
+        except catalog.UnknownTable:
+            return None
+
+    def asset_page(request: Request) -> Response:
+        asset = find_asset(request)
+        if asset is None:
+            table = request.path_params["table"]
+            return not_found_page(request, f"{table} is not a table in the data contract.")
+        return page(
+            request, "asset.html", "catalog", [("Catalog", "/catalog"), (asset.table, None)], asset=asset,
+            layer_name=catalog.LAYER_NAMES.get(asset.layer, asset.layer),
+        )
 
     # --- Panels (htmx) -------------------------------------------------------------------------
 
@@ -89,21 +138,57 @@ def create_app(
         summary = home.summarize_run(status) if status else None
         return panel(request, "panels/run.html", run=summary, sources=sources)
 
+    def asset_panel(template: str, source: str, build: Callable[[catalog.Asset], Dict[str, Any]]) -> Callable:
+        """A panel of a data asset page: the table must be in the contract; a failing service fails only it."""
+
+        def endpoint(request: Request) -> Response:
+            asset = find_asset(request)
+            if asset is None:
+                return PlainTextResponse("Not a table in the data contract", status_code=404)
+            try:
+                context = build(asset)
+            except Exception as error:  # noqa: BLE001
+                return panel_error(request, source, error)
+            return panel(request, template, asset=asset, **context)
+
+        return endpoint
+
+    def known_tables() -> set:
+        return set(catalog.table_index(read.list_datasets()))
+
+    checks_panel = asset_panel(
+        "panels/asset_checks.html", "Dagster", lambda asset: {"checks": catalog.latest_checks(read, asset)}
+    )
+    main_panel = asset_panel(
+        "panels/asset_main.html", "DuckDB on main", lambda asset: {"main": catalog.on_main(read, asset)}
+    )
+    lineage_panel = asset_panel(
+        "panels/asset_lineage.html", "Marquez",
+        lambda asset: {"neighbors": catalog.lineage(read, asset, known_tables())},
+    )
+    rejections_panel = asset_panel(
+        "panels/asset_rejections.html", "DuckDB on main",
+        lambda asset: {"rejections": catalog.rejections(read, asset)},
+    )
+
     def healthz(request: Request) -> Response:
         return PlainTextResponse("ok")
 
     async def not_found(request: Request, exc: Exception) -> Response:
-        return templates.TemplateResponse(
-            request, "not_found.html", {"section": "", "crumbs": ["Not found"], "path": request.url.path},
-            status_code=404,
-        )
+        return not_found_page(request)
 
     return Starlette(
         routes=[
             Route("/", home_page),
             Route("/search", search_page),
+            Route("/catalog", catalog_page),
+            Route("/datasets/{table}", asset_page),
             Route("/panels/services", services_panel),
             Route("/panels/run", run_panel),
+            Route("/panels/datasets/{table}/checks", checks_panel),
+            Route("/panels/datasets/{table}/main", main_panel),
+            Route("/panels/datasets/{table}/lineage", lineage_panel),
+            Route("/panels/datasets/{table}/rejections", rejections_panel),
             Route("/healthz", healthz),
             Mount("/static", StaticFiles(directory=str(PACKAGE_DIR / "static")), name="static"),
         ],
@@ -124,6 +209,7 @@ def search(read: Any, query: str) -> Dict[str, Any]:
             "table_links": [
                 {
                     "table": table,
+                    "page": f"/datasets/{table}",
                     "dagster": links.dagster_asset(table),
                     "lineage": links.marquez_dataset(table),
                     "catalog": links.nessie_table(table),

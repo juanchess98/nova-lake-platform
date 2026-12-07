@@ -109,6 +109,20 @@ Result (2026-12-06): done.
 
 Done when: every published table has a page, and a failed check can be followed to its run, lineage, and rejected rows without typing a port.
 
+Result (2026-12-06): done.
+- **Catalog** (`/catalog`): lists every table the contract promises (31), by layer in the order data flows: Bronze, Silver, quarantine, Gold, model. Each table shows its owner, version, its row count in the last pipeline run, and the state that run left it in. Filtering by text and by layer updates the list in place, and every filter has its own URL.
+- **Data asset page** (`/datasets/<layer>.<table>`). The contract part renders right away:
+  - schema, constraints, and the Silver rule each constraint generates;
+  - key or grain, references, and the job that writes the table.
+
+  Four panels then load on their own:
+  - **Checks:** the newest `novalake_pipeline` run that checked the table. Evaluation runs never publish, so they do not count. Each failed check links to the run, to the lineage, and to the rejected rows.
+  - **On `main`:** row count, the last write against the contract's freshness window, the contract re-check, the table's folder in MinIO, and the first 10 rows.
+  - **Rejected rows:** the counts by rule and raw examples (Silver and quarantine pages only).
+  - **Lineage:** upstream and downstream tables and raw files.
+- **Links into the console:** the home page's attention table and the search results now open the console page of each table.
+- **SQL safety:** the queries are fixed text over contract names. A table outside the contract gets a 404 before any query runs.
+
 ### Phase 3 - Runs, branches, and ingestion
 
 - The runs, branches, and ingestion pages.

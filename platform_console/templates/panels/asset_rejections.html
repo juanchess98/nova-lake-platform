@@ -1,0 +1,30 @@
+{%- from "_macros.html" import state -%}
+{%- if rejections.total == 0 %}
+<p>{{ state("ok", "None") }} Silver accepted every <span class="id">{{ rejections.entity }}</span> row on main.</p>
+{%- else %}
+<p>
+  {{ state("warning", "{:,}".format(rejections.total) ~ (" row" if rejections.total == 1 else " rows")) }}
+  of <span class="id">{{ rejections.entity }}</span> are in
+  {% if asset.table == rejections.table %}this table{% else %}<a class="id" href="/datasets/{{ rejections.table }}#rejections">{{ rejections.table }}</a>{% endif %},
+  by the rule they failed. A row can fail more than one.
+</p>
+<table class="reasons">
+  <thead><tr><th scope="col">Rule</th><th scope="col" class="num">Rows</th></tr></thead>
+  <tbody>
+    {%- for reason, count in rejections.by_reason %}
+    <tr><td class="id">{{ reason }}</td><td class="num">{{ "{:,}".format(count) }}</td></tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- if rejections.samples %}
+<h3>Examples, as the source sent them</h3>
+<ul class="rejected-samples">
+  {%- for sample in rejections.samples %}
+  <li>
+    <span class="sample-reasons">{% for reason in sample.reasons %}<span class="id">{{ reason }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</span>
+    <code class="raw-record">{{ sample.raw_record }}</code>
+  </li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+{%- endif %}

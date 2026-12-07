@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ crumbs[-1] }} | NovaLake</title>
+  <title>{{ crumbs[-1][0] }} | NovaLake</title>
   <link rel="icon" href="/static/img/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/css/novalake.css">
   <script src="/static/js/htmx.min.js" defer></script>
@@ -48,8 +48,12 @@
         <nav aria-label="Breadcrumb">
           <ol class="crumbs">
             <li><a href="/">NovaLake</a></li>
-            {%- for crumb in crumbs %}
-            <li {% if loop.last %}aria-current="page"{% endif %}>{{ crumb }}</li>
+            {%- for label, href in crumbs %}
+            {%- if loop.last %}
+            <li aria-current="page">{{ label }}</li>
+            {%- else %}
+            <li><a href="{{ href }}">{{ label }}</a></li>
+            {%- endif %}
             {%- endfor %}
           </ol>
         </nav>
