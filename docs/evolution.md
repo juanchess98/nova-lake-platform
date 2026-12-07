@@ -4,7 +4,7 @@ This document tells the story of the platform: what it looks like today, how it 
 
 It is a living document. Every module updates it (see "Keeping This Document Current").
 
-## Current Platform (Module 10)
+## Current Platform (Module 11)
 
 ### Components
 
@@ -28,6 +28,8 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 | Observability | OpenLineage + Marquez | Open lineage events and graph | 6 |
 | Semantic layer | Cube | Serves the governed measures over the model on `main` (read-only, through DuckDB) by REST and the Postgres protocol; `semantic/reconciliation` checks them against Gold after every publish | 10 |
 | BI | Apache Superset | Three reference dashboards on Cube's views, kept in `bi/dashboards` and imported at every start | 10 |
+| Access for people | Gateway (Caddy) | One name per web interface under `novalake.localhost` (Dagster, Marquez, Superset, MinIO, Nessie, Spark, JupyterLab), on the host loopback | 11 |
+| Access for people | NovaLake Console | Read-only pages over the MCP read tier: home, catalog and a page per data asset, runs, branches, ingestion, measures with a query form, and governance; each links into the tool that owns the detail | 11 |
 | Agent access | NovaLake MCP server | Fifteen read-only tools over the contract, runs, checks, lineage, branches, quarantine, DuckDB, the CDC feed, the change policy, and the governed measures (`list_metrics`, `query_metric`) | 7 (CDC in 8, policy with ADR-021, measures in 10) |
 | Agent access | Branch-write MCP server (`novalake_write`) and agent workspaces | Agents change code in their own git worktree on `agent/<id>`; tools run its tests, validate it with a pipeline run that never publishes, and commit a validated proposal | 9 |
 | Agent access | Agent evaluations (`evals/`) | Scored diagnoses of injected faults (raw files or the live CDC feed), code fixes of injected bugs, data product builds from the contract, escalations, and business questions answered with governed measures | 7 (fixes and builds in 9, questions in 10) |
@@ -62,10 +64,11 @@ flowchart LR
 8. An operator, human or agent, diagnoses the run through the MCP tools: run status and errors, failed checks, quarantine, source files, ingestion lag and connector state, lineage, and the branch's data.
 9. An agent that fixes the cause, or builds a new data product, does it in its own workspace. Its validation is the same run on its code (`novalake_eval`, tag `novalake/workspace`), which never publishes. A validated change becomes a proposal commit on `agent/<id>`, and a human publishes it as a pull request.
 10. People read the measures in Superset dashboards, and agents answer business questions with `query_metric`: both through Cube, both from `main`, so they see the same numbers.
+11. People follow all of it in the console at http://novalake.localhost: the run and whether it published, the failed check and its rejected rows on the run's branch, the CDC feed, and the measures. Each page reads through the same tools agents use and links into the tool that owns the detail.
 
 ## Evolution at a Glance
 
-![The platform growing from Module 1 to Module 10. Green components arrived in the module shown.](diagrams/evolution.gif)
+![The platform growing from Module 1 to Module 11. Green components arrived in the module shown.](diagrams/evolution.gif)
 
 | Module | Question it answered | Added | Value | What it made possible |
 | --- | --- | --- | --- | --- |
@@ -80,6 +83,7 @@ flowchart LR
 | 8. CDC Ingestion | Can the lakehouse follow the operational database, and say how far behind it is? | Postgres as the source, Debezium, Kafka (KRaft), incremental Bronze `MERGE` and incremental Silver, ingestion health checks and MCP tool | Updates and deletes arrive as changes; runs process only what changed; lag is visible | Streaming analytics on the same feed (Module 12); agents that diagnose ingestion |
 | 9. Agent Builder & Operator | Can an agent change the platform safely: fix a failure, build a data product? | Agent workspaces (git worktrees), the branch-write MCP server, workspace runs that never publish, validated proposals, code-fix and product build evaluations | Agents go from diagnosis to a validated change; every proposal names the run that validated it; humans still merge | Agent-built products on the streaming feed (Module 12); measuring agents on changes, not only answers |
 | 10. Semantic Layer and BI | Do people and agents get the same number for the same business question? | Dimensional model (`novalake.model`), Cube with governed measures, reconciliation with Gold, Superset dashboards, `list_metrics` and `query_metric`, business question evaluations | Measures defined once, versioned, and owned; dashboards and agents read the same numbers, and those numbers match Gold after every publish | New questions answered by combining existing measures and dimensions, without a new job |
+| 11. Platform Gateway and Console | Can people find and follow what spans the platform's services, the way agents do through MCP? | Caddy gateway with one name per tool, the NovaLake Console (Starlette, Jinja2, htmx) over the MCP read tier, a design system, the `new_console_page` change type | No ports to remember; from the home page to a failed check, its run, its lineage, and its rejected rows in a few clicks; measures and change policies readable by people | Pages for new capabilities (streaming lag, agent proposals) that reuse the read tier and the design system |
 
 ## The Story, Module by Module
 
@@ -191,31 +195,43 @@ flowchart LR
 - **Value:** a business number has one definition. Dashboards and agents read it from `main` only, and the reconciliation proves after every publish that it matches the Gold product the pipeline already checks. Changing what a measure counts is a governed L3 change with a major version, and agents escalate it instead of doing it. The baseline answers 7/7 business questions with governed measures.
 - **Made possible:** new business questions answered by combining existing measures and dimensions, and agents that report numbers people can check in a dashboard.
 
+### Module 11: Platform Gateway and Console
+
+![Module 11: Platform Gateway and Console: the platform after this module, with its additions in green](diagrams/evolution/m11.svg)
+
+- **Problem:** agents had one bounded place to ask what failed and why (the MCP server), but people had nine web interfaces on nine ports, and following a failed check meant copying names from Dagster to Marquez to DuckDB.
+- **Added:** a Caddy gateway that gives every web interface a name under `novalake.localhost`, and the NovaLake Console: server-rendered pages (Starlette, Jinja2, vendored htmx) whose only access to platform data is the MCP read tier. Home, catalog, a page per data asset, runs, branches, ingestion, measures with a `query_metric` form, and governance, on a design system that draws the lake as depth and pairs every state with a shape and a word. The `new_console_page` change type (L2) (ADR-023).
+- **Why these tools:** Caddy routes names to services with a few lines of configuration. Server-rendered Python pages keep the console in the same language, image, and test suite as the platform, and calling the read tools in process means people and agents read the same facts. A dashboard launcher, a shell of iframes, Backstage, OpenMetadata or DataHub, a single-page application, and Streamlit were considered (ADR-023).
+- **Value:** no port to remember. A failed check leads to its run, its check in Dagster, its lineage in Marquez, and its rejected rows on the run's branch without typing a name. A measure's value in the console matches its Superset tile to the cent, and anyone can look up who decides a change.
+- **Made possible:** pages for what comes next, such as streaming lag and agent proposals, built on the same read tier and design system.
+
 ## Capability Growth
 
-| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Object storage | | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST | REST | REST | REST | REST |
-| Rejected rows kept with reasons | | | | yes | yes | yes | yes | yes | yes | yes | yes |
-| Automated tests and CI | | | | yes | yes | yes | yes + contract versions | yes + agent evaluations | yes + feed faults | yes + fix and build evaluations | yes + business questions |
-| Orchestrated asset graph and run history | | | | | yes | yes | yes | yes + job errors | yes + ingestion metadata | yes + workspace runs | yes + reconciliation |
-| Blocking quality checks | | | | | yes | yes | yes + schema | yes + schema | yes + schema | yes + schema | yes + schema |
-| Validated publication (WAP) | | | | | | yes | yes | yes | yes + offsets | yes + offsets | yes + offsets |
-| Second query engine | | | | | | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB |
-| Enforced, versioned contract | | | | | | | yes | yes | yes | yes | yes |
-| Ownership and freshness | | | | | | | yes | yes | yes | yes | yes |
-| Open lineage | | | | | | | yes | yes | yes | yes | yes |
-| Agent tools (read tier) | | | | | | | | yes | yes + ingestion | yes + ingestion | yes + governed measures |
-| Measured agent diagnoses | | | | | | | | yes | yes | yes | yes |
-| Change data capture, incremental Bronze and Silver | | | | | | | | | yes | yes | yes |
-| Agent tools (branch-write tier), validated proposals | | | | | | | | | | yes | yes |
-| Measured agent code fixes and data product builds | | | | | | | | | | yes | yes |
-| Dimensional model (facts and dimensions) | | | | | | | | | | | yes |
-| Governed measures, reconciled with Gold | | | | | | | | | | | yes |
-| Reference BI dashboards | | | | | | | | | | | yes |
-| Measured agent answers to business questions | | | | | | | | | | | yes |
+| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Object storage | | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST | REST | REST | REST | REST | REST |
+| Rejected rows kept with reasons | | | | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Automated tests and CI | | | | yes | yes | yes | yes + contract versions | yes + agent evaluations | yes + feed faults | yes + fix and build evaluations | yes + business questions | yes + business questions |
+| Orchestrated asset graph and run history | | | | | yes | yes | yes | yes + job errors | yes + ingestion metadata | yes + workspace runs | yes + reconciliation | yes + reconciliation |
+| Blocking quality checks | | | | | yes | yes | yes + schema | yes + schema | yes + schema | yes + schema | yes + schema | yes + schema |
+| Validated publication (WAP) | | | | | | yes | yes | yes | yes + offsets | yes + offsets | yes + offsets | yes + offsets |
+| Second query engine | | | | | | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB |
+| Enforced, versioned contract | | | | | | | yes | yes | yes | yes | yes | yes |
+| Ownership and freshness | | | | | | | yes | yes | yes | yes | yes | yes |
+| Open lineage | | | | | | | yes | yes | yes | yes | yes | yes |
+| Agent tools (read tier) | | | | | | | | yes | yes + ingestion | yes + ingestion | yes + governed measures | yes + governed measures |
+| Measured agent diagnoses | | | | | | | | yes | yes | yes | yes | yes |
+| Change data capture, incremental Bronze and Silver | | | | | | | | | yes | yes | yes | yes |
+| Agent tools (branch-write tier), validated proposals | | | | | | | | | | yes | yes | yes |
+| Measured agent code fixes and data product builds | | | | | | | | | | yes | yes | yes |
+| Dimensional model (facts and dimensions) | | | | | | | | | | | yes | yes |
+| Governed measures, reconciled with Gold | | | | | | | | | | | yes | yes |
+| Reference BI dashboards | | | | | | | | | | | yes | yes |
+| Measured agent answers to business questions | | | | | | | | | | | yes | yes |
+| One address for every tool (gateway) | | | | | | | | | | | | yes |
+| Console for people over the read tier | | | | | | | | | | | | yes |
 
 ## Principles Behind Every Addition
 
@@ -228,8 +244,7 @@ flowchart LR
 
 | Module | Builds on | Adds |
 | --- | --- | --- |
-| 11. Platform gateway and console (in progress, ADR-023) | MCP read tier (7), contract (6), semantic layer and dashboards (10) | One address for every tool, and a read-only console with a page per data asset that links into the tool that owns each detail: what agents get from the MCP server, for people |
-| 12. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9), semantic layer (10) | Near-real-time Gold products and measures, which agents can build and validate like batch ones |
+| 12. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9), semantic layer (10), console (11) | Near-real-time Gold products and measures, which agents can build and validate like batch ones, with their lag on the console |
 | Later: new products end to end | Branch-write tier (9) | Products new to the platform validated in a workspace: today a workspace run executes only the products the project declares (ADR-020) |
 
 ## Keeping This Document Current

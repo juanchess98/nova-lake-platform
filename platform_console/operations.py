@@ -12,6 +12,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlencode
 
 from platform_console import catalog, home, links
 
@@ -191,9 +192,19 @@ class RunPage:
         return "Deleted."
 
 
-def _check(item: Dict[str, Any]) -> Dict[str, Any]:
+def _rejected_rows(table: str, branch: str) -> Optional[Tuple[str, str]]:
+    """(url, label) of the rejected rows behind a Silver or quarantine check: on the kept branch, else on main."""
+    layer, _, name = table.partition(".")
+    if layer not in ("silver", "quarantine"):
+        return None
+    query = f"?{urlencode({'ref': branch})}" if branch else ""
+    return f"/datasets/quarantine.{name}{query}#rejections", f"Rejected rows on {branch or 'main'}"
+
+
+def _check(item: Dict[str, Any], branch: str = "") -> Dict[str, Any]:
     table = item["asset"].replace("/", ".")
     return {
+        "rejected": _rejected_rows(table, branch),
         "table": table,
         "name": item["check"],
         "severity": item.get("severity", "ERROR"),
@@ -255,8 +266,9 @@ def summarize(status: Dict[str, Any], now: Optional[float] = None) -> RunPage:
     published = steps.get(home.PUBLISH_STEP) == "SUCCESS"
     reconciliation = steps.get(home.RECONCILIATION_STEP)
     reconciled = None if reconciliation in (None, "SKIPPED") else reconciliation == "SUCCESS"
-    failed = [_check(item) for item in status.get("failed_checks", [])]
-    warnings = [_check(item) for item in status.get("warning_checks", [])]
+    kept = status.get("nessie_branch") or "" if status.get("nessie_branch_exists") else ""
+    failed = [_check(item, kept) for item in status.get("failed_checks", [])]
+    warnings = [_check(item, kept) for item in status.get("warning_checks", [])]
     errors = _errors(status)
     start, end = status.get("start_time"), status.get("end_time")
 

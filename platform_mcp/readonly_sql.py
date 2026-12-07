@@ -61,6 +61,8 @@ def validate(connection: Any, sql: str) -> None:
 def _jsonable(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
+    if isinstance(value, (list, tuple)):  # arrays such as _rejection_reasons stay lists, not their repr
+        return [_jsonable(item) for item in value]
     text = str(value)
     return text if len(text) <= CELL_TEXT_LIMIT else text[:CELL_TEXT_LIMIT] + "..."
 

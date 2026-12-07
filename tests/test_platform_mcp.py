@@ -324,6 +324,11 @@ def test_select_runs_with_a_row_cap():
     assert result.columns == ["n"] and result.rows == [[0], [1], [2]] and result.truncated
 
 
+def test_arrays_come_back_as_lists():
+    result = run_query("SELECT ['invalid_payment_status', 'unknown_order'] AS reasons", connect_fn=local_connection)
+    assert result.rows == [[["invalid_payment_status", "unknown_order"]]]
+
+
 def test_hardened_connection_cannot_read_files_or_change_settings():
     connection = harden(duckdb.connect())
     with pytest.raises(duckdb.Error):

@@ -203,7 +203,7 @@ Status: completed. Phase 0 was the spike, phase 1 the dimensional model, phase 2
 
 People get one address and one place to answer the questions that span the platform's services, with the same facts agents read through the MCP server.
 
-Status: in progress. The spike (phase 0) is done and ADR-023 is accepted. See `docs/architecture/module_11_platform_console.md`.
+Status: completed. Phase 0 was the spike, phase 1 the gateway, the design system, and the home page, phase 2 the catalog and data asset pages, phase 3 the runs, branches, and ingestion pages, phase 4 the metrics and governance pages, and phase 5 the framework and documentation. See `docs/architecture/module_11_platform_console.md` and ADR-023.
 
 ### Module 12 - Streaming Analytics (Optional)
 

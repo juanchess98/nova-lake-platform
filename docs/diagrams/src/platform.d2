@@ -1,4 +1,4 @@
-# NovaLake platform: current components and how they connect (Module 10 baseline).
+# NovaLake platform: current components and how they connect (Module 11 baseline).
 # evolution_<module>.d2 files import this board and show the platform after each module.
 ...@theme
 
@@ -7,7 +7,7 @@ grid-gap: 60
 
 title: |md
   # NovaLake platform
-  Local-first lakehouse · Module 10 baseline: change data capture, enforced contracts, write-audit-publish, open lineage, governed measures for dashboards and agents, and agents that operate and build in their own branches
+  Local-first lakehouse · Module 11 baseline: change data capture, enforced contracts, write-audit-publish, open lineage, governed measures for dashboards and agents, agents that operate and build in their own branches, and one console for people over the same read tools
 | {near: top-center}
 
 legend: {
@@ -122,10 +122,12 @@ data: "DATA PLANE · raw files to published data products and governed measures"
   semantic.cube -> serve.superset: "SQL API\nMEASURE()" {class: data}
 }
 
-services: "PLATFORM SERVICES · state, observability, and agent access" {
+services: "PLATFORM SERVICES · state, observability, and access for people and agents" {
   class: plane
-  grid-columns: 5
+  grid-columns: 4
   grid-gap: 60
+  gateway: "Gateway (Caddy) :80\n*.novalake.localhost\none name per tool" {class: svc; height: 110}
+  console: "NovaLake Console\nhome · catalog · runs · branches\ningestion · metrics · governance" {class: svc; height: 110}
   marquez: "Marquez :3001\nOpenLineage store and UI" {class: svc}
   postgres: "PostgreSQL\nops · nessie · dagster\nmarquez · superset" {class: store}
   mcp: "NovaLake MCP server :8765\n15 read-only tools\nDagster · Marquez · Nessie\nDuckDB · Kafka · Debezium · Cube" {class: svc; height: 110}
@@ -133,6 +135,8 @@ services: "PLATFORM SERVICES · state, observability, and agent access" {
   workspaces: "Agent workspaces\ngit worktrees on agent/<id>\nmounted read-only" {class: store; height: 110}
   marquez -> postgres: {class: meta}
   write -> workspaces: "tests ·\npropose (commit)" {class: meta}
+  gateway -> console: "novalake.localhost" {class: flow}
+  console -> mcp: "same read tools\n(in process)" {class: meta}
 }
 
 
@@ -148,3 +152,4 @@ services.write -> control.orchestration.dagster: {class: flow}  # validate: nova
 control.spec.semantic -> data.semantic.cube: "measures,\njoins, views" {class: meta}
 control.orchestration.recon -> data.semantic.cube: "compare\nwith Gold" {class: meta}
 services.mcp -> data.semantic.cube: "list_metrics\nquery_metric" {class: meta}
+data.serve.people -> services.gateway: "names,\nnot ports" {class: flow}

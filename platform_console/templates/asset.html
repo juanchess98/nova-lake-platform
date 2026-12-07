@@ -50,8 +50,11 @@
 
       {%- if asset.quarantine_table %}
       <section class="panel" id="rejections" aria-labelledby="rejections-heading">
-        <h2 id="rejections-heading">Rejected rows</h2>
-        <div hx-get="{{ base }}/rejections" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the quarantine on main.") }}</div>
+        <h2 id="rejections-heading">Rejected rows{% if ref != "main" %} on <span class="id">{{ ref }}</span>{% endif %}</h2>
+        {%- if ref != "main" %}
+        <p class="panel-note">A run kept this branch because it did not publish. <a href="/datasets/{{ asset.table }}#rejections">The rejected rows on main</a></p>
+        {%- endif %}
+        <div hx-get="{{ base }}/rejections{% if ref != 'main' %}?ref={{ ref | urlencode }}{% endif %}" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the quarantine on " ~ ref ~ ".") }}</div>
       </section>
       {%- endif %}
 

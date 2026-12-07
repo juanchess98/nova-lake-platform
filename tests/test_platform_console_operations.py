@@ -281,6 +281,15 @@ def test_a_kept_branch_is_linked_from_its_run():
     assert 'href="/branches#run-a1b2c3d4"' in body
     assert links.nessie_tree("run-a1b2c3d4") in body
     assert 'href="/ingestion?ref=run-a1b2c3d4"' in body
+    # A Silver check's rejected rows are on the branch the run kept, not on main.
+    assert 'href="/datasets/quarantine.orders?ref=run-a1b2c3d4#rejections">Rejected rows on run-a1b2c3d4' in body
+
+
+def test_rejected_rows_link_to_main_when_the_run_kept_no_branch():
+    run = operations.summarize({**KEPT_STATUS, "nessie_branch_exists": False}, NOW)
+    assert run.failed_checks[0]["rejected"] == ("/datasets/quarantine.orders#rejections", "Rejected rows on main")
+    gold = operations.summarize(EVAL_STATUS, NOW)
+    assert gold.failed_checks[0]["rejected"] is None  # a Gold check has no quarantine
 
 
 def test_run_page_refuses_what_is_not_a_run_id_and_reports_unknown_runs():

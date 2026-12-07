@@ -205,8 +205,9 @@ item_types:
     source_of_truth: platform_console/app.py, platform_console/links.py
     paths: ["platform_console/*"]
     done:
-      - Reads only through the read tier; links to the tool that owns a detail instead of copying it
+      - Reads platform data only through the read tier; links to the tool that owns a detail instead of copying it
       - States pair a shape with a word; the page works with a service down (its panel says which)
+      - Uses only the design system's components (platform_console/static/css/novalake.css)
       - A test with fake read tools and health checks
     enforced_by: [tests/test_platform_console.py::test_console_imports_no_writer, tests/test_platform_console.py]
 
@@ -436,6 +437,15 @@ changes:
     items: [read_tool]
     together: [platform_mcp/tools.py, platform_mcp/server.py, tests/test_platform_mcp.py]
     enforced_by: [tests/test_platform_mcp.py::test_server_exposes_only_read_only_tools]
+
+  - id: new_console_page
+    title: New console page or panel
+    level: L2
+    version_bump: none
+    note: "Summaries and links, never a copy of a tool: the page shows what spans services and links to the tool that owns each detail (deep links only in platform_console/links.py). Data it needs that no read tool gives is a new_read_tool first."
+    items: [console]
+    together: [platform_console/app.py, platform_console/templates/, tests/]
+    enforced_by: [tests/test_platform_console.py::test_console_imports_no_writer, tests/test_platform_console.py]
 
   - id: new_branch_write_tool
     title: New branch-write tool

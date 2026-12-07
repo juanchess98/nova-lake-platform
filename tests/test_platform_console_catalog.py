@@ -334,6 +334,40 @@ def test_asset_page_shows_the_contract_and_links_to_every_tool():
     assert ">Catalog</a>" in body  # breadcrumb back to the catalog
 
 
+class BranchRead(FakeRead):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.refs = []
+
+    def list_branches(self):
+        return {"default_branch": "main", "branches": [{"name": "main"}, {"name": "run-a1b2c3d4"}]}
+
+    def get_rejections(self, entity, ref="main", samples=5):
+        self.refs.append(ref)
+        return super().get_rejections(entity, ref=ref, samples=samples)
+
+
+def test_rejected_rows_can_be_read_on_a_kept_run_branch():
+    read = BranchRead()
+    body = client(read).get("/datasets/quarantine.orders", params={"ref": "run-a1b2c3d4"}).text
+    assert 'hx-get="/panels/datasets/quarantine.orders/rejections?ref=run-a1b2c3d4"' in body
+    assert "Rejected rows on" in body and 'href="/datasets/quarantine.orders#rejections"' in body
+    panel = client(read).get("/panels/datasets/silver.orders/rejections", params={"ref": "run-a1b2c3d4"}).text
+    assert read.refs == ["run-a1b2c3d4"]
+    assert 'href="/datasets/quarantine.orders?ref=run-a1b2c3d4#rejections"' in panel
+    assert 'hx-get="/panels/datasets/quarantine.orders/rejections"' in client(read).get("/datasets/quarantine.orders").text
+
+
+def test_a_ref_must_be_an_existing_branch():
+    read = BranchRead()
+    page = client(read).get("/datasets/quarantine.orders", params={"ref": "run-ffffffff"})
+    assert page.status_code == 404 and "run-ffffffff is not a Nessie branch." in page.text
+    panel = client(read).get("/panels/datasets/quarantine.orders/rejections", params={"ref": "x'; --"})
+    assert panel.status_code == 404 and read.refs == []
+    # Without Nessie, only main can be asked for.
+    assert client().get("/datasets/quarantine.orders", params={"ref": "run-a1b2c3d4"}).status_code == 404
+
+
 def test_gold_asset_page_has_no_rejections_panel():
     body = client().get("/datasets/novalake.gold.daily_revenue").text
     assert "Grain" in body and "/rejections" not in body
@@ -379,7 +413,7 @@ def test_lineage_panel_links_neighbors_to_their_pages():
     ("checks", "get_asset_checks", "Dagster"),
     ("main", "run_quality_check", "DuckDB on main"),
     ("lineage", "get_lineage", "Marquez"),
-    ("rejections", "get_rejections", "DuckDB on main"),
+    ("rejections", "get_rejections", "DuckDB"),
 ])
 def test_each_asset_panel_fails_on_its_own_and_names_its_service(panel, tool, source):
     c = client(FakeRead(fail={tool}))

@@ -15,7 +15,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from core.config import GATEWAY_DOMAIN
+from core.config import DEFAULT_BRANCH, GATEWAY_DOMAIN
 from platform_console import catalog, governance, health, home, links, metrics, operations
 from platform_console.read_tier import ReadTier
 
@@ -121,14 +121,30 @@ def create_app(
         except catalog.UnknownTable:
             return None
 
+    def branch_names() -> List[str]:
+        """Nessie's branches, main first. Without Nessie, only main can be asked for."""
+        try:
+            names = [branch["name"] for branch in read.list_branches()["branches"]]
+        except Exception:  # noqa: BLE001
+            names = []
+        return sorted(set(names) | {DEFAULT_BRANCH}, key=lambda name: (name != DEFAULT_BRANCH, name))
+
+    def requested_ref(request: Request) -> Optional[str]:
+        """The ``ref`` parameter when it names an existing branch (main by default), else None."""
+        ref = request.query_params.get("ref", "") or DEFAULT_BRANCH
+        return ref if ref == DEFAULT_BRANCH or ref in branch_names() else None
+
     def asset_page(request: Request) -> Response:
         asset = find_asset(request)
         if asset is None:
             table = request.path_params["table"]
             return not_found_page(request, f"{table} is not a table in the data contract.")
+        ref = requested_ref(request)
+        if ref is None:
+            return not_found_page(request, f"{request.query_params['ref']} is not a Nessie branch.")
         return page(
             request, "asset.html", "catalog", [("Catalog", "/catalog"), (asset.table, None)], asset=asset,
-            layer_name=catalog.LAYER_NAMES.get(asset.layer, asset.layer),
+            layer_name=catalog.LAYER_NAMES.get(asset.layer, asset.layer), ref=ref,
         )
 
     def runs_page(request: Request) -> Response:
@@ -172,10 +188,7 @@ def create_app(
     def ingestion_page(request: Request) -> Response:
         ref = request.query_params.get("ref", "main") or "main"
         crumbs = [("Ingestion", None)]
-        try:
-            names = sorted((branch["name"] for branch in read.list_branches()["branches"]), key=lambda n: (n != "main", n))
-        except Exception:  # noqa: BLE001 - without Nessie, only main can be asked for
-            names = ["main"]
+        names = branch_names()
         if ref not in names:
             return not_found_page(request, f"{ref} is not a Nessie branch.")
         try:
@@ -262,18 +275,22 @@ def create_app(
         summary = home.summarize_run(status) if status else None
         return panel(request, "panels/run.html", run=summary, sources=sources)
 
-    def asset_panel(template: str, source: str, build: Callable[[catalog.Asset], Dict[str, Any]]) -> Callable:
-        """A panel of a data asset page: the table must be in the contract; a failing service fails only it."""
+    def asset_panel(template: str, source: str, build: Callable[[catalog.Asset, str], Dict[str, Any]]) -> Callable:
+        """A panel of a data asset page: the table must be in the contract, and a ``ref`` an existing branch;
+        a failing service fails only it."""
 
         def endpoint(request: Request) -> Response:
             asset = find_asset(request)
             if asset is None:
                 return PlainTextResponse("Not a table in the data contract", status_code=404)
+            ref = requested_ref(request)
+            if ref is None:
+                return PlainTextResponse("Not a Nessie branch", status_code=404)
             try:
-                context = build(asset)
+                context = build(asset, ref)
             except Exception as error:  # noqa: BLE001
                 return panel_error(request, source, error)
-            return panel(request, template, asset=asset, **context)
+            return panel(request, template, asset=asset, ref=ref, **context)
 
         return endpoint
 
@@ -281,18 +298,18 @@ def create_app(
         return set(catalog.table_index(read.list_datasets()))
 
     checks_panel = asset_panel(
-        "panels/asset_checks.html", "Dagster", lambda asset: {"checks": catalog.latest_checks(read, asset)}
+        "panels/asset_checks.html", "Dagster", lambda asset, _ref: {"checks": catalog.latest_checks(read, asset)}
     )
     main_panel = asset_panel(
-        "panels/asset_main.html", "DuckDB on main", lambda asset: {"main": catalog.on_main(read, asset)}
+        "panels/asset_main.html", "DuckDB on main", lambda asset, _ref: {"main": catalog.on_main(read, asset)}
     )
     lineage_panel = asset_panel(
         "panels/asset_lineage.html", "Marquez",
-        lambda asset: {"neighbors": catalog.lineage(read, asset, known_tables())},
+        lambda asset, _ref: {"neighbors": catalog.lineage(read, asset, known_tables())},
     )
     rejections_panel = asset_panel(
-        "panels/asset_rejections.html", "DuckDB on main",
-        lambda asset: {"rejections": catalog.rejections(read, asset)},
+        "panels/asset_rejections.html", "DuckDB",
+        lambda asset, ref: {"rejections": catalog.rejections(read, asset, ref)},
     )
 
     def metric_query_panel(request: Request) -> Response:
