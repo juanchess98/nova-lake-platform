@@ -1186,3 +1186,127 @@ Changes to the decision:
 - **Starlette instead of FastAPI.** Starlette, uvicorn, and Jinja2 are already in the platform image and in the host's dev requirements (through `mcp` and `dagster`). FastAPI is not. Its additions are request validation and OpenAPI, which matter for a JSON API, not for server-rendered pages. The console uses Starlette directly, and FastAPI is not added. Tests use Starlette's test client, which needs `httpx` in the dev requirements and the image.
 - **Spark's reverse proxy is on** (`spark.ui.reverseProxy`), and the gateway has no route for the worker.
 - **The gateway image is pinned** (`caddy:2.11.9`), like every other service.
+
+## ADR-024: Environments, Feature Branches, and Actions from the Console
+
+- Status: Proposed
+- Date: 2026-12-07
+- Becomes Accepted after the spike of Module 11 phase 6 (see "Open Questions"), with the results recorded in an addendum.
+- Amends ADR-013 (write-audit-publish publishes into an environment, not only into `main`), ADR-020 (worktree code may publish into its own feature branch), and ADR-023 (the console gets a closed set of actions).
+
+### Context
+
+After Module 11 the platform has one environment. Every run forks `run-<id>` from `main`, and the `catalog/main` asset merges it into `main` when every blocking check passed. Everything else reads `main`:
+
+- Cube and Superset, by construction (`semantic/cube.js` attaches the catalog root, so DuckDB reads the default branch);
+- the console, the governed measures (`query_metric`), and Marquez, whose namespace has no branch;
+- the code: Dagster loads `orchestration.definitions` from the project checkout mounted at `/opt/novalake`, whatever branch it is on.
+
+Two kinds of branch already exist, but nothing pairs them:
+
+| Branch | Versions | Today |
+| --- | --- | --- |
+| Git | code: jobs, contract, cubes, dashboards, checks, framework | `main`, feature branches on the host, agent worktrees `agent/<id>` (ADR-020) |
+| Nessie | data: the state of every Iceberg table at once | `main`, and `run-*` branches that live one run (or until diagnosed) |
+
+So a change can be tested only in two ways: against `main` data through an evaluation run that never publishes (agents), or by publishing it. There is no place where a change lives for days, accumulates its own data, and is reviewed before it reaches the data people use. Commercial platforms solve this with environments and deployment pipelines: Microsoft Fabric with Git integration and deployment pipelines (dev, test, prod), Databricks with Git folders and asset bundles per target, Snowflake with zero-copy clones per environment.
+
+The console (ADR-023) is read-only. It shows a failed check and links to the tool that owns it, but a person still leaves it to create a branch, run the pipeline, or open a pull request. The user's direction for phase 6 is a platform where people work end to end: choose an environment, create a feature, run it, and promote it, from one place, with confirmation.
+
+How each component relates to a branch today, and what an environment needs from it:
+
+| Component | Today | With environments |
+| --- | --- | --- |
+| Postgres `ops`, Debezium, Kafka | no branches: the one operational source | nothing changes: CDC offsets and the Silver watermark are table properties on the Nessie branch (ADR-019), so each environment consumes the same topics with its own offsets |
+| Nessie | `main` and `run-*` | long-lived `dev` and `uat`, and feature branches |
+| MinIO | files; Nessie branches share the files they did not rewrite | nothing changes |
+| Spark jobs | read and write `NOVALAKE_CATALOG_REF` | nothing changes |
+| Dagster | no notion of a branch; runs publish into `main`; the asset view shows the latest materialization from any run | runs name a target environment; publish merges into that environment; the code a run executes comes from that environment's git branch |
+| Marquez | one namespace, `novalake` | one namespace per environment |
+| DuckDB, MCP read tools | take a `ref`, except `query_metric` | the environment is a `ref` |
+| Cube, Superset | `main` only | Cube per environment (preview outside `main`); Superset stays on `main` |
+| Console | reads `main`, and repository files from the checkout | a global environment selector, and actions |
+| CI | runs on pull requests and on pushes to `main` | runs on pull requests into `dev`, `uat`, and `main` |
+
+### Decision
+
+Introduce **environments**: named pairs of a git branch (code) and a Nessie branch (data), with promotion between them. Give the console a closed set of **actions**, each confirmed by the person and executed as a recorded Dagster run.
+
+- **Environments.**
+  - Three long-lived environments: `dev`, `uat`, and `main` (production). `main` keeps its name: every reader, document, and rule that says `main` stays true.
+  - An environment is defined as data, in `governance/environments.yaml`: its name, git branch, Nessie branch, which environment it is promoted from, whether it has a schedule, and the lineage namespace. `core/config.py` loads it. The definition also names the repository (this one), so a second repository can be added later without a new model (see "Not in scope").
+  - `dev` and `uat` are forked from `main` once (zero-copy in Nessie) and then live on their own.
+  - **Each environment owns its data.** Its data is written only by its own runs, from the same sources, with its own CDC offsets. Write-audit-publish stays as it is, inside the environment: a run forks `run-<id>` from the environment's Nessie branch, runs the environment's code, and the publish asset merges into that environment only if every blocking check passed.
+  - Only `main` has the daily schedule. `dev` and `uat` run on demand.
+- **Feature branches.**
+  - A feature is created from an environment (usually `dev`): a git branch `feature/<name>` in a platform-managed worktree, and a Nessie branch for its data, forked from the environment's.
+  - A feature runs its own code on its own data. It never merges data into an environment. When it is done, its code goes to the environment through a pull request; its worktree and Nessie branch are then deleted.
+  - Agent workspaces (ADR-020) become features owned by an agent. Their rule is relaxed, not removed: worktree code may publish into its own feature branch, and never into `dev`, `uat`, or `main`.
+- **Promotion moves code, not data.**
+  - `dev` to `uat`, and `uat` to `main`, by a git pull request between the environments' branches. The pull request is the record of the change and keeps CI, `check_contract.py`, and human review.
+  - After the merge, the target environment runs the pipeline with the promoted code, and publishes only if every blocking check and the semantic reconciliation pass. Production data is produced only by code that reached `main`.
+  - A promotion can be opened only when the source environment's latest run, at the commit being promoted, passed.
+  - Nobody merges into `main` by hand, and no action merges a git branch: merging stays a human act on the pull request.
+- **Every component follows the environment.**
+  - Dagster: runs carry the tag `novalake/env`. The publish asset merges into the run's environment. The code a run executes comes from the environment's worktree, through the mechanism agent workspaces already use (`code_root_for`). The console filters runs and checks by environment.
+  - Marquez: one lineage namespace per environment (`novalake` for `main`, `novalake-dev`, `novalake-uat`, `novalake-<feature>`), from `NOVALAKE_LINEAGE_NAMESPACE`.
+  - MCP read tools: every tool that reads data takes the environment as its `ref`. `query_metric` takes it too, and labels answers outside `main` as previews. Business numbers that agents report still come from `main` only.
+  - Cube: one data source per environment, selected by the request's security context. Superset stays on `main`.
+- **Console actions: an `operate` tier.**
+  - A closed list, each with a confirmation page that says exactly what will change:
+    1. create a feature from an environment;
+    2. run the pipeline in an environment or a feature;
+    3. open a promotion pull request (`feature` to `dev`, `dev` to `uat`, `uat` to `main`);
+    4. delete a feature (worktree, git branch once merged, Nessie branch);
+    5. delete a `run-*` branch whose failure was diagnosed;
+    6. resume the CDC connector.
+  - Each action runs as a Dagster job (`novalake_ops`), with the person's request as its config. Dagster's run history is the audit log: who asked, what, when, and the result. The console never changes state in its own process.
+  - The operate tier lives in `platform_console/operate.py`, separate from `ReadTier`. Pages still read only through `ReadTier`.
+  - The MCP server keeps only read tools. Agents get no operate tier: their changes stay in workspaces (ADR-020).
+- **Development from the console.**
+  - "Edit" links open the file that owns a detail (a job, the contract, a cube, a check) in the person's editor, at the line, in the worktree of the selected environment or feature. The files that change together come from `governance/framework.yaml`. Links use `vscode://`, so the editor stays the person's own; an editor served behind the gateway (code-server) is not part of this decision.
+  - A SQL page runs one read-only `SELECT` through the `query` read tool, on the selected environment.
+- **Framework (ADR-021).**
+  - New item type `environments` (`governance/environments.yaml`): L4. Adding, removing, or changing an environment is a change of the platform's architecture.
+  - New change type `new_console_action`: L4. A new action changes what people can do to the platform.
+  - Promotion into `main` is L3 at least: it changes the published data. The pull request into `main` carries the level of its highest change, as today.
+- **Not in scope:**
+  - A second repository. The environment definition names the repository, so it can be added later, for example to separate data products from the platform.
+  - Promoting data between environments (Nessie merges between `dev`, `uat`, and `main`).
+  - Authentication and roles. Actions are confirmed but not authorized: the platform stays local and single-user. Remote use needs authentication first.
+  - Dashboards per environment in Superset.
+  - An editor inside the console.
+
+### Open Questions (the spike settles them before acceptance)
+
+1. **Cube on a branch.** `semantic/cube.js` attaches the catalog root because DuckDB 1.5 appends the prefix from Nessie's config and reads only the default branch, while `core/duck.py` attaches `<catalog>/<ref>`. Can Cube's DuckDB read `dev` and `uat`? Can one Cube instance serve several environments (`driverFactory` and `contextToAppId`), or does each environment need its own instance?
+2. **Branch names.** Nessie allows `feature/x`, but the Iceberg REST prefix is part of a URL path. Do Spark, DuckDB, and Cube read a Nessie branch with a slash? If not, Nessie branches are `feature-<name>` while git keeps `feature/<name>`.
+3. **Dagster per environment.** Run tags only, or asset partitions per environment, so the asset view shows each environment's state? Do asset checks support partitions in Dagster 1.13? And how does a feature's code add an asset that the loaded definitions do not have?
+4. **Where worktrees live, and who writes them.** Agent workspaces are created on the host and mounted read-only (ADR-020), and the Dagster images have no git. Environment and feature worktrees need git in a container with a writable directory, or a small service on the host. Editor links need the host path of each worktree.
+5. **Pull requests from the platform.** Opening a pull request needs the GitHub CLI and a token in the container that runs actions, or a host service. Without a remote, does the action show the command instead?
+6. **Storage.** Three environments that rebuild their tables: measure the MinIO footprint and decide whether Nessie and Iceberg garbage collection is needed.
+7. **CDC for an environment that rarely runs.** Compacted topics keep the latest record per key, but tombstones expire. Can an environment that has not run for weeks lose deletes? Decide its retention rule or a full reload.
+
+### Alternatives Considered
+
+- **Promote data with Nessie merges (`dev` into `uat` into `main`).** Cheap and exact, but `main` changes every day from CDC, so merges from a branch that forked days ago conflict on the same tables. Production data would also come from runs of code that never reached `main`.
+- **One stack per environment** (three Docker Compose projects, or separate catalogs and buckets). Full isolation, but three times the services on one machine, and no zero-copy fork of the data.
+- **Namespaces per environment** (`novalake.dev_silver`, as dbt targets do). Changes the published namespaces (`bronze|silver|gold`), copies the data, and loses atomic, multi-table commits per environment.
+- **lakeFS.** Git-like branches over object storage. NovaLake already has them at the catalog level with Nessie.
+- **Dagster+ branch deployments.** Environments per pull request, but a hosted, paid product.
+- **Actions executed by the console process.** Simpler, but with no record. Dagster runs give the audit log, retries, and logs for free.
+- **Rename `main` to `prod`.** Clearer for some people, but it changes every reader, rule, and document that says `main`, and Nessie's default branch.
+- **An editor in the console** (code-server or Monaco). One more service to secure and maintain, and it duplicates the person's own editor.
+
+### Consequences
+
+- Positive:
+  - A change lives in its own environment or feature, with its own data, for as long as it needs, before it reaches production. That is the development practice the platform was missing.
+  - Production data is produced only by code that went through pull requests into `main`, with CI, contract checks, and review.
+  - People work end to end in one place: choose an environment, create a feature, run it, see its checks and data, and open its promotion, with confirmation and a record in Dagster.
+  - Agent workspaces and human features become one concept.
+- Negative:
+  - Several copies of the data: each environment rebuilds its own. Storage grows, and garbage collection may be needed.
+  - Every component must follow the environment (Dagster, Marquez, Cube, the MCP tools, the console). A component that keeps reading `main` shows wrong facts for an environment.
+  - The console stops being read-only by construction: its actions are a new attack surface, acceptable only while the platform is local and single-user.
+  - More moving parts per change: a feature, a pull request, a run per environment.
