@@ -48,6 +48,11 @@ To diagnose a run: get_run_status first (step errors, failed and warning checks,
 the evidence with describe_dataset, inspect_source_file (CSV runs), get_ingestion_status (CDC runs),
 get_rejections, run_quality_check, get_lineage, and query (DuckDB, one SELECT, on main or the run's branch).
 
+Business questions (revenue, orders, average order value, payment success, delivery rates): list_metrics,
+then query_metric. They answer with the governed measures of the semantic layer (Cube), defined once,
+reconciled with the Gold data products, and read from main only. Do not recompute a KPI with query: an
+aggregate written by hand can count what the measure excludes (for example orders that are not completed).
+
 Before changing anything (a file, the contract, a check), ask get_change_policy who decides it and what must
 change with it. A change above your level (a contract change, a new technology, a published schema) is
 reported to a human, not made.
@@ -151,6 +156,30 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         level allows. Ask before acting; report a change above your level instead of making it."""
         return platform.get_change_policy(target)
 
+    def list_metrics() -> Dict[str, Any]:
+        """The governed business measures (for example orders.revenue, orders.avg_order_value,
+        payments.payment_success_rate, shipments.delivery_rate) with description, owner, and version; the
+        dimensions to group and filter them by, per cube; the joins between cubes; the flat views for BI tools
+        (sales, product_sales, ...); and the time granularities and filter operators query_metric accepts."""
+        return platform.list_metrics()
+
+    def query_metric(
+        measures: List[str],
+        dimensions: Optional[List[str]] = None,
+        filters: Optional[List[Dict[str, Any]]] = None,
+        time_range: Optional[Dict[str, Any]] = None,
+        order: Optional[Dict[str, str]] = None,
+        limit: int = 100,
+    ) -> Dict[str, Any]:
+        """Answer a business question with governed measures, on main (published data). Members are names from
+        list_metrics, such as "orders.revenue" or "customers.country" (a measure can be grouped by the
+        dimensions of the cubes its cube joins). filters: [{"member": "orders.currency", "operator": "equals",
+        "values": ["USD"]}]. time_range: {"dimension": "orders.order_date", "date_range": ["2025-01-01",
+        "2025-12-31"], "granularity": "month"} (date_range and granularity optional). order: {"orders.revenue":
+        "desc"}. limit: at most 1000 rows; "truncated" says whether more rows exist. Revenue measures count
+        completed orders only, in each order's currency: group or filter by currency before adding amounts."""
+        return platform.query_metric(measures, dimensions or [], filters or [], time_range, order, limit)
+
     for tool in (
         list_datasets,
         describe_dataset,
@@ -165,6 +194,8 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         inspect_source_file,
         get_ingestion_status,
         get_change_policy,
+        list_metrics,
+        query_metric,
     ):
         server.add_tool(_safe(tool), name=tool.__name__, annotations=READ_ONLY, meta={"novalake/tier": PERMISSION_TIER})
     return server

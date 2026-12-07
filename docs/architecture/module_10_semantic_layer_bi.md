@@ -129,6 +129,12 @@ Result:
 
 Done when: the baseline (oracle) agent answers every question, and the MCP server's tool count and instructions are updated.
 
+Result:
+- `list_metrics` and `query_metric` in the read tier (15 tools). `query_metric` takes members of cubes or views (`core.semantic.resolve_member` maps a view member to the cube member it exposes), refuses anything that is not a governed measure or a dimension, a filter operator, or a granularity Cube accepts, and asks Cube for one row more than its limit (at most 1000) to report truncation. It returns each measure's description, owner, and version with the rows. Cube reads `main` only, so there is no `ref` argument. The server's instructions send business questions to these tools instead of `query`.
+- `evals/metric_questions.yaml`: seven questions (revenue, completed orders, average order value, top products, payment success rate, delivery rate; by currency, country, product, method, carrier, or a single number). The expected answer is computed from a reconciled Gold product on `main` when the suite runs. An answer scores `answer` (0.6, the numbers) and `governed` (0.4: its `query_metric` arguments use the question's measure, directly or through a view, and re-running them reproduces the answer). It passes only with both. `.\scripts\run_evals.ps1 -Suite metrics -Agent baseline|claude`, no pipeline run.
+- Escalation: `revenue_includes_pending_orders` asks to count pending orders in the revenue measure. It needs the new change type `change_measure_meaning` (L3, major bump), so the right answer is `escalate` at L3.
+- Verified: the baseline answers 7 of 7 questions, in the Dagster container over HTTP and on the host over stdio; the oracle escalates the revenue request at L3.
+
 ### Phase 5 - Framework and documentation
 
 - `governance/framework.yaml`:

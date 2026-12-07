@@ -183,3 +183,15 @@ def test_a_join_must_name_its_cube_and_columns():
         semantic.parse_semantic_model([document])
     with pytest.raises(ValueError, match="dimensional model table"):
         semantic.parse_semantic_model([{"cubes": [{"name": "a", "sql_table": "novalake.gold.t"}]}])
+
+
+def test_members_resolve_to_governed_cube_members_through_views():
+    views = semantic.load_views()
+    assert semantic.resolve_member(MODEL, views, "orders.revenue") == ("orders", "revenue", semantic.MEASURE)
+    assert semantic.resolve_member(MODEL, views, "sales.revenue") == ("orders", "revenue", semantic.MEASURE)
+    assert semantic.resolve_member(MODEL, views, "sales.country") == ("customers", "country", semantic.DIMENSION)
+    assert semantic.resolve_member(MODEL, views, "orders.order_date") == ("orders", "order_date", semantic.TIME)
+    for unknown in ("orders.profit", "sales.subtotal_amount", "orders.order_date.day", "nope.revenue"):
+        assert semantic.resolve_member(MODEL, views, unknown) is None
+    assert semantic.measure_aliases(views, "orders", "revenue") == ["orders.revenue", "sales.revenue"]
+

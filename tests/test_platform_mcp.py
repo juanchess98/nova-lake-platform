@@ -99,13 +99,26 @@ def fake_query(sql, ref="main", limit=100):
     return QueryResult(["count"], [[3]], False)
 
 
-def make_tools(responses=None, nessie=None, query=fake_query, cdc_probe=None):
+class FakeCube:
+    """Cube's REST API: records each query and answers with the given rows."""
+
+    def __init__(self, rows=None):
+        self.rows = rows if rows is not None else [{"orders.currency": "USD", "orders.revenue": "7017181.98"}]
+        self.queries = []
+
+    def load(self, query, strict=True):
+        self.queries.append(query)
+        return self.rows[: query["limit"]]
+
+
+def make_tools(responses=None, nessie=None, query=fake_query, cdc_probe=None, cube=None):
     return PlatformTools(
         dagster=DagsterClient("http://dagster/graphql", opener=graphql_opener(list(responses or []))),
         marquez=MarquezClient("http://marquez", opener=lambda request: FakeResponse(b"{}")),
         nessie=nessie or FakeNessie(),
         query_runner=query,
         cdc_probe=cdc_probe,
+        cube=cube or FakeCube(),
     )
 
 
@@ -196,6 +209,67 @@ def test_contract_types_map_to_duckdb_types():
     assert duckdb_type("decimal(23,2)") == "DECIMAL(23,2)"
 
 
+def test_list_metrics_serves_the_governed_measures_and_where_to_group_them():
+    metrics = make_tools().list_metrics()
+    measures = {measure["name"]: measure for measure in metrics["measures"]}
+    revenue = measures["orders.revenue"]
+    assert revenue["owner"] and revenue["version"] and "completed" in revenue["description"]
+    assert "sales.revenue" in revenue["also_in_views"]
+    assert "customers" in metrics["joins"]["orders"]
+    assert {"name": "customers.country", "type": "string"} in metrics["dimensions"]["customers"]
+
+
+def test_query_metric_builds_a_cube_query_on_main_and_returns_numbers():
+    cube = FakeCube()
+    result = make_tools(cube=cube).query_metric(
+        ["orders.revenue"],
+        ["orders.currency"],
+        filters=[{"member": "customers.country", "operator": "equals", "values": "CL"}],
+        time_range={"dimension": "orders.order_date", "date_range": ["2025-01-01", "2025-12-31"], "granularity": "month"},
+        order={"orders.revenue": "desc"},
+        limit=10,
+    )
+    assert cube.queries == [{
+        "measures": ["orders.revenue"],
+        "dimensions": ["orders.currency"],
+        "timeDimensions": [{"dimension": "orders.order_date", "dateRange": ["2025-01-01", "2025-12-31"], "granularity": "month"}],
+        "filters": [{"member": "customers.country", "operator": "equals", "values": ["CL"]}],
+        "order": {"orders.revenue": "desc"},
+        "limit": 11,  # one more row than asked: tells a complete answer from a truncated one
+    }]
+    assert result["ref"] == "main" and result["query"]["limit"] == 10
+    assert result["rows"] == [{"orders.currency": "USD", "orders.revenue": 7017181.98}]
+    assert result["truncated"] is False
+    assert result["measures"]["orders.revenue"]["owner"] == "team:novalake-platform"
+
+
+def test_query_metric_resolves_view_members_to_their_governed_measure():
+    result = make_tools(cube=FakeCube(rows=[{"sales.revenue": "10"}, {"sales.revenue": "5"}])).query_metric(
+        ["sales.revenue"], limit=1
+    )
+    assert result["measures"]["sales.revenue"]["measure"] == "orders.revenue"
+    assert result["rows"] == [{"sales.revenue": 10}] and result["truncated"] is True
+
+
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        ({"measures": []}, "at least one measure"),
+        ({"measures": ["orders.total_amount"]}, "not a measure"),  # a column, not a governed measure
+        ({"measures": ["orders.revenue"], "dimensions": ["orders.revenue"]}, "not a dimension"),
+        ({"measures": ["orders.revenue"], "time_range": {"dimension": "orders.currency"}}, "not a time dimension"),
+        ({"measures": ["orders.revenue"], "filters": [{"member": "orders.currency", "operator": "like"}]}, "operator"),
+        ({"measures": ["orders.revenue"], "order": {"orders.currency": "desc"}}, "order"),
+        ({"measures": ["orders.revenue"], "limit": 5000}, "limit"),
+    ],
+)
+def test_query_metric_refuses_what_is_not_governed_or_not_valid(arguments, message):
+    cube = FakeCube()
+    with pytest.raises(ValueError, match=message):
+        make_tools(cube=cube).query_metric(**arguments)
+    assert cube.queries == []
+
+
 def test_unknown_tables_and_entities_are_refused():
     tools = make_tools()
     with pytest.raises(ValueError, match="Unknown table"):
@@ -276,7 +350,7 @@ def test_server_exposes_only_read_only_tools():
     assert {tool.name for tool in tools} == {
         "list_datasets", "describe_dataset", "list_runs", "get_run_status", "get_asset_checks", "list_branches",
         "get_lineage", "query", "run_quality_check", "get_rejections", "inspect_source_file", "get_ingestion_status",
-        "get_change_policy",
+        "get_change_policy", "list_metrics", "query_metric",
     }
     for tool in tools:
         assert tool.annotations.read_only_hint is True and tool.annotations.destructive_hint is False
@@ -376,7 +450,7 @@ def test_eval_preflight_lists_the_tools_over_http():
     deadline = time.monotonic() + 20
     while True:
         try:
-            assert check_mcp_server(endpoint, timeout=2) == ("novalake", 13)
+            assert check_mcp_server(endpoint, timeout=2) == ("novalake", 15)
             break
         except Exception:
             if time.monotonic() > deadline:
@@ -391,7 +465,7 @@ def test_eval_preflight_lists_the_tools_over_stdio():
 
     # The same command shape the host uses inside docker exec: the server module over stdio.
     endpoint = MCPEndpoint(command=(sys.executable, "-m", "platform_mcp.server"))
-    assert check_mcp_server(endpoint, timeout=60) == ("novalake", 13)
+    assert check_mcp_server(endpoint, timeout=60) == ("novalake", 15)
 
 
 def test_claude_code_config_matches_the_eval_command():

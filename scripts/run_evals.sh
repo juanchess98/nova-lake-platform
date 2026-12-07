@@ -4,6 +4,8 @@
 # baseline: rule-based agent (no LLM), runs in the Dagster container.
 # claude: Claude Code in headless mode, runs on this machine (needs the claude CLI; uses your plan).
 #   The CLI is "claude" on PATH, or the executable in NOVALAKE_CLAUDE_BIN.
+# NOVALAKE_EVAL_SUITE=metrics runs the business questions of Module 10 instead (evals/metric_questions.yaml,
+#   no pipeline run; the second argument lists question ids).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -18,9 +20,21 @@ if [ ! -f .env ]; then
   exit 1
 fi
 
-args=(-m evals.run --agent "$agent" --scenarios "$scenarios")
+suite="${NOVALAKE_EVAL_SUITE:-diagnosis}"
+case "$suite" in
+  diagnosis)
+    args=(-m evals.run --agent "$agent" --scenarios "$scenarios")
+    [ "$keep" = "--keep" ] && args+=(--keep)
+    ;;
+  metrics)
+    args=(-m evals.metric_run --agent "$agent" --questions "$scenarios")
+    ;;
+  *)
+    echo "Unknown suite: $suite (use diagnosis or metrics)" >&2
+    exit 2
+    ;;
+esac
 [ -n "$model" ] && args+=(--model "$model")
-[ "$keep" = "--keep" ] && args+=(--keep)
 
 case "$agent" in
   baseline)

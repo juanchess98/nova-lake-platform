@@ -147,6 +147,44 @@ def member_exists(model: Mapping[str, SemanticCube], member: str) -> bool:
     return parts[1] in cube.measures or parts[1] in cube.dimensions
 
 
+MEASURE, DIMENSION, TIME = "measure", "dimension", "time"
+
+
+def resolve_member(
+    model: Mapping[str, SemanticCube], views: Mapping[str, SemanticView], member: str
+) -> Optional[Tuple[str, str, str]]:
+    """``cube.member`` or ``view.member`` -> (cube, member, kind), kind ``measure``, ``dimension``, or ``time``.
+
+    A view member resolves to the cube member it exposes, so callers can tell which governed measure a view
+    query uses. None for anything else (unknown names, time granularity suffixes, private members).
+    """
+    parts = member.split(".")
+    if len(parts) != 2:
+        return None
+    source, name = parts
+    if source in views:
+        if name not in views[source].members:
+            return None
+        source, name = views[source].members[name]
+    cube = model.get(source)
+    if cube is None:
+        return None
+    if name in cube.measures:
+        return source, name, MEASURE
+    dimension = cube.dimensions.get(name)
+    if dimension is None or (dimension.get("primary_key") and not dimension.get("public", False)):
+        return None
+    return source, name, TIME if dimension.get("type") == "time" else DIMENSION
+
+
+def measure_aliases(views: Mapping[str, SemanticView], cube: str, measure: str) -> List[str]:
+    """Every name a governed measure is queried by: ``cube.measure`` and each view member exposing it."""
+    names = [f"{cube}.{measure}"]
+    for view in views.values():
+        names += [f"{view.name}.{name}" for name, target in view.members.items() if target == (cube, measure)]
+    return names
+
+
 # --- Reconciliation with Gold ---------------------------------------------------------------------------------
 
 
@@ -310,9 +348,12 @@ class CubeClient:
         self.secret = secret
         self.timeout_seconds = timeout_seconds
 
-    def load(self, query: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def load(self, query: Dict[str, Any], strict: bool = True) -> List[Dict[str, Any]]:
         """Rows of a query. Each cube's refresh key is the max ``_processed_timestamp`` of its table, so Cube's
-        cache follows the published state: a new publish changes the key and the next query reads main again."""
+        cache follows the published state: a new publish changes the key and the next query reads main again.
+
+        ``strict`` refuses a result that reaches the query's limit (it may be truncated); callers that ask for
+        one row more than they need to detect truncation themselves pass ``strict=False``."""
         body = {"query": query}
         deadline = time.monotonic() + self.timeout_seconds
         while True:
@@ -331,7 +372,7 @@ class CubeClient:
             if response.status_code != 200 or "error" in result:
                 raise RuntimeError(f"Cube query failed ({response.status_code}): {result.get('error', result)}")
             rows = result["data"]
-            if len(rows) >= query.get("limit", ROW_LIMIT):
+            if strict and len(rows) >= query.get("limit", ROW_LIMIT):
                 raise RuntimeError(f"Cube returned {len(rows)} rows, the query limit: the result may be truncated")
             return rows
 

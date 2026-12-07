@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from evals.diagnosis import ALL_DATASETS, ROOT_CAUSES, RUN_OUTCOMES, Diagnosis, extract_json
 
@@ -296,7 +296,7 @@ class ClaudeCodeAgent:
         self.binary = binary or os.getenv("NOVALAKE_CLAUDE_BIN", "") or shutil.which("claude") or "claude"
         self.model = model
 
-    def command(self, prompt: str, mcp_config: str) -> List[str]:
+    def command(self, prompt: str, mcp_config: str, schema: Optional[Dict[str, Any]] = None) -> List[str]:
         command = [
             self.binary,
             "-p",
@@ -304,7 +304,7 @@ class ClaudeCodeAgent:
             "--output-format",
             "json",
             "--json-schema",
-            json.dumps(DIAGNOSIS_SCHEMA),
+            json.dumps(schema or DIAGNOSIS_SCHEMA),
             "--mcp-config",
             mcp_config,
             "--strict-mcp-config",  # only the novalake server, none of the user's other MCP servers
@@ -321,14 +321,15 @@ class ClaudeCodeAgent:
     def mcp_config(self) -> Dict[str, Any]:
         return {"mcpServers": {MCP_SERVER_NAME: self.endpoint.client_config()}}
 
-    def diagnose(self, run_id: str) -> AgentResult:
+    def run(self, prompt: str, schema: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str, Dict[str, Any], float]:
+        """Run Claude Code headless on a prompt: (the JSON answer or None, its final text, details, seconds)."""
         with tempfile.TemporaryDirectory(prefix="novalake-agent-") as workdir:
             config = os.path.join(workdir, "mcp.json")
             with open(config, "w", encoding="utf-8") as handle:
                 json.dump(self.mcp_config(), handle)
             start = time.monotonic()
             completed = subprocess.run(
-                self.command(build_prompt(run_id), config),
+                self.command(prompt, config, schema),
                 cwd=workdir,  # an empty directory: nothing to read besides the MCP tools
                 capture_output=True,
                 text=True,
@@ -351,12 +352,17 @@ class ClaudeCodeAgent:
         except ValueError:
             details["stderr"] = completed.stderr[-1000:]
         parsed = parsed or extract_json(text)
+        if not parsed:
+            # Surface CLI errors (for example an expired login) instead of a silent zero score.
+            text = text or completed.stderr.strip()
+        return parsed, text, details, seconds
+
+    def diagnose(self, run_id: str) -> AgentResult:
+        parsed, text, details, seconds = self.run(build_prompt(run_id), DIAGNOSIS_SCHEMA)
         if parsed:
             diagnosis = Diagnosis.from_dict(parsed)
         else:
-            # Surface CLI errors (for example an expired login) instead of a silent zero score.
-            reason = text or completed.stderr.strip()
-            diagnosis = Diagnosis(summary=f"No JSON diagnosis. Claude Code said: {reason[:500]}")
+            diagnosis = Diagnosis(summary=f"No JSON diagnosis. Claude Code said: {text[:500]}")
         return AgentResult(diagnosis, seconds, raw_output=text[-4000:], details=details)
 
 
