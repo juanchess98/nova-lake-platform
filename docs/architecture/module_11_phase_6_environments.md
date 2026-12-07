@@ -1,0 +1,139 @@
+# Module 11 Phase 6 - Environments, Feature Branches, and Actions from the Console (Plan)
+
+Status: planned. Rationale and alternatives: ADR-024 in `docs/decisions.md` (proposed; accepted after the spike in phase 6.0).
+
+Module 11 gave people one address and a read-only console. Phase 6 turns the console into a place to work end to end:
+
+- **environments** (`dev`, `uat`, `main`) that pair a git branch (code) with a Nessie branch (data);
+- **feature branches** created from an environment, with their own code and data;
+- **promotion** of code from `dev` to `uat` to `main` through pull requests, after which each environment rebuilds its own data;
+- **actions** in the console, each confirmed by the person and recorded as a Dagster run;
+- a **visual pass** on the console: charts, a run timeline, a lineage graph, live runs.
+
+```
+                 git (code)                           Nessie (data)
+feature/x ──PR──► dev ──PR──► uat ──PR──► main        feature-x   dev   uat   main
+    │              │           │           │              ▲        ▲     ▲      ▲
+    │              │           │           │              │ fork   │     │      │
+    └── worktree ──┴── worktree┴── worktree┘              │        │     │      │
+          │              │           │                    │        │     │      │
+          ▼              ▼           ▼                    │        │     │      │
+     Dagster run ─► run-<id> forked from the environment's branch ─► checks ─► publish into it
+                    (tag novalake/env; code from the environment's worktree)
+
+Each environment owns its data: written only by its own runs, with its own CDC offsets.
+Promotion moves code (a pull request); the target environment then rebuilds and publishes.
+```
+
+## What Changes
+
+| Area | Module 11 | Phase 6 |
+| --- | --- | --- |
+| Where a change lives before production | an evaluation run that never publishes, or nowhere | a feature, then `dev`, then `uat`, each with its own data |
+| What a run publishes into | `main` | the environment named by `novalake/env` |
+| Which code a run executes | the project checkout | the worktree of the run's environment or feature |
+| How a change reaches production | a pull request into `main`, then the next scheduled run | pull requests `feature` to `dev` to `uat` to `main`, with a run in each environment that must pass |
+| What the console shows | `main` | the environment chosen in the sidebar, on every page |
+| What a person can do from the console | read, and follow links | read, and six confirmed actions recorded in Dagster |
+| Lineage | one namespace | one namespace per environment |
+| Measures | `main` | `main`, and previews in `dev`, `uat`, and features |
+
+## Environments
+
+`governance/environments.yaml` defines them:
+
+| Environment | Git branch | Nessie branch | Promoted from | Schedule | Lineage namespace |
+| --- | --- | --- | --- | --- | --- |
+| `main` (production) | `main` | `main` | `uat` | daily | `novalake` |
+| `uat` | `uat` | `uat` | `dev` | on demand | `novalake-uat` |
+| `dev` | `dev` | `dev` | features | on demand | `novalake-dev` |
+| feature | `feature/<name>` | `feature-<name>` (or `feature/<name>`, see the spike) | none | on demand | `novalake-feature-<name>` |
+
+Rules:
+
+- A run forks `run-<id>` from its environment's Nessie branch and publishes into it only if every blocking check passed (write-audit-publish, unchanged).
+- Data never moves between environments. Promotion moves code; the target environment rebuilds.
+- A promotion pull request can be opened only when the source environment's latest run, at the commit being promoted, passed.
+- Features never publish into `dev`, `uat`, or `main`. Agent workspaces are features owned by an agent.
+
+## Console Actions
+
+| Action | What it changes | Recorded as |
+| --- | --- | --- |
+| Create a feature | a git branch and worktree, and a Nessie branch forked from the environment | a `novalake_ops` run |
+| Run the pipeline | a `run-<id>` branch, and the environment's data if every blocking check passes | a `novalake_pipeline` run tagged `novalake/env` |
+| Open a promotion pull request | a pull request between the environments' git branches | a `novalake_ops` run, and the pull request |
+| Delete a feature | its worktree, its git branch once merged, and its Nessie branch | a `novalake_ops` run |
+| Delete a diagnosed run branch | one `run-*` Nessie branch | a `novalake_ops` run |
+| Resume the CDC connector | the Debezium connector's state | a `novalake_ops` run |
+
+Every action has a confirmation page that says exactly what will change, and a result page that links to its run. The console never changes state in its own process, and pages still read only through `ReadTier`.
+
+## Phases
+
+### Phase 6.0 - Spike (decides ADR-024)
+
+Answer the open questions of ADR-024 on the running stack, and record the results in an addendum:
+
+1. Cube's DuckDB on a branch other than `main`, and one Cube instance for several environments.
+2. Nessie branch names with a slash, through Spark, DuckDB, and Cube.
+3. Dagster: run tags or partitions per environment; partitioned asset checks in Dagster 1.13; assets that only a feature's code defines.
+4. Where worktrees live and who writes them (git in a container, or a host service), and the host paths for editor links.
+5. Opening a pull request from the platform (GitHub CLI and token), and the fallback without a remote.
+6. MinIO footprint of three environments, and whether garbage collection is needed.
+7. CDC deletes for an environment that has not run for weeks.
+
+### Phase 6.1 - Environments
+
+- `governance/environments.yaml`, loaded by `core/config.py`; `dev` and `uat` created from `main`.
+- Dagster: the `novalake/env` tag, the publish asset merging into the run's environment, the code root per environment, and one lineage namespace per environment.
+- MCP read tools: the environment as `ref` everywhere, `query_metric` included (previews outside `main`).
+- Cube per environment, as the spike decides.
+- Console: a global environment selector (sidebar and `?env=`), and every page reading the chosen environment, with the environment always visible.
+- CI on pull requests into `dev`, `uat`, and `main`; `check_contract.py` against the target branch.
+
+### Phase 6.2 - Actions and features
+
+- `platform_console/operate.py` and the `novalake_ops` Dagster job, with the six actions, their confirmation and result pages.
+- The features page: each feature with its branch, its runs and checks, its diff against its environment, and its promotion state.
+- Agent workspaces listed as features owned by an agent.
+
+### Phase 6.3 - Development from the console
+
+- "Edit" links into the person's editor (`vscode://`), at the file and line that own a detail, in the chosen environment's worktree, with the files that change together from `governance/framework.yaml`.
+- A SQL page: one read-only `SELECT` through the `query` read tool on the chosen environment.
+
+### Phase 6.4 - Visual pass
+
+With the `frontend-design` and `dataviz` skills, and a design review of the rendered pages on phone and desktop:
+
+- charts where the console shows only numbers: a measure by period, row counts and freshness over time, run durations (read tools that return history come first);
+- a run as a timeline of its steps by layer;
+- a lineage graph one step up and down on the data asset page;
+- runs that update while they run (htmx polling or server-sent events);
+- a command palette (Ctrl+K) and a dark theme.
+
+### Phase 6.5 - Framework and documentation
+
+- Item type `environments` (L4) and change type `new_console_action` (L4) in `governance/framework.yaml`; `docs/framework.md` regenerated.
+- `CLAUDE.md`: environments, features, and promotion replace "only the `catalog/main` asset merges into `main`".
+- `docs/evolution.md`, the Module 11 architecture document, and the D2 diagrams.
+
+## Definition of Done
+
+A scripted demo through the console, without ports:
+
+1. Choose `dev`, create the feature `feature/x`, and open the job it changes in the editor from its data asset page.
+2. Change the job, run the pipeline on the feature, and follow its checks and data in the console.
+3. Open the promotion pull request into `dev`; after the merge, run `dev`, then promote to `uat` and to `main`, each environment publishing only after its run passed.
+4. Show that `main` data changed only after the `main` run, and that Marquez, Cube, and the console show each environment's own state.
+5. Every action of the demo appears in Dagster as a recorded run.
+
+ADR-024 accepted, and the CI tests pass.
+
+## Risks
+
+- **A component that keeps reading `main`** shows the wrong environment's facts. Mitigation: a test lists every read path and requires an environment, and the console always shows which environment a page reads.
+- **Storage growth**: each environment rebuilds its tables. Mitigation: measured in the spike; garbage collection if needed.
+- **Actions on an unauthenticated console**: acceptable only while the platform is local and single-user. Remote use needs authentication first.
+- **Scope**: phase 6 is as large as a module. Phases 6.1 and 6.2 deliver the development practice; phases 6.3 and 6.4 can ship separately.

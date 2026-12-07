@@ -205,6 +205,18 @@ People get one address and one place to answer the questions that span the platf
 
 Status: completed. Phase 0 was the spike, phase 1 the gateway, the design system, and the home page, phase 2 the catalog and data asset pages, phase 3 the runs, branches, and ingestion pages, phase 4 the metrics and governance pages, and phase 5 the framework and documentation. See `docs/architecture/module_11_platform_console.md` and ADR-023.
 
+#### Phase 6 - Environments, Feature Branches, and Actions from the Console
+
+- environments `dev`, `uat`, and `main`, each a git branch (code) paired with a Nessie branch (data), and each owning its data
+- feature branches created from an environment, with their own code and data; agent workspaces become features owned by an agent
+- promotion of code from `dev` to `uat` to `main` through pull requests; each environment rebuilds and publishes only after its run passed
+- a closed set of console actions, confirmed by the person and recorded as Dagster runs; edit links into the person's editor; a read-only SQL page
+- a visual pass on the console: charts, a run timeline, a lineage graph, live runs
+
+Outcome: people develop end to end from the console, and a change reaches production data only through its environments.
+
+Status: planned; ADR-024 is proposed and becomes accepted after the spike (phase 6.0). See `docs/architecture/module_11_phase_6_environments.md`.
+
 ### Module 12 - Streaming Analytics (Optional)
 
 #### Scope
