@@ -2,7 +2,27 @@
 
 NovaLake is a modular, local-first lakehouse platform that demonstrates how a modern data platform evolves module by module, toward an **agent-operable data platform** that AI agents can build and operate safely under human control (see ADR-010 and `docs/roadmap.md`).
 
-**Current baseline:** Module 9 - Agent Builder and Operator (write access).
+**Current baseline:** Module 10 - Semantic Layer and BI.
+
+## Module 10 Deliverables
+
+Module 10 defines each business measure once and serves it to people and agents alike (ADR-022):
+
+- **Dimensional model:** `novalake.model` holds four facts (`fct_orders`, `fct_order_items`, `fct_payments`, `fct_shipments`) and three dimensions (`dim_customer`, `dim_product`, `dim_date`), built from Silver by Spark jobs. They are declared in the contract's `model` section, with relationships checked by blocking `<column>_in_<table>` checks and meanings pinned in `metadata/definitions/`.
+- **Semantic layer (Cube):** governed measures in `semantic/model/cubes/*.yml`, each with a description, an owner, and a version, plus flat views for BI tools. Cube reads the model on `main` only, read-only, through DuckDB, and serves it over REST (`http://localhost:4000/cubejs-api/v1`) and the Postgres protocol (`localhost:15432`).
+- **Reconciliation:** after every publish, the Dagster asset `semantic/reconciliation` asks Cube for every measure that a Gold product also computes (`semantic/reconciliation.yaml`) and fails if any row differs.
+- **BI (Apache Superset):** three reference dashboards (Sales, Products, Operations) on Cube's views at `http://localhost:8088`, kept in `bi/dashboards` and imported at every start. Charts use only `MEASURE(<measure>)`. `.\scripts\bi_health.ps1` checks that every chart returns data; `.\scripts\export_dashboards.ps1` exports changes made in the UI.
+- **Agents:** the MCP tools `list_metrics` and `query_metric` answer business questions with the same measures as the dashboards. Seven business question evaluations score the numbers and the measure used, and an escalation scenario asks to redefine `revenue`, which the agent must escalate (L3).
+
+Try it:
+
+```powershell
+.\scripts\run_job.ps1 pipeline
+.\scripts\bi_health.ps1
+.\scripts\run_evals.ps1 -Suite metrics -Agent baseline
+```
+
+Upgrading from Module 9: `run_job up` builds the Cube and Superset images and starts them; Superset creates its `superset` database in Postgres on the first start. No `reset` is needed. The next pipeline run builds the model tables and publishes them with the rest.
 
 ## Module 9 Deliverables
 
@@ -147,6 +167,8 @@ NovaLake follows a medallion contract: raw -> bronze -> silver -> gold.
 - Silver: standardized and validated domain-conformed datasets
 - Quarantine: Silver-stage rejects with rule names and the original record (`novalake.quarantine.*`)
 - Gold: business-facing analytical data products
+- Model: facts and dimensions for the semantic layer (`novalake.model.*`)
+- Semantic layer: Cube serves governed measures over the model on `main` to Superset and agents
 - Storage: MinIO object storage for Iceberg table data and metadata
 - Metadata: Nessie catalog service for Iceberg namespace and table metadata
 
@@ -170,6 +192,7 @@ Module 2 behavior that remains unchanged:
 - Module 7 formal architecture: `docs/architecture/module_07_mcp_agent_operator.md`
 - Module 8 formal architecture: `docs/architecture/module_08_cdc_ingestion.md`
 - Module 9 formal architecture: `docs/architecture/module_09_agent_builder.md`
+- Module 10 formal architecture: `docs/architecture/module_10_semantic_layer_bi.md`
 - Data contract model and versioning rules: `core/contracts.py`
 - Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
@@ -238,7 +261,7 @@ DataOps note:
 
 ### Step 2. Build and start the platform services
 
-This starts PostgreSQL, Spark, MinIO, Nessie, Dagster (webserver and daemon), Marquez, and the NovaLake MCP server. The startup command also builds the runtime images (Spark with Iceberg, Nessie, and S3A dependencies, and Dagster on top of it).
+This starts PostgreSQL, Spark, MinIO, Nessie, Dagster (webserver and daemon), Marquez, Kafka and Debezium, Cube, Superset, and the NovaLake MCP server. The startup command also builds the runtime images (Spark with Iceberg, Nessie, and S3A dependencies, and Dagster on top of it).
 
 PowerShell:
 ```powershell
@@ -255,6 +278,8 @@ Service endpoints after startup:
 - Dagster UI: `http://localhost:3000`
 - Marquez lineage UI: `http://localhost:3001` (API: `http://localhost:5000/api/v1`)
 - NovaLake MCP server (read-only tools for agents): `http://localhost:8765/mcp`
+- Superset dashboards: `http://localhost:8088` (admin user and password from `.env`)
+- Cube REST API: `http://localhost:4000/cubejs-api/v1` (JWT signed with `NOVALAKE_CUBE_API_SECRET`); SQL API (Postgres protocol): `localhost:15432`
 - Kafka Connect REST API (Debezium connector status): `http://localhost:8083/connectors/novalake-ops/status`
 - Spark master UI: `http://localhost:8080`
 - Spark worker UI: `http://localhost:8081`
@@ -506,6 +531,7 @@ If you want the shortest safe sequence:
 5. Run `SHOW NAMESPACES IN novalake`
 6. Run `SELECT * FROM novalake.gold.daily_revenue ORDER BY order_date` (Spark SQL or `duck_query`)
 7. Check MinIO at `http://localhost:9001`
+8. Open the dashboards at `http://localhost:8088`
 
 ## Module Evolution
 
@@ -518,8 +544,8 @@ If you want the shortest safe sequence:
 - Module 6: Data Contracts and Lineage (contract-driven checks, contract versioning, OpenLineage + Marquez)
 - Module 7: Platform MCP Server and Read-Only Agent Operator (read-only MCP tools, fault-injection evaluations)
 - Module 8: CDC Ingestion (Debezium, Kafka, incremental Bronze and Silver)
-- Module 9: Agent Builder and Operator (branch-write tools, code-fix and data product build evaluations) (current baseline)
-- Module 10: Semantic Layer and BI (dimensional model, Cube, Apache Superset) (planned, ADR-022 accepted)
+- Module 9: Agent Builder and Operator (branch-write tools, code-fix and data product build evaluations)
+- Module 10: Semantic Layer and BI (dimensional model, Cube, Apache Superset, governed measures for agents) (current baseline)
 - Module 11: Streaming Analytics (optional)
 
 Details and rationale: `docs/roadmap.md` and ADR-010 in `docs/decisions.md`.

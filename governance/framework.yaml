@@ -375,6 +375,24 @@ changes:
     together: [semantic/model/cubes/<table>.yml, semantic/reconciliation.yaml]
     enforced_by: [tests/test_semantic_model.py, orchestration/assets.py::semantic_reconciliation]
 
+  - id: new_measure
+    title: New governed measure (semantic layer)
+    level: L3
+    version_bump: none
+    note: The data owner defines what it counts; it starts at version 1.0.0. If a Gold product computes it too, it is reconciled with that product.
+    items: [semantic_model]
+    together: [semantic/model/cubes/<table>.yml, semantic/reconciliation.yaml, tests/test_semantic_model.py]
+    enforced_by: [tests/test_semantic_model.py, orchestration/assets.py::semantic_reconciliation]
+
+  - id: new_dashboard
+    title: New or changed reference dashboard
+    level: L2
+    version_bump: none
+    note: Built in Superset on Cube's views, then exported (scripts/export_dashboards) and reviewed as a diff. A metric the views lack is a new_measure first.
+    items: [bi_content]
+    together: [bi/dashboards/, semantic/model/views/bi.yml]
+    enforced_by: [tests/test_bi_dashboards.py, scripts/bi_health.ps1]
+
   - id: new_table_check
     title: New table check
     level: L2
