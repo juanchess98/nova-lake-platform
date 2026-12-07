@@ -1,0 +1,119 @@
+{%- from "_macros.html" import state, external -%}
+
+{%- macro layer_fact(layer) -%}
+  {%- if layer.failed_steps %}{{ layer.failed_steps }} {{ "step" if layer.failed_steps == 1 else "steps" }} failed
+  {%- elif layer.failed_checks %}{{ layer.failed_checks | length }} blocking {{ "check" if layer.failed_checks | length == 1 else "checks" }} failed
+  {%- elif layer.warning_checks %}{{ layer.tables_written }} {{ "table" if layer.tables_written == 1 else "tables" }} written, {{ layer.warning_checks | length }} {{ "warning" if layer.warning_checks | length == 1 else "warnings" }}
+  {%- elif layer.tables_written %}{{ layer.tables_written }} {{ "table" if layer.tables_written == 1 else "tables" }} written
+  {%- else %}Nothing written in this run{% endif -%}
+{%- endmacro -%}
+
+{%- macro layer_state(layer) -%}
+  {%- if layer.state == "failed" %}{{ state("failed", "Failed") }}
+  {%- elif layer.state == "warning" %}{{ state("warning", "Needs attention") }}
+  {%- elif layer.state == "ok" %}{{ state("ok", "Passed") }}
+  {%- else %}{{ state("idle", "Not run") }}{% endif -%}
+{%- endmacro -%}
+
+{%- if not run %}
+<h1 class="headline">No pipeline run yet.</h1>
+<p class="lede">
+  Start one with <code>run_job pipeline</code>, or from <a href="{{ links.tool('dagster') }}">Dagster{{ external() }}</a>.
+  The first run loads every table and publishes them to main.
+</p>
+{%- else %}
+<h1 class="headline">{{ run.headline }}</h1>
+<p class="lede">
+  {{ run.detail }}
+  <a href="{{ run.dagster_url }}">Open the run in Dagster{{ external() }}</a>
+</p>
+
+{%- set layers = run.layers | list %}
+<ol class="column" aria-label="The last run, layer by layer, from the sources to main">
+  <li class="stratum stratum-sources">
+    <div class="stratum-name">Sources <span class="stratum-role">Postgres changes through Debezium</span></div>
+    <div class="stratum-fact">
+      {%- if sources.connector_state == "RUNNING" %}
+        Connector running{% if sources.lag_events is not none %}, {{ sources.lag_events }} {{ "event" if sources.lag_events == 1 else "events" }} waiting for the next run{% endif %}
+      {%- else %}
+        Connector {{ sources.connector_state | lower }}{% if sources.error %}: {{ sources.error }}{% endif %}
+      {%- endif %}
+    </div>
+    <div class="stratum-state">
+      {%- if sources.state == "failed" %}{{ state("failed", "Not capturing") }}
+      {%- elif sources.state == "warning" %}{{ state("warning", "Behind") }}
+      {%- else %}{{ state("ok", "Up to date") }}{% endif -%}
+    </div>
+  </li>
+
+  {%- for layer in layers if layer.key in ("bronze", "silver") %}
+  <li class="stratum stratum-{{ layer.key }}">
+    <div class="stratum-name">{{ layer.name }} <span class="stratum-role">{{ layer.role }}</span></div>
+    <div class="stratum-fact">{{ layer_fact(layer) }}</div>
+    <div class="stratum-state">{{ layer_state(layer) }}</div>
+  </li>
+  {%- endfor %}
+
+  <li class="stratum-pair">
+    {%- for layer in layers if layer.key in ("gold", "model") %}
+    <div class="stratum stratum-{{ layer.key }}">
+      <div class="stratum-name">{{ layer.name }} <span class="stratum-role">{{ layer.role }}</span></div>
+      <div class="stratum-fact">{{ layer_fact(layer) }}</div>
+      <div class="stratum-state">{{ layer_state(layer) }}</div>
+    </div>
+    {%- endfor %}
+  </li>
+
+  <li class="stratum stratum-main {% if not run.published %}stratum-main-held{% endif %}">
+    <div class="stratum-name">main <span class="stratum-role">What dashboards, agents, and DuckDB read</span></div>
+    <div class="stratum-fact">
+      {%- if run.running %}Waiting for the run to finish
+      {%- elif run.published %}Published by this run{% if run.reconciled %}, measures match Gold{% elif run.reconciled is false %}, measures do not match Gold{% endif %}
+      {%- else %}Unchanged: this run kept its own branch{% endif %}
+      <a href="{{ links.nessie_commits('main') }}">Commits{{ external() }}</a>
+    </div>
+    <div class="stratum-state">
+      {%- if run.running %}{{ state("idle", "Running") }}
+      {%- elif run.published and run.reconciled is false %}{{ state("warning", "Published") }}
+      {%- elif run.published %}{{ state("ok", "Published") }}
+      {%- else %}{{ state("failed", "Not published") }}{% endif -%}
+    </div>
+  </li>
+</ol>
+
+{%- set attention = run.failed_checks + run.warning_checks %}
+{%- if attention %}
+<section class="attention" aria-labelledby="attention-heading">
+  <h2 id="attention-heading">Checks that need attention</h2>
+  <table class="checks">
+    <thead>
+      <tr><th scope="col">Table</th><th scope="col">Check</th><th scope="col">Effect</th><th scope="col"><span class="visually-hidden">Links</span></th></tr>
+    </thead>
+    <tbody>
+      {%- for check in attention %}
+      <tr>
+        <td class="id">{{ check.table }}</td>
+        <td class="id">{{ check.name }}</td>
+        <td>{% if check.severity == "ERROR" %}{{ state("failed", "Blocks publishing") }}{% else %}{{ state("warning", "Warning") }}{% endif %}</td>
+        <td class="row-links">
+          <a href="{{ check.dagster_url }}">Check{{ external() }}</a>
+          <a href="{{ check.lineage_url }}">Lineage{{ external() }}</a>
+        </td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+</section>
+{%- endif %}
+
+{%- if run.step_failures %}
+<section class="attention" aria-labelledby="errors-heading">
+  <h2 id="errors-heading">Steps that failed</h2>
+  <ul class="errors">
+    {%- for failure in run.step_failures %}
+    <li><span class="id">{{ failure.step }}</span> <span class="error-line">{{ failure.error.split("\n")[0] }}</span></li>
+    {%- endfor %}
+  </ul>
+</section>
+{%- endif %}
+{%- endif %}

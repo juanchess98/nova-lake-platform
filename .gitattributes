@@ -2,3 +2,6 @@
 # (for example "set: pipefail: invalid option name").
 *.sh text eol=lf
 Makefile text eol=lf
+
+# Vendored fonts and other binary assets of the console must never be converted.
+*.ttf binary

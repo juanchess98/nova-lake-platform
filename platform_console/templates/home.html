@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "_macros.html" import loading %}
+{% block content %}
+<div class="home">
+  <div class="home-run" hx-get="/panels/run" hx-trigger="load" hx-swap="innerHTML">
+    <h1 class="headline headline-waiting">Reading the last pipeline run</h1>
+    {{ loading("Asking Dagster, Nessie, and the change feed.") }}
+  </div>
+
+  <aside class="home-services" aria-labelledby="services-heading">
+    <h2 id="services-heading">Services</h2>
+    <div hx-get="/panels/services" hx-trigger="load, every 30s" hx-swap="innerHTML">
+      {{ loading("Checking every service.") }}
+    </div>
+  </aside>
+</div>
+{% endblock %}

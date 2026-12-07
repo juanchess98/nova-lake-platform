@@ -275,6 +275,7 @@ Bash:
 
 Service endpoints after startup:
 
+- NovaLake console: `http://novalake.localhost` (the home of the platform: service health, the last pipeline run, search, and every tool by name through the gateway: `dagster.`, `lineage.`, `bi.`, `storage.`, `catalog.`, `spark.`, and `lab.novalake.localhost`). `.\scripts\platform_health.ps1` checks every service and route. The direct ports below stay for scripts and CLIs.
 - Dagster UI: `http://localhost:3000`
 - Marquez lineage UI: `http://localhost:3001` (API: `http://localhost:5000/api/v1`)
 - NovaLake MCP server (read-only tools for agents): `http://localhost:8765/mcp`

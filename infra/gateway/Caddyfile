@@ -1,0 +1,57 @@
+# NovaLake gateway (Module 11, ADR-023): one name per web interface under NOVALAKE_GATEWAY_DOMAIN
+# (default novalake.localhost; browsers resolve *.localhost to the loopback). Compose publishes it on the host
+# loopback only, port NOVALAKE_GATEWAY_PORT (default 80). The routes match core.config.GATEWAY_ROUTES
+# (tests/test_platform_console.py compares them). Direct ports stay for scripts, CLIs, and evaluations.
+
+{
+	auto_https off
+	admin off
+}
+
+# A tool that is not running (JupyterLab without the lab profile, a stopped service) gets a page that says so
+# and links back to the console, instead of an empty 502.
+(tool) {
+	reverse_proxy {args[0]}
+	handle_errors 502 503 504 {
+		header Content-Type "text/html; charset=utf-8"
+		respond `<!doctype html><meta charset="utf-8"><title>{args[1]} is not reachable</title>
+<body style="font-family: system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; color: #12303a">
+<h1 style="font-weight: 600">{args[1]} is not reachable</h1>
+<p>The gateway could not reach {args[1]}. {args[2]}</p>
+<p><a href="http://{$NOVALAKE_GATEWAY_DOMAIN:novalake.localhost}:{http.request.port}/">Open the NovaLake console</a> to see which services are up.</p>
+</body>` 502
+	}
+}
+
+http://{$NOVALAKE_GATEWAY_DOMAIN:novalake.localhost} {
+	import tool console:8090 "The console" "Start the stack with run_job up."
+}
+
+http://dagster.{$NOVALAKE_GATEWAY_DOMAIN:novalake.localhost} {
+	import tool dagster-webserver:3000 Dagster "Start the stack with run_job up."
+}
+
+http://lineage.{$NOVALAKE_GATEWAY_DOMAIN:novalake.localhost} {
+	import tool marquez-web:3001 Marquez "Start the stack with run_job up."
+}
+
+http://bi.{$NOVALAKE_GATEWAY_DOMAIN:novalake.localhost} {
+	import tool superset:8088 Superset "Start the stack with run_job up."
+}
+
+http://storage.{$NOVALAKE_GATEWAY_DOMAIN:novalake.localhost} {
+	import tool minio:9001 "The MinIO console" "Start the stack with run_job up."
+}
+
+http://catalog.{$NOVALAKE_GATEWAY_DOMAIN:novalake.localhost} {
+	import tool nessie:19120 Nessie "Start the stack with run_job up."
+}
+
+# Spark's reverse proxy (spark.ui.reverseProxy) serves each worker at /proxy/<worker id> on this name.
+http://spark.{$NOVALAKE_GATEWAY_DOMAIN:novalake.localhost} {
+	import tool spark-master:8080 Spark "Start the stack with run_job up."
+}
+
+http://lab.{$NOVALAKE_GATEWAY_DOMAIN:novalake.localhost} {
+	import tool notebook-lab:8888 JupyterLab "JupyterLab runs in the lab profile: start it with scripts/run_lab."
+}
