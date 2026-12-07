@@ -988,9 +988,8 @@ Changes to the decision:
 
 ## ADR-023: A Platform Gateway and the NovaLake Console
 
-- Status: Proposed
+- Status: Accepted (2026-12-06, after the Module 11 spike; see "Addendum: Spike Results")
 - Date: 2026-12-06
-- Becomes Accepted after the Module 11 spike (see "Open Questions"), with the results recorded in an addendum.
 
 ### Context
 
@@ -1124,3 +1123,66 @@ The console is built on the same read tools as the MCP server.
   - Two new services (the gateway and the console) and a web application to maintain: templates, styles, and deep links that can break when a tool is upgraded.
   - The console's pages are only as fast as the slowest service they call.
   - Direct ports and gateway names coexist, so there are two ways to reach each tool.
+
+### Addendum: Spike Results (Module 11, Phase 0)
+
+Date: 2026-12-06. The spike ran a throwaway gateway on the running stack: `caddy:2` (Caddy 2.11.9) on the Compose network, published on `127.0.0.1:80`, with one route per subdomain. The browser was Chromium (the Claude desktop app's built-in browser). Nothing was committed except this addendum.
+
+1. **Every interface works on its subdomain, with no change except Spark.**
+
+   | Interface | Route | Checked | Result |
+   | --- | --- | --- | --- |
+   | Dagster | `dagster.` -> `dagster-webserver:3000` | asset catalog, a run, an asset's checks, GraphQL, the live-update websocket (`graphql-ws` returns `connection_ack`) | works |
+   | Marquez web | `lineage.` -> `marquez-web:3001` | dashboard, dataset and job lineage graphs; its API calls go through its own server, on the same name | works |
+   | Superset | `bi.` -> `superset:8088` | login, redirects (they keep the host), a dashboard by slug with every chart loading from Cube | works |
+   | MinIO console | `storage.` -> `minio:9001` | login, object browser down to a table's folder | works |
+   | Nessie | `catalog.` -> `nessie:19120` | tree, a table, commit history | works |
+   | JupyterLab | `lab.` -> `notebook-lab:8888` | the lab UI; a temporary kernel answered `kernel_info_request` over its websocket, then was deleted | works |
+   | Spark master | `spark.` -> `spark-master:8080` | the master UI | works; the worker link does not (below) |
+
+   - **Spark.** The master UI links each worker by its container IP (`http://172.19.0.11:8081`), which the host cannot reach. Spark's reverse proxy fixes it: with `spark.ui.reverseProxy=true` and `spark.ui.reverseProxyUrl=http://spark.novalake.localhost` (in `SPARK_MASTER_OPTS` and `SPARK_WORKER_OPTS`), the master serves each worker at `/proxy/<worker id>`, and the worker page loads through the gateway. So the worker needs no route of its own. The spike set the options with a temporary Compose override, then restored the services.
+   - Superset logs a failed service worker registration (`/static/service-worker.js`). It returns 404 on the direct port too, so this is Superset's, not the gateway's.
+   - No interface needs a path prefix, a rewrite, or a header change.
+2. **The gateway port: 80 is free on this Windows host.** Nothing listens on 80, and HTTP.sys has no URL reservation for it. Port 80 stays the default (`NOVALAKE_GATEWAY_PORT`). A host where 80 is taken sets another port, and the console's names then carry it (`http://novalake.localhost:8000`).
+3. **Deep link formats**, confirmed on the pinned versions:
+
+   | Target | URL | Note |
+   | --- | --- | --- |
+   | Dagster asset | `dagster./assets/<layer>/<table>` (`?view=checks`, `?view=lineage`, `?view=events`) | the asset key is the table identifier without `novalake.` |
+   | Dagster run | `dagster./runs/<run id>` | |
+   | Marquez dataset lineage | `lineage./lineage/dataset/novalake/<layer>.<table>` | the namespace is required: the dataset list opens on `default` |
+   | Marquez job lineage | `lineage./lineage/job/novalake/<job name>` | job names are `novalake_pipeline.<step>` |
+   | Superset dashboard | `bi./superset/dashboard/<slug>/` | slugs `novalake-sales`, `novalake-products`, `novalake-operations` |
+   | MinIO table folder | `storage./browser/<bucket>/<url-encoded prefix>` | the folder has a UUID suffix (`gold/daily_revenue_<uuid>/`), so the console reads it from the table's metadata location in the catalog |
+   | Nessie | `catalog./tree/<branch>/<namespace>`, `catalog./content/<branch>/<namespace>/<table>`, `catalog./commits/<branch>/` | works for any branch name |
+   | Spark worker | `spark./proxy/<worker id>` | with the reverse proxy on |
+
+4. **Latency: small, with no cache needed.** The spike timed the read-tier calls of the home and asset pages from the `mcp` container (same image and network as the console), each three times. The table shows medians in seconds, idle, and the range over three moments of a pipeline run (the Dagster webserver at 230% to 670% CPU). The worst single sample was 0.84 s, for `run_quality_check`.
+
+   | Call | Page | Idle | During a run |
+   | --- | --- | --- | --- |
+   | health of 8 services (parallel) | home | 0.014 | 0.025-0.042 |
+   | `list_runs(10)` | home | 0.006 | 0.012-0.014 |
+   | `get_run_status` | home | 0.086 | 0.058-0.098 |
+   | `get_ingestion_status` | home | 0.188 | 0.221-0.270 |
+   | `list_datasets`, `describe_dataset` | catalog, asset | < 0.001 | < 0.001 |
+   | `get_asset_checks` | asset | 0.088 | 0.091-0.278 |
+   | `get_lineage` | asset | 0.070 | 0.087-0.148 |
+   | `run_quality_check` | asset | 0.318 | 0.655-0.766 |
+   | `query` (10-row sample) | asset | 0.079 | 0.184-0.208 |
+   | `list_branches` | branches | 0.003 | 0.008-0.018 |
+   | `list_metrics` | metrics | 0.008 | 0.012-0.022 |
+   | `query_metric(orders.revenue)` | metrics | 0.012 | 0.026-0.033 |
+
+   A page that calls its tools in parallel loads in under a second even during a run. Panels still load separately (htmx), so one slow or down service only delays its own panel. `run_quality_check` is the slowest call (it reads the table with DuckDB): the asset page loads it last.
+5. **Licenses**, from the projects' own license files:
+   - Caddy: Apache 2.0.
+   - Starlette: BSD-3-Clause. Jinja2: BSD-3-Clause. httpx (tests only): BSD-3-Clause.
+   - htmx: Zero-Clause BSD. Two lines are maintained (2.0.x and 4.0.x); phase 1 pins one and vendors it.
+   - FastAPI: MIT. Not adopted (below).
+6. **Footprint.** The gateway uses 18 MiB idle, and its image is 92 MB.
+
+Changes to the decision:
+- **Starlette instead of FastAPI.** Starlette, uvicorn, and Jinja2 are already in the platform image and in the host's dev requirements (through `mcp` and `dagster`). FastAPI is not. Its additions are request validation and OpenAPI, which matter for a JSON API, not for server-rendered pages. The console uses Starlette directly, and FastAPI is not added. Tests use Starlette's test client, which needs `httpx` in the dev requirements and the image.
+- **Spark's reverse proxy is on** (`spark.ui.reverseProxy`), and the gateway has no route for the worker.
+- **The gateway image is pinned** (`caddy:2.11.9`), like every other service.

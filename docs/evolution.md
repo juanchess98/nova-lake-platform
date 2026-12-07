@@ -228,7 +228,7 @@ flowchart LR
 
 | Module | Builds on | Adds |
 | --- | --- | --- |
-| 11. Platform gateway and console (planned, ADR-023) | MCP read tier (7), contract (6), semantic layer and dashboards (10) | One address for every tool, and a read-only console with a page per data asset that links into the tool that owns each detail: what agents get from the MCP server, for people |
+| 11. Platform gateway and console (in progress, ADR-023) | MCP read tier (7), contract (6), semantic layer and dashboards (10) | One address for every tool, and a read-only console with a page per data asset that links into the tool that owns each detail: what agents get from the MCP server, for people |
 | 12. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9), semantic layer (10) | Near-real-time Gold products and measures, which agents can build and validate like batch ones |
 | Later: new products end to end | Branch-write tier (9) | Products new to the platform validated in a workspace: today a workspace run executes only the products the project declares (ADR-020) |
 

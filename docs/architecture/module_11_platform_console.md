@@ -1,6 +1,6 @@
 # Module 11 - Platform Gateway and Console (Plan)
 
-Status: planned. Rationale and alternatives: ADR-023 in `docs/decisions.md` (proposed; accepted after the spike in phase 0).
+Status: planned; the spike (phase 0) is done and ADR-023 is accepted. Rationale, alternatives, and the spike results: ADR-023 in `docs/decisions.md`.
 
 Module 11 gives people what the MCP server gives agents: one place to answer the questions that span the platform's services, and one address to reach every tool. Microsoft Fabric, Databricks, and Snowflake do this with a workspace shell around a catalog. NovaLake does it with two components:
 
@@ -10,14 +10,14 @@ Module 11 gives people what the MCP server gives agents: one place to answer the
 ```
 Browser ──► Gateway: Caddy on the host loopback (*.novalake.localhost)
               │
-              ├─ novalake.localhost ──► NovaLake Console (platform_console: FastAPI, Jinja2, htmx)
+              ├─ novalake.localhost ──► NovaLake Console (platform_console: Starlette, Jinja2, htmx)
               │                           │ in process: platform_mcp.tools.PlatformTools (read tier)
               │                           ▼
               │          contract · Dagster · Marquez · Nessie · DuckDB (main) · Kafka Connect · Cube
               │
               ├─ dagster.   ──► Dagster        ├─ bi.       ──► Superset
               ├─ lineage.   ──► Marquez web    ├─ storage.  ──► MinIO console
-              ├─ catalog.   ──► Nessie         ├─ spark.    ──► Spark master
+              ├─ catalog.   ──► Nessie         ├─ spark.    ──► Spark master (workers at /proxy/<id>)
               └─ lab.       ──► JupyterLab (profile lab)
 
 Console pages summarize what spans the services, then deep-link into the tool that owns the detail.
@@ -77,9 +77,12 @@ Answer the ADR's open questions with a throwaway Caddyfile:
 
 Done when: the answers, and the interfaces that stay on their port if any, are recorded as an addendum to ADR-023, and it is accepted or rejected.
 
+Result (2026-12-06): accepted. Every interface works on its subdomain, port 80 is free, the deep link formats are recorded, and every read call answers in under a second during a pipeline run. Changes for phase 1: Starlette instead of FastAPI (already in the image), Spark's reverse proxy for the worker UI, and the gateway image pinned to `caddy:2.11.9`. Details: the addendum to ADR-023.
+
 ### Phase 1 - Gateway, design system, and home
 
-- Compose: the `gateway` service (Caddy, `infra/gateway/Caddyfile`, loopback only) and the `console` service (`dagster` image, repository mounted read-only, like `mcp`).
+- Compose: the `gateway` service (`caddy:2.11.9`, `infra/gateway/Caddyfile`, loopback only), the `console` service (`dagster` image, repository mounted read-only, like `mcp`), and Spark's reverse proxy (`spark.ui.reverseProxy` on the master and the worker).
+- Dependencies: `httpx` for Starlette's test client, and htmx pinned and vendored.
 - `core/config.py`: the gateway names and port, with defaults in `.env.example`.
 - `platform_console/`: the application, the layout (sidebar, breadcrumb, search box), the design system, and the home page.
 - `platform_console/links.py`: deep links to every tool, with tests.

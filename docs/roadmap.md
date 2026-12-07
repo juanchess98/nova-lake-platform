@@ -203,7 +203,7 @@ Status: completed. Phase 0 was the spike, phase 1 the dimensional model, phase 2
 
 People get one address and one place to answer the questions that span the platform's services, with the same facts agents read through the MCP server.
 
-Status: planned; ADR-023 is proposed and becomes accepted after the spike (phase 0). See `docs/architecture/module_11_platform_console.md`.
+Status: in progress. The spike (phase 0) is done and ADR-023 is accepted. See `docs/architecture/module_11_platform_console.md`.
 
 ### Module 12 - Streaming Analytics (Optional)
 
