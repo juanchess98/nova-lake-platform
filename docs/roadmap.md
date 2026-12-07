@@ -190,7 +190,22 @@ Business questions are answered from governed measures, by people in dashboards 
 
 Status: completed. Phase 0 was the spike, phase 1 the dimensional model, phase 2 Cube and the reconciliation, phase 3 Superset, phase 4 the agent tools and business question evaluations, and phase 5 the framework and documentation. See `docs/architecture/module_10_semantic_layer_bi.md` and ADR-022.
 
-### Module 11 - Streaming Analytics (Optional)
+### Module 11 - Platform Gateway and Console
+
+#### Scope
+
+- a gateway (Caddy) that gives every web interface a name under `novalake.localhost` instead of a port
+- the NovaLake Console: a read-only web application, built on the MCP server's read tools, with a home page, a catalog with one page per data asset, runs, branches, ingestion, metrics, and governance
+- deep links from every console page into the tool that owns the detail (Dagster, Marquez, Superset, MinIO, Nessie)
+- a design system of its own, and new item and change types in the framework
+
+#### Outcome
+
+People get one address and one place to answer the questions that span the platform's services, with the same facts agents read through the MCP server.
+
+Status: planned; ADR-023 is proposed and becomes accepted after the spike (phase 0). See `docs/architecture/module_11_platform_console.md`.
+
+### Module 12 - Streaming Analytics (Optional)
 
 #### Scope
 

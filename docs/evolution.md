@@ -77,8 +77,8 @@ flowchart LR
 | 5. WAP & DuckDB | Can a bad run be kept away from readers? | Nessie Iceberg REST, write-audit-publish, DuckDB | `main` only receives validated data; a second engine reads it | Safe experimentation in branches; light read path for agents |
 | 6. Contracts & Lineage | Is the specification enforced, and can we trace data? | Contract format 2, schema checks, contract versioning, OpenLineage, Marquez | One enforced specification; lineage as open data | Machine-readable context for agents (Module 7) |
 | 7. MCP Server & Agent Operator | Can an agent diagnose a failed run, and how well? | MCP server with read-only tools, fault-injection evaluations, job errors in the run log | Agents operate through bounded tools; their accuracy is measured | Branch-scoped write access with human approval (Module 9) |
-| 8. CDC Ingestion | Can the lakehouse follow the operational database, and say how far behind it is? | Postgres as the source, Debezium, Kafka (KRaft), incremental Bronze `MERGE` and incremental Silver, ingestion health checks and MCP tool | Updates and deletes arrive as changes; runs process only what changed; lag is visible | Streaming analytics on the same feed (Module 11); agents that diagnose ingestion |
-| 9. Agent Builder & Operator | Can an agent change the platform safely: fix a failure, build a data product? | Agent workspaces (git worktrees), the branch-write MCP server, workspace runs that never publish, validated proposals, code-fix and product build evaluations | Agents go from diagnosis to a validated change; every proposal names the run that validated it; humans still merge | Agent-built products on the streaming feed (Module 11); measuring agents on changes, not only answers |
+| 8. CDC Ingestion | Can the lakehouse follow the operational database, and say how far behind it is? | Postgres as the source, Debezium, Kafka (KRaft), incremental Bronze `MERGE` and incremental Silver, ingestion health checks and MCP tool | Updates and deletes arrive as changes; runs process only what changed; lag is visible | Streaming analytics on the same feed (Module 12); agents that diagnose ingestion |
+| 9. Agent Builder & Operator | Can an agent change the platform safely: fix a failure, build a data product? | Agent workspaces (git worktrees), the branch-write MCP server, workspace runs that never publish, validated proposals, code-fix and product build evaluations | Agents go from diagnosis to a validated change; every proposal names the run that validated it; humans still merge | Agent-built products on the streaming feed (Module 12); measuring agents on changes, not only answers |
 | 10. Semantic Layer and BI | Do people and agents get the same number for the same business question? | Dimensional model (`novalake.model`), Cube with governed measures, reconciliation with Gold, Superset dashboards, `list_metrics` and `query_metric`, business question evaluations | Measures defined once, versioned, and owned; dashboards and agents read the same numbers, and those numbers match Gold after every publish | New questions answered by combining existing measures and dimensions, without a new job |
 
 ## The Story, Module by Module
@@ -169,7 +169,7 @@ flowchart LR
 - **Added:** Postgres `ops` as the source of record (seeded from the generator), Debezium reading its write-ahead log into one compacted Kafka topic per table, Bronze jobs that `MERGE` only new events, Silver jobs that recompute only the keys that changed, a `cdc_connector_running` check, a `get_ingestion_status` MCP tool, a change simulator, and a connector-down evaluation scenario (ADR-019).
 - **Why these tools:** Debezium reads the WAL, so it captures deletes and adds no load or columns to the source. Kafka keeps the latest event per key forever (compaction), so Bronze can always be rebuilt. Offsets stored on the run's Nessie branch keep write-audit-publish exact: an unpublished run consumes nothing.
 - **Value:** the lakehouse follows the operational database, including updates and deletes. Runs read only new events, and Silver recomputes only the affected orders and customers. Lag and connector health are visible in Dagster and to agents.
-- **Made possible:** near-real-time products on the same feed (Module 11), and agents that diagnose a stalled feed, not only broken files.
+- **Made possible:** near-real-time products on the same feed (Module 12), and agents that diagnose a stalled feed, not only broken files.
 
 ### Module 9: Agent Builder and Operator
 
@@ -228,7 +228,8 @@ flowchart LR
 
 | Module | Builds on | Adds |
 | --- | --- | --- |
-| 11. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9), semantic layer (10) | Near-real-time Gold products and measures, which agents can build and validate like batch ones |
+| 11. Platform gateway and console (planned, ADR-023) | MCP read tier (7), contract (6), semantic layer and dashboards (10) | One address for every tool, and a read-only console with a page per data asset that links into the tool that owns each detail: what agents get from the MCP server, for people |
+| 12. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9), semantic layer (10) | Near-real-time Gold products and measures, which agents can build and validate like batch ones |
 | Later: new products end to end | Branch-write tier (9) | Products new to the platform validated in a workspace: today a workspace run executes only the products the project declares (ADR-020) |
 
 ## Keeping This Document Current
