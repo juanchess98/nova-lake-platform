@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import external, state %}
+{% block content %}
+<div class="ops action">
+  <h1 class="page-title">{{ action.title }}</h1>
+  <p class="lede">{{ action.summary }}</p>
+
+  {%- if confirm %}
+  <section class="action-ledger" aria-labelledby="changes-heading">
+    <h2 id="changes-heading">What will change</h2>
+    <ol class="action-changes">
+      {%- for change in confirm.changes %}
+      <li>{{ change }}</li>
+      {%- endfor %}
+    </ol>
+    {%- if action.irreversible %}
+    <p class="action-irreversible">{{ state("failed", "Cannot be undone") }} <span>Deleted data is not recoverable.</span></p>
+    {%- endif %}
+    <p class="panel-note">The action runs in Dagster as a <span class="id">novalake_ops</span> run, which records who asked, what, and the result. The console changes nothing itself.</p>
+  </section>
+
+  {%- if failure %}
+  <div class="note note-failed" role="alert"><p><strong>The action was not requested.</strong> {{ failure }}</p></div>
+  {%- endif %}
+
+  {%- if unavailable %}
+  <div class="note note-warning" role="status"><p><strong>Actions are unavailable.</strong> {{ unavailable }}</p></div>
+  {%- else %}
+  <form class="action-confirm" action="/actions/{{ action.id }}" method="post">
+    {%- for name, value in confirm.values.items() %}
+    {%- if name in action.params %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {%- endif %}
+    {%- endfor %}
+    <button type="submit" {% if action.irreversible %}class="button-danger"{% endif %}>{{ action.title }}</button>
+    <a href="/features">Cancel</a>
+  </form>
+  {%- endif %}
+
+  {%- else %}
+  {%- if error %}
+  <div class="note note-failed" role="alert"><p><strong>This request cannot be confirmed.</strong> {{ error }}</p></div>
+  {%- endif %}
+  {%- if action.params %}
+  <form class="metric-form action-params" action="/actions/{{ action.id }}" method="get">
+    {%- for name in action.params %}
+    <div class="field">
+      <label for="param-{{ name }}">{{ name | capitalize }}</label>
+      <input id="param-{{ name }}" name="{{ name }}" value="{{ params[name] }}" required autocomplete="off">
+    </div>
+    {%- endfor %}
+    <button type="submit">Review the changes</button>
+  </form>
+  {%- endif %}
+  {%- endif %}
+</div>
+{% endblock %}

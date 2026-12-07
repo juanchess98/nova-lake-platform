@@ -28,6 +28,13 @@ from platform_mcp.readonly_sql import QueryResult, run_query
 
 RAW_DIR_TAG = "novalake/raw_dir"
 PIPELINE_JOB = "novalake_pipeline"
+EVAL_JOB_NAME = "novalake_eval"
+WORKSPACE_TAG = "novalake/workspace"
+AGENT_BRANCH_PREFIX = "agent/"
+KIND_TAG = "novalake/kind"
+OPS_KIND = "ops"
+OPS_ENVIRONMENT = "platform"
+WORKSPACE_RUN_SCAN = 50
 # Production's runs are filtered after reading (see PlatformTools._runs): read this many times more, up to a cap.
 PRODUCTION_RUN_FACTOR = 5
 RUN_SCAN_LIMIT = 200
@@ -84,8 +91,12 @@ def _number(value: Any) -> Any:
 
 
 def _run_environment(run: Dict[str, Any]) -> str:
-    """A run's environment: its partition (ADR-024). Runs from before environments ran on main."""
-    return run.get("tags", {}).get(PARTITION_TAG) or DEFAULT_BRANCH
+    """A run's environment: its partition (ADR-024). Runs from before environments ran on main. A console action
+    (job novalake_ops) runs on no environment's data: it reports the platform."""
+    tags = run.get("tags", {})
+    if tags.get(KIND_TAG) == OPS_KIND:
+        return OPS_ENVIRONMENT
+    return tags.get(PARTITION_TAG) or DEFAULT_BRANCH
 
 
 def _scalar_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
@@ -232,9 +243,17 @@ class PlatformTools:
         environments = load_environments()
         branches = {branch.name: branch.hash for branch in self.nessie.list()}
         features = sorted(name for name in branches if name.startswith(environments.feature_prefix))
+        base = environments.get(environments.features_created_from)
         entries = []
         for environment in [*environments.environments, *(environments.feature(name) for name in features)]:
             runs = self._runs(1, PIPELINE_JOB, environment.name)
+            extra: Dict[str, Any] = {}
+            if environment.is_feature:
+                # The feature's data against the environment it came from: the tables its runs changed.
+                extra = {
+                    "created_from": base.name,
+                    "changed_tables": self.nessie.changed_tables(environment.nessie_branch, target=base.nessie_branch),
+                }
             entries.append({
                 "name": environment.name,
                 "kind": environment.kind,
@@ -247,12 +266,27 @@ class PlatformTools:
                 "schedule": environment.schedule,
                 "lineage_namespace": environment.lineage_namespace,
                 "latest_run": runs[0] if runs else None,
+                **extra,
             })
         return {
             "production": environments.production().name,
             "features": {"prefix": environments.feature_prefix, "created_from": environments.features_created_from},
             "environments": entries,
+            "agent_workspaces": self._agent_workspaces(),
         }
+
+    def _agent_workspaces(self) -> List[Dict[str, Any]]:
+        """Agent workspaces (ADR-020) as features owned by an agent: each workspace that validated recently, its
+        git branch (agent/<id>), and its latest validation run (never published)."""
+        latest: Dict[str, Dict[str, Any]] = {}
+        for run in self.dagster.runs(limit=WORKSPACE_RUN_SCAN, job=EVAL_JOB_NAME):
+            workspace = run.get("tags", {}).get(WORKSPACE_TAG)
+            if workspace and workspace not in latest:
+                latest[workspace] = run
+        return [
+            {"id": workspace, "owner": "agent", "git_branch": f"{AGENT_BRANCH_PREFIX}{workspace}", "latest_run": run}
+            for workspace, run in latest.items()
+        ]
 
     # --- What happened -----------------------------------------------------------------------
 

@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% from "_macros.html" import external, run_state, state %}
+
+{#- One feature, environment, or agent workspace: its branches, latest run and checks, data diff, and promotion. -#}
+{%- macro feature_card(row) -%}
+<li class="branch feature feature-{{ row.kind }}" id="{{ row.name }}">
+  <div class="branch-head">
+    <h3 class="id">{{ row.name }}</h3>
+    {%- if row.kind == "agent" %}
+    <span class="branch-role">Owned by an agent, on git branch <span class="id">{{ row.git_branch }}</span>. Its runs validate and never publish.</span>
+    {%- elif row.kind == "feature" %}
+    <span class="branch-role">Created from <span class="id">{{ row.created_from }}</span>. Code on git branch <span class="id">{{ row.git_branch }}</span>, data on Nessie branch <span class="id">{{ row.nessie_branch or row.name }}</span>.</span>
+    {%- else %}
+    <span class="branch-role">Promoted from <span class="id">{{ row.created_from or "features" }}</span>. Code on git branch <span class="id">{{ row.git_branch }}</span>.</span>
+    {%- endif %}
+  </div>
+
+  <dl class="feature-facts">
+    <div>
+      <dt>Latest run</dt>
+      <dd>
+        {%- if row.latest_run %}
+        {{ run_state(row.latest_run.state, row.latest_run.status) }}
+        <a class="id" href="{{ row.latest_run.url }}">{{ row.latest_run.run_id[:8] }}</a>, {{ row.latest_run.started_ago }} ago
+        {%- if row.latest_run.commit %}, code at <span class="id">{{ row.latest_run.commit[:8] }}</span>{% if row.latest_run.uncommitted %} with uncommitted changes{% endif %}{% endif %}
+        {%- else %}None yet{% endif %}
+      </dd>
+    </div>
+    {%- if row.latest_run and (row.latest_run.failed_checks or row.latest_run.warning_checks) %}
+    <div>
+      <dt>Checks</dt>
+      <dd>
+        {%- for check in row.latest_run.failed_checks %}{{ state("failed", check) }} {% endfor %}
+        {%- for check in row.latest_run.warning_checks %}{{ state("warning", check) }} {% endfor %}
+      </dd>
+    </div>
+    {%- elif row.latest_run and row.latest_run.state == "ok" %}
+    <div><dt>Checks</dt><dd>{{ state("ok", "All passed") }}</dd></div>
+    {%- endif %}
+    {%- if row.kind == "feature" %}
+    <div>
+      <dt>Data against {{ row.created_from }}</dt>
+      <dd>
+        {%- if row.changed_tables %}
+        {{ row.changed_tables | length }} {{ "table differs" if row.changed_tables | length == 1 else "tables differ" }}:
+        {% for table in row.changed_tables %}<a class="id" href="/datasets/{{ table | replace('novalake.', '') }}?env={{ row.name | urlencode }}">{{ table | replace("novalake.", "") }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+        {%- else %}The same as {{ row.created_from }}: no run has published yet.{% endif %}
+      </dd>
+    </div>
+    {%- endif %}
+    {%- if row.promotion %}
+    <div>
+      <dt>Promotion into {{ row.promotion.target }}</dt>
+      <dd>{{ state(row.promotion.state, "Ready" if row.promotion.ready else "Not ready") }} {{ row.promotion.text }}</dd>
+    </div>
+    {%- endif %}
+  </dl>
+
+  <p class="check-links">
+    {%- if row.kind != "agent" %}
+    <a href="{{ row.show_url }}">Show this {{ "feature" if row.kind == "feature" else "environment" }}</a>
+    <a href="/actions/run_pipeline?env={{ row.name | urlencode }}">Run the pipeline</a>
+    {%- if row.promotion and row.promotion.ready %}<a href="/actions/open_promotion?source={{ row.name | urlencode }}">Open the promotion</a>{% endif %}
+    {%- if row.promotion and row.promotion.pulls_url %}<a href="{{ row.promotion.pulls_url }}">Its pull requests{{ external() }}</a>{% endif %}
+    {%- if row.kind == "feature" %}<a class="link-danger" href="/actions/delete_feature?name={{ row.name | urlencode }}">Delete</a>{% endif %}
+    {%- elif row.latest_run %}
+    <a href="{{ row.latest_run.url }}">Its latest validation</a>
+    {%- endif %}
+  </p>
+</li>
+{%- endmacro -%}
+
+{% block content %}
+<div class="ops features">
+  <h1 class="page-title">Features</h1>
+  <p class="lede">
+    A feature is one change with its own code and its own data: a git branch and a Nessie branch named
+    <span class="id">{{ prefix }}&lt;name&gt;</span>, created from <span class="id">{{ created_from }}</span>. It runs its own
+    pipeline and never publishes into an environment. Its code moves on through a promotion pull request, and each
+    environment then rebuilds its data with its own run.
+  </p>
+
+  {%- if error %}
+  <div class="note note-failed" role="alert"><p><strong>The platform did not answer.</strong> {{ error }}</p></div>
+  {%- else %}
+  {%- if unavailable %}
+  <div class="note note-warning" role="status"><p><strong>Actions are unavailable.</strong> {{ unavailable }}</p></div>
+  {%- endif %}
+
+  <form class="metric-form feature-new" action="/actions/create_feature" method="get">
+    <div class="field">
+      <label for="feature-name">New feature, from {{ created_from }}</label>
+      <input id="feature-name" name="name" placeholder="orders-fix" pattern="[a-z0-9][a-z0-9\-]{1,40}" required autocomplete="off"
+             title="Lowercase letters, digits, and dashes">
+    </div>
+    <button type="submit">Create a feature</button>
+  </form>
+
+  <section class="feature-group" aria-labelledby="features-heading">
+    <h2 id="features-heading">Features</h2>
+    {%- if groups.features %}
+    <ul class="branch-list">{% for row in groups.features %}{{ feature_card(row) }}{% endfor %}</ul>
+    {%- else %}
+    <p class="empty">No feature yet. Name one above to get its branch, worktree, and data.</p>
+    {%- endif %}
+  </section>
+
+  <section class="feature-group" aria-labelledby="environments-heading">
+    <h2 id="environments-heading">Environments on the way to production</h2>
+    <ul class="branch-list">{% for row in groups.environments %}{{ feature_card(row) }}{% endfor %}</ul>
+  </section>
+
+  <section class="feature-group" aria-labelledby="agents-heading">
+    <h2 id="agents-heading">Agent workspaces</h2>
+    {%- if groups.agents %}
+    <ul class="branch-list">{% for row in groups.agents %}{{ feature_card(row) }}{% endfor %}</ul>
+    {%- else %}
+    <p class="empty">No agent workspace has validated recently. Agents work in <span class="id">agent/&lt;id&gt;</span> worktrees (<code>python -m platform_agent.cli create</code>).</p>
+    {%- endif %}
+  </section>
+  {%- endif %}
+</div>
+{% endblock %}

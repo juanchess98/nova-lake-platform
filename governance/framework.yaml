@@ -167,6 +167,18 @@ item_types:
       - Regenerated with the generator, never edited by hand
     enforced_by: [tests/test_contracts.py]
 
+  - id: console_actions
+    name: Console actions (operate tier)
+    level: L4
+    owner: platform maintainers
+    source_of_truth: core/actions.py
+    paths: [core/actions.py, platform_ops/operations.py, platform_ops/definitions.py, platform_console/operate.py]
+    done:
+      - A closed list (ADR-024); each action has a confirmation page that says exactly what will change
+      - Each runs as a novalake_ops run on the host, validated again there; none merges a git or Nessie branch into an environment
+      - The console launches no other job, and agents get no operate tier
+    enforced_by: [tests/test_platform_console_actions.py, tests/test_platform_ops.py, tests/test_platform_console.py::test_console_imports_no_writer]
+
   - id: configuration
     name: Configuration
     level: L2
@@ -468,6 +480,15 @@ changes:
     items: [console]
     together: [platform_console/app.py, platform_console/templates/, tests/]
     enforced_by: [tests/test_platform_console.py::test_console_imports_no_writer, tests/test_platform_console.py]
+
+  - id: new_console_action
+    title: New console action
+    level: L4
+    version_bump: none
+    note: "An action changes what people can do to the platform from the console (ADR-024): an ADR amendment, its confirmation text, and its run in novalake_ops. Merging a git branch, or a Nessie branch between environments, is never an action."
+    items: [console_actions]
+    together: [core/actions.py, platform_ops/operations.py, platform_console/, docs/decisions.md, tests/test_platform_console_actions.py, tests/test_platform_ops.py]
+    enforced_by: [tests/test_platform_console_actions.py, tests/test_platform_ops.py]
 
   - id: new_branch_write_tool
     title: New branch-write tool

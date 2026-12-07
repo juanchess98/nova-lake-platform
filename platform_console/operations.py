@@ -18,7 +18,8 @@ from platform_console import catalog, home, links
 
 RUN_LIST_LIMIT = 30  # list_runs answers at most 50
 EVAL_JOB = "novalake_eval"
-JOBS = (("", "All jobs"), (home.PIPELINE_JOB, "Pipeline"), (EVAL_JOB, "Evaluations"))
+OPS_JOB = "novalake_ops"  # core.actions.OPS_JOB: console actions (ADR-024)
+JOBS = (("", "All jobs"), (home.PIPELINE_JOB, "Pipeline"), (EVAL_JOB, "Evaluations"), (OPS_JOB, "Actions"))
 RUN_BRANCH_PREFIX = "run-"
 RUN_ID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?$")
 FAILED_STATES = ("FAILURE", "CANCELED")
@@ -54,7 +55,7 @@ def run_state(status: str) -> str:
 
 
 def job_label(job: str) -> str:
-    return {home.PIPELINE_JOB: "Pipeline", EVAL_JOB: "Evaluation"}.get(job, job)
+    return {home.PIPELINE_JOB: "Pipeline", EVAL_JOB: "Evaluation", OPS_JOB: "Action"}.get(job, job)
 
 
 # --- Runs list ----------------------------------------------------------------------------------

@@ -1,0 +1,27 @@
+{%- from "_macros.html" import external, state -%}
+{#- Until its run ends, the result asks for itself again every few seconds and replaces itself. -#}
+<section class="action-result action-result-{{ result.state }}" aria-live="polite"
+  {%- if not result.finished %} hx-get="/panels/actions/{{ result.run_id }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+  <p class="action-status">
+    {%- if result.state == "ok" %}{{ state("ok", "Done") }}
+    {%- elif result.state == "failed" %}{{ state("failed", "Canceled" if result.status == "CANCELED" else "Not done") }}
+    {%- else %}{{ state("idle", "In progress") }}{% endif %}
+    {%- if result.target %} <span class="id">{{ result.target }}</span>{% endif %}
+  </p>
+  {%- if result.result %}
+  <p class="action-outcome">{{ result.result }}</p>
+  {%- elif not result.finished %}
+  <p class="action-outcome">The <span class="id">novalake_ops</span> run is {{ result.status | lower }}. This page updates when it ends.</p>
+  {%- endif %}
+  {%- if result.state == "failed" and result.errors and not result.result %}
+  <ul class="error-list">
+    {%- for error in result.errors %}<li><span class="error-text">{{ error }}</span></li>{% endfor %}
+  </ul>
+  {%- endif %}
+  <p class="check-links">
+    {%- if result.link %}<a href="{{ result.link }}">The pull request{{ external() }}</a>{% endif %}
+    {%- if result.launched_run %}<a href="/runs/{{ result.launched_run }}">The pipeline run it launched</a>{% endif %}
+    <a href="{{ links.dagster_run(result.run_id) }}">This action in Dagster{{ external() }}</a>
+    <a href="/features">Features</a>
+  </p>
+</section>

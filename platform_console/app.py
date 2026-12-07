@@ -7,17 +7,31 @@ functions (Starlette runs them in its thread pool) because the read tools are sy
 
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
+from core import actions
 from core.config import DEFAULT_BRANCH, GATEWAY_DOMAIN
-from core.environments import Environment
-from platform_console import catalog, environment, governance, health, home, links, metrics, operations
+from core.environments import Environment, load_environments
+from platform_console import (
+    catalog,
+    environment,
+    features,
+    governance,
+    health,
+    home,
+    links,
+    metrics,
+    operate,
+    operations,
+)
 from platform_console.read_tier import ReadTier
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -29,6 +43,7 @@ SECTIONS = (
     ("home", "Home", "/"),
     ("catalog", "Catalog", "/catalog"),
     ("runs", "Runs", "/runs"),
+    ("features", "Features", "/features"),
     ("branches", "Branches", "/branches"),
     ("ingestion", "Ingestion", "/ingestion"),
     ("metrics", "Metrics", "/metrics"),
@@ -46,12 +61,23 @@ def _service_error(error: Exception) -> str:
     return message if len(message) <= 300 else message[:300] + "…"
 
 
+def same_origin(request: Request) -> bool:
+    """Whether a form was posted from this console: an action is never requested by another site's page."""
+    origin = request.headers.get("origin")
+    if origin:
+        return urlparse(origin).netloc == request.headers.get("host", "")
+    return request.headers.get("sec-fetch-site") == "same-origin"
+
+
 def create_app(
     read: Optional[Any] = None,
     check_services: Optional[Callable[[], List[health.Status]]] = None,
+    operator: Optional[Any] = None,
 ) -> Starlette:
-    """The console. Tests pass a fake read tier and fake health checks; the service uses the real ones."""
+    """The console. Tests pass a fake read tier, fake health checks, and a fake operate tier; the service uses the
+    real ones."""
     read = read or ReadTier()
+    operator = operator or operate.OperateTier()
     check_services = check_services or health.check_services
     templates = Jinja2Templates(directory=str(PACKAGE_DIR / "templates"))
     templates.env.globals.update(links=links, tools=links.TOOLS, sections=SECTIONS, domain=GATEWAY_DOMAIN)
@@ -65,9 +91,9 @@ def create_app(
             names = []
         return sorted(set(names) | {DEFAULT_BRANCH}, key=lambda name: (name != DEFAULT_BRANCH, name))
 
-    def current_environment(request: Request) -> Environment:
+    def current_environment(request: Request, names: Optional[List[str]] = None) -> Environment:
         """The environment the person chose (ADR-024): ``?env=``, else the cookie, else production."""
-        return environment.choose(request.query_params, request.cookies, branch_names)
+        return environment.choose(request.query_params, request.cookies, (lambda: names) if names else branch_names)
 
     def remember(request: Request, response: Response, chosen: Environment) -> Response:
         """A page opened with ``?env=`` keeps that environment for its panels and the next pages."""
@@ -82,13 +108,14 @@ def create_app(
     ) -> Response:
         """A full page. ``crumbs`` are (label, href) pairs after NovaLake; the last one is the page itself. Every
         page shows the environment it reads and the selector to change it."""
-        env = context.pop("env", None) or current_environment(request)
+        names = branch_names()
+        env = context.pop("env", None) or current_environment(request, names)
         here = request.url.path + (f"?{request.url.query}" if request.url.query else "")
         response = templates.TemplateResponse(
             request,
             template,
             {
-                "section": section, "crumbs": crumbs, "env": env, "env_options": environment.options(env),
+                "section": section, "crumbs": crumbs, "env": env, "env_options": environment.options(env, names),
                 "here": here, **context,
             },
             status_code=status_code,
@@ -192,7 +219,9 @@ def create_app(
         crumbs = [("Runs", None)]
         env = current_environment(request)
         try:
-            runs = read.list_runs(limit=operations.RUN_LIST_LIMIT, job=job, env=env.name)["runs"]
+            # Actions run on no environment's data: their list is the platform's.
+            scope = "" if job == operations.OPS_JOB else env.name
+            runs = read.list_runs(limit=operations.RUN_LIST_LIMIT, job=job, env=scope)["runs"]
         except Exception as error:  # noqa: BLE001
             return page(
                 request, "runs.html", "runs", crumbs, error=_service_error(error), job=job, jobs=operations.JOBS, env=env
@@ -210,6 +239,8 @@ def create_app(
             status = read.get_run_status(run_id)
         except Exception as error:  # noqa: BLE001 - an unknown run is Dagster's answer, shown as it says
             return page(request, "run.html", "runs", crumbs, error=_service_error(error), run_id=run_id)
+        if status.get("job") == operations.OPS_JOB:
+            return page(request, "action_result.html", "runs", crumbs, result=operate.action_result(status))
         return page(request, "run.html", "runs", crumbs, run=operations.summarize(status))
 
     def branches_page(request: Request) -> Response:
@@ -227,6 +258,74 @@ def create_app(
             request, "branches.html", "branches", crumbs,
             rows=operations.branch_rows(branches, runs), runs_error=runs_error,
         )
+
+    def features_page(request: Request) -> Response:
+        crumbs = [("Features", None)]
+        definition = load_environments()
+        context = {"prefix": definition.feature_prefix, "created_from": definition.features_created_from}
+        try:
+            listing = read.list_environments()
+        except Exception as error:  # noqa: BLE001
+            return page(request, "features.html", "features", crumbs, error=_service_error(error), **context)
+        return page(
+            request, "features.html", "features", crumbs, groups=features.rows(listing, read.get_run_status),
+            unavailable=operator.unavailable_reason(), **context,
+        )
+
+    # --- Actions (ADR-024): confirmed by the person, carried out by a novalake_ops run --------------------
+
+    def action_page(request: Request) -> Response:
+        """The confirmation page: exactly what the action will change, and the button that requests it. A request
+        that is missing a parameter shows the form for it."""
+        action_id = request.path_params["action"]
+        if action_id not in actions.ACTIONS:
+            return not_found_page(request, f"{action_id} is not a console action.")
+        action = actions.ACTIONS[action_id]
+        crumbs = [("Actions", None), (action.title, None)]
+        params = {name: request.query_params.get(name, "") for name in action.params}
+        try:
+            confirm = operate.confirmation(action_id, params)
+        except ValueError as error:
+            return page(request, "action.html", "", crumbs, action=action, params=params,
+                        error=str(error) if any(params.values()) or not action.params else "")
+        return page(request, "action.html", "", crumbs, action=action, params=params, confirm=confirm,
+                    unavailable=operator.unavailable_reason())
+
+    async def request_action(request: Request) -> Response:
+        """The confirmation's button: request the action as a novalake_ops run, then show its result page."""
+        action_id = request.path_params["action"]
+        if action_id not in actions.ACTIONS:
+            return not_found_page(request, f"{action_id} is not a console action.")
+        if not same_origin(request):
+            return PlainTextResponse("Actions are requested from the console's own pages only.", status_code=403)
+        form = await request.form()
+        action = actions.ACTIONS[action_id]
+        params = {name: str(form.get(name, "")) for name in action.params}
+        crumbs = [("Actions", None), (action.title, None)]
+
+        def launch() -> str:
+            return operator.request(action_id, params)
+
+        try:
+            run_id = await run_in_threadpool(launch)
+        except ValueError as error:
+            return page(request, "action.html", "", crumbs, action=action, params=params, error=str(error),
+                        status_code=400)
+        except Exception as error:  # noqa: BLE001 - Dagster or the ops location: the page says which
+            return page(request, "action.html", "", crumbs, action=action, params=params,
+                        confirm=operate.confirmation(action_id, params), failure=_service_error(error), status_code=503)
+        return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+    def action_panel(request: Request) -> Response:
+        """An action's result, refreshed by htmx until its run ends."""
+        run_id = request.path_params["run_id"]
+        if not operations.is_run_id(run_id):
+            return PlainTextResponse("Not a run id", status_code=404)
+        try:
+            status = read.get_run_status(run_id)
+        except Exception as error:  # noqa: BLE001
+            return panel_error(request, "Dagster", error)
+        return panel(request, "panels/action_result.html", result=operate.action_result(status))
 
     def ingestion_page(request: Request) -> Response:
         env = current_environment(request)
@@ -413,6 +512,10 @@ def create_app(
             Route("/datasets/{table}", asset_page),
             Route("/runs", runs_page),
             Route("/runs/{run_id}", run_page),
+            Route("/features", features_page),
+            Route("/actions/{action}", action_page, methods=["GET"]),
+            Route("/actions/{action}", request_action, methods=["POST"]),
+            Route("/panels/actions/{run_id}", action_panel),
             Route("/branches", branches_page),
             Route("/ingestion", ingestion_page),
             Route("/metrics", metrics_page),

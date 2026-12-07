@@ -1,6 +1,6 @@
 # Module 11 Phase 6 - Environments, Feature Branches, and Actions from the Console (Plan)
 
-Status: phase 6.1 (environments) done; phases 6.2 to 6.5 planned. ADR-024 is accepted. Rationale, alternatives, and the spike results: ADR-024 in `docs/decisions.md`.
+Status: phases 6.1 (environments) and 6.2 (actions and features) done; phases 6.3 to 6.5 planned. ADR-024 is accepted. Rationale, alternatives, and the spike results: ADR-024 in `docs/decisions.md`.
 
 Module 11 gave people one address and a read-only console. Phase 6 turns the console into a place to work end to end:
 
@@ -61,7 +61,7 @@ Rules:
 | Action | What it changes | Recorded as |
 | --- | --- | --- |
 | Create a feature | a git branch and worktree, and a Nessie branch forked from the environment | a `novalake_ops` run |
-| Run the pipeline | a `run-<id>` branch, and the environment's data if every blocking check passes | a `novalake_pipeline` run of the environment's partition |
+| Run the pipeline | a `run-<id>` branch, and the environment's data if every blocking check passes | a `novalake_ops` run, and the `novalake_pipeline` run of the environment's partition it launches |
 | Open a promotion pull request | a pull request between the environments' git branches | a `novalake_ops` run, and the pull request |
 | Delete a feature | its worktree, its git branch once merged, and its Nessie branch | a `novalake_ops` run |
 | Delete a diagnosed run branch | one `run-*` Nessie branch | a `novalake_ops` run |
@@ -121,6 +121,8 @@ The plan:
 - `platform_console/operate.py`, with the six actions, their confirmation and result pages; an action whose code location is down says how to start it.
 - The features page: each feature with its branch, its runs and checks, its diff against its environment, and its promotion state.
 - Agent workspaces listed as features owned by an agent.
+
+Result (2026-12-07): done. The actions are data (`core/actions.py`); `novalake_ops` runs them on the host and records the outcome as run tags; promotion needs the source's latest run to have passed at the promoted commit (`novalake/commit`); the platform's location loads `main`'s worktree (`infra/dagster/code_location.py`), and evaluation runs execute the checkout. Details: the phase 6.2 addendum to ADR-024.
 
 ### Phase 6.3 - Development from the console
 

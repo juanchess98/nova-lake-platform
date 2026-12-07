@@ -41,7 +41,9 @@ services:
     # Module 8 (ADR-019): logical decoding for Debezium (pgoutput). Changing it needs a restart, not a reset.
     command: ["postgres", "-c", "wal_level=logical", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10"]
     ports:
-      - "5432:5432"
+      # Module 11 phase 6.2 (ADR-024): configurable, so a host whose port 5432 is taken (a native Postgres) can
+      # still reach NovaLake's from the novalake_ops code location.
+      - "${NOVALAKE_POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ../sql/postgres_init:/docker-entrypoint-initdb.d
@@ -184,10 +186,18 @@ services:
       NOVALAKE_AGENT_WORKSPACES: /opt/novalake-agents
       # Module 11 (ADR-024): environment worktrees (dev, uat, main, features). A run of partition dev runs dev's code.
       NOVALAKE_ENVIRONMENTS: /opt/novalake-envs
+      # The project checkout: evaluation runs without an agent workspace run it (the location loads main's worktree).
+      NOVALAKE_CHECKOUT: /opt/novalake
+      # orchestration/dagster.yaml reads Postgres's host and port from these (the host's ops server sets its own).
+      NOVALAKE_DAGSTER_PG_HOST: postgres
+      NOVALAKE_DAGSTER_PG_PORT: "5432"
     entrypoint:
       - /bin/bash
       - -c
       - python -m orchestration.bootstrap_storage && exec dagster-webserver -h 0.0.0.0 -p 3000 -w orchestration/workspace.yaml
+    # Module 11 phase 6.2 (ADR-024): the novalake_ops code location runs on the host (orchestration/workspace.yaml).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "3000:3000"
     volumes:

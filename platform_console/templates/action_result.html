@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="ops action">
+  <h1 class="page-title">{{ result.action.title if result.action else "Action" }}</h1>
+  {% include "panels/action_result.html" %}
+</div>
+{% endblock %}

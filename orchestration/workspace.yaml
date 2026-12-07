@@ -1,4 +1,13 @@
 load_from:
-  - python_module:
-      module_name: orchestration.definitions
+  # The platform's code location, loaded from main's worktree (infra/dagster/code_location.py, ADR-024). Its runs
+  # execute the code of their environment's worktree. The name is the one runs were recorded with before.
+  - python_file:
+      relative_path: ../infra/dagster/code_location.py
       working_directory: /opt/novalake
+      location_name: orchestration.definitions
+  # The console's actions (ADR-024): served from the host by `python -m platform_ops.server`, which owns git,
+  # worktrees, pushes, and pull requests. Shown as unavailable while that command is not running.
+  - grpc_server:
+      host: host.docker.internal
+      port: 4266
+      location_name: novalake_ops

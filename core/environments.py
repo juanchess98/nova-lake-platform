@@ -66,6 +66,7 @@ class Environments:
     features_created_from: str
     feature_lineage_prefix: str
     remote: str
+    repository_url: str = ""
 
     def names(self) -> Tuple[str, ...]:
         return tuple(environment.name for environment in self.environments)
@@ -137,6 +138,7 @@ def parse_environments(document: Dict[str, Any]) -> Environments:
         features_created_from=str(features.get("created_from", "")),
         feature_lineage_prefix=str(features.get("lineage_namespace_prefix", "novalake-feature-")),
         remote=str((document.get("repository") or {}).get("remote", "origin")),
+        repository_url=str((document.get("repository") or {}).get("url") or "").rstrip("/"),
     )
     _validate(result)
     return result
