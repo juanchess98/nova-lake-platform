@@ -16,7 +16,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 from core.config import GATEWAY_DOMAIN
-from platform_console import catalog, health, home, links, operations
+from platform_console import catalog, governance, health, home, links, metrics, operations
 from platform_console.read_tier import ReadTier
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -30,7 +30,14 @@ SECTIONS = (
     ("runs", "Runs", "/runs"),
     ("branches", "Branches", "/branches"),
     ("ingestion", "Ingestion", "/ingestion"),
+    ("metrics", "Metrics", "/metrics"),
+    ("governance", "Governance", "/governance"),
 )
+
+
+def _lower_first(text: str) -> str:
+    """A sentence's start inside another sentence: "The data owner" -> "the data owner" (keeps "CI", "ADR")."""
+    return text[:1].lower() + text[1:] if text else text
 
 
 def _service_error(error: Exception) -> str:
@@ -47,6 +54,7 @@ def create_app(
     check_services = check_services or health.check_services
     templates = Jinja2Templates(directory=str(PACKAGE_DIR / "templates"))
     templates.env.globals.update(links=links, tools=links.TOOLS, sections=SECTIONS, domain=GATEWAY_DOMAIN)
+    templates.env.filters["lower_first"] = _lower_first
 
     def page(
         request: Request, template: str, section: str, crumbs: List[Crumb], status_code: int = 200, **context: Any
@@ -176,6 +184,63 @@ def create_app(
             return page(request, "ingestion.html", "ingestion", crumbs, error=_service_error(error), ref=ref, refs=names)
         return page(request, "ingestion.html", "ingestion", crumbs, feed=feed, ref=ref, refs=names)
 
+    def load_measures() -> Tuple[Dict[str, Any], List[metrics.Measure], str]:
+        """The listing, the measures with their dashboards and Gold columns, and why the dashboards are missing."""
+        listing = read.list_metrics()
+        uses: Dict[str, List[metrics.DashboardUse]] = {}
+        bundle_error = ""
+        try:
+            uses = metrics.dashboard_uses()
+        except Exception as error:  # noqa: BLE001 - the measures still show, without their dashboards
+            bundle_error = _service_error(error)
+        return listing, metrics.measures(listing, uses, metrics.reconciled_columns()), bundle_error
+
+    def metrics_page(request: Request) -> Response:
+        crumbs = [("Metrics", None)]
+        try:
+            _, measures, bundle_error = load_measures()
+        except Exception as error:  # noqa: BLE001
+            return page(request, "metrics.html", "metrics", crumbs, error=_service_error(error))
+        return page(
+            request, "metrics.html", "metrics", crumbs, groups=metrics.by_cube(measures), bundle_error=bundle_error
+        )
+
+    def metric_page(request: Request) -> Response:
+        name = request.path_params["measure"]
+        try:
+            listing, measures, bundle_error = load_measures()
+        except Exception as error:  # noqa: BLE001
+            return page(request, "metrics.html", "metrics", [("Metrics", "/metrics"), (name, None)], error=_service_error(error))
+        try:
+            measure = metrics.find(measures, name)
+        except metrics.UnknownMeasure:
+            return not_found_page(request, f"{name} is not a governed measure.")
+        try:
+            form = metrics.parse_form(request.query_params, listing, measure)
+        except metrics.BadQuery:
+            form = metrics.QueryForm()
+        dimensions, times = metrics.members_for(listing, measure.cube)
+        return page(
+            request, "metric.html", "metrics", [("Metrics", "/metrics"), (measure.name, None)],
+            measure=measure, form=form, dimensions=dimensions, times=times, bundle_error=bundle_error,
+            granularities=listing.get("time_granularities", []), row_limit=metrics.QUERY_ROW_LIMIT,
+        )
+
+    def governance_page(request: Request) -> Response:
+        target = governance.clean_target(request.query_params.get("target", ""))
+        policy, lookup_error = None, False
+        if target:
+            try:
+                policy = governance.summarize(target, read.get_change_policy(target))
+            except ValueError:
+                lookup_error = True
+        return page(
+            request, "governance.html", "governance", [("Governance", None)],
+            target=target, policy=policy, lookup_error=lookup_error, framework=governance.index(),
+            examples=governance.EXAMPLES, max_length=governance.TARGET_MAX_LENGTH,
+            status_code=404 if lookup_error else 200,
+        )
+
     # --- Panels (htmx) -------------------------------------------------------------------------
 
     def services_panel(request: Request) -> Response:
@@ -230,6 +295,36 @@ def create_app(
         lambda asset: {"rejections": catalog.rejections(read, asset)},
     )
 
+    def metric_query_panel(request: Request) -> Response:
+        """The value of a measure on main for the form's parameters; the page's URL follows the form."""
+        name = request.path_params["measure"]
+        try:
+            listing = read.list_metrics()
+            measure = metrics.find(metrics.measures(listing, {}, metrics.reconciled_columns()), name)
+        except metrics.UnknownMeasure:
+            return PlainTextResponse("Not a governed measure", status_code=404)
+        except Exception as error:  # noqa: BLE001
+            return panel_error(request, "The semantic model", error)
+        context: Dict[str, Any] = {"measure": measure, "row_limit": metrics.QUERY_ROW_LIMIT}
+        try:
+            form = metrics.parse_form(request.query_params, listing, measure)
+        except metrics.BadQuery as error:
+            return panel(request, "panels/metric_query.html", bad_query=str(error), **context)
+        arguments = metrics.tool_arguments(measure, form)
+        try:
+            answer = read.query_metric(**arguments)
+        except ValueError as error:  # the tool refused the query: say why, as it does to agents
+            return panel(request, "panels/metric_query.html", bad_query=str(error), **context)
+        except Exception as error:  # noqa: BLE001
+            return panel_error(request, "Cube", error)
+        response = panel(
+            request, "panels/metric_query.html", form=form, call=metrics.tool_call(arguments),
+            answer=metrics.summarize_answer(answer, measure, form, listing), **context,
+        )
+        if request.headers.get("HX-Trigger") == "metric-form":  # a submitted form, not the page's first load
+            response.headers["HX-Push-Url"] = measure.url + form.query_string()
+        return response
+
     def healthz(request: Request) -> Response:
         return PlainTextResponse("ok")
 
@@ -246,12 +341,16 @@ def create_app(
             Route("/runs/{run_id}", run_page),
             Route("/branches", branches_page),
             Route("/ingestion", ingestion_page),
+            Route("/metrics", metrics_page),
+            Route("/metrics/{measure}", metric_page),
+            Route("/governance", governance_page),
             Route("/panels/services", services_panel),
             Route("/panels/run", run_panel),
             Route("/panels/datasets/{table}/checks", checks_panel),
             Route("/panels/datasets/{table}/main", main_panel),
             Route("/panels/datasets/{table}/lineage", lineage_panel),
             Route("/panels/datasets/{table}/rejections", rejections_panel),
+            Route("/panels/metrics/{measure}/query", metric_query_panel),
             Route("/healthz", healthz),
             Mount("/static", StaticFiles(directory=str(PACKAGE_DIR / "static")), name="static"),
         ],

@@ -1,0 +1,34 @@
+{%- if bad_query %}
+<div class="note note-failed" role="alert"><p><strong>The query was not sent.</strong> {{ bad_query }}</p></div>
+{%- else %}
+{%- if answer.total is not none %}
+<p class="metric-total num-large">{{ answer.total }}</p>
+<p class="panel-note">
+  {{ measure.member | replace("_", " ") | capitalize }} on <span class="id">main</span>,
+  {%- if form.start or form.end %} {{ form.time.split(".")[1] | replace("_", " ") }} from {{ form.start or "the first" }} to {{ form.end or "the last" }}{% else %} every date{% endif %}.
+</p>
+{%- elif not answer.rows %}
+<p class="empty">No rows. Try a wider date range.</p>
+{%- else %}
+<div class="sample-scroll" tabindex="0" role="region" aria-label="Values of {{ measure.name }}">
+  <table class="sample metric-rows">
+    <thead><tr>{% for column in answer.columns %}<th scope="col" {% if loop.last %}class="num"{% endif %}>{{ column }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {%- for row in answer.rows %}
+      <tr>{% for value in row %}<td {% if loop.last %}class="num"{% else %}class="id"{% endif %}>{{ value }}</td>{% endfor %}</tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+</div>
+{%- if answer.truncated %}
+<p class="panel-note metric-more">Showing the first {{ form.limit }} rows. Ask for more rows, up to {{ row_limit }}, or a shorter period.</p>
+{%- endif %}
+{%- endif %}
+{%- if answer.adds_currencies %}
+<p class="panel-note metric-caveat">Amounts stay in each order's currency and are never converted. If orders use more than one currency, group by currency to separate them.</p>
+{%- endif %}
+<details class="error-context metric-call">
+  <summary>The same answer for an agent</summary>
+  <pre class="error-text">{{ call }}</pre>
+</details>
+{%- endif %}

@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+
+{%- macro level_badge(level) -%}
+<span class="level-badge level-{{ level.id | lower }}"><span class="id">{{ level.id }}</span> {{ level.name }}</span>
+{%- endmacro -%}
+
+{%- macro change_facts(change) -%}
+<dl class="check-facts policy-facts">
+  <div><dt>Version bump</dt><dd class="id">{{ change.version_bump }}</dd></div>
+  <div><dt>Changes with it</dt><dd>{% for path in change.together %}<span class="id">{{ path }}</span>{% if not loop.last %}, {% endif %}{% else %}Nothing else{% endfor %}</dd></div>
+  <div><dt>Enforced by</dt><dd>{% for entry in change.enforced_by %}<span class="id">{{ entry }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>
+</dl>
+{%- if change.note %}<p class="check-description">{{ change.note }}</p>{% endif %}
+{%- endmacro -%}
+
+{% block content %}
+<div class="ops governance">
+  <h1 class="page-title">Governance</h1>
+  <p class="lede">
+    Who decides each kind of change, what must change with it, and what enforces it. Agents ask the same question
+    with the <span class="id">get_change_policy</span> read tool; <span class="id">docs/framework.md</span> explains the levels.
+  </p>
+
+  <form class="filter policy-lookup" action="/governance" method="get" role="search">
+    <label class="filter-label" for="policy-target">Look up a path or a change type</label>
+    <input id="policy-target" name="target" type="search" value="{{ target }}" maxlength="{{ max_length }}"
+           placeholder="transformations/silver_to_gold/daily_revenue.py or add_entity_column" autocomplete="off">
+    <button type="submit">Look up</button>
+  </form>
+  <nav class="chip-links" aria-label="Example paths">
+    {%- for example in examples %}
+    <a class="chip-link id" href="/governance?target={{ example | urlencode }}" {% if example == target %}aria-current="true"{% endif %}>{{ example }}</a>
+    {%- endfor %}
+  </nav>
+
+  {%- if lookup_error %}
+  <div class="note note-failed policy-result" role="alert">
+    <p><strong>No policy for <span class="id">{{ target }}</span>.</strong> It is neither a change type below nor a path an item type covers.</p>
+    <p>Paths are relative to the repository, such as <span class="id">metadata/datasets.yaml</span>.</p>
+  </div>
+  {%- elif policy %}
+  <section class="policy-result policy-{{ policy.level.id | lower }}" aria-labelledby="policy-heading">
+    {%- if policy.kind == "path" %}
+    <p class="run-kicker">The path <span class="id">{{ policy.target }}</span> is</p>
+    <h2 id="policy-heading" class="policy-title">{{ policy.item.name }}</h2>
+    {%- else %}
+    <p class="run-kicker">The change type <span class="id">{{ policy.change.id }}</span></p>
+    <h2 id="policy-heading" class="policy-title">{{ policy.change.title }}</h2>
+    {%- endif %}
+    <p class="policy-decider">{{ level_badge(policy.level) }} decided by {{ policy.level.who_decides | lower_first }}; recorded in {{ policy.level.recorded_in | lower_first }}.</p>
+
+    {%- if policy.kind == "path" %}
+    <dl class="check-facts policy-facts">
+      <div><dt>Owner</dt><dd>{{ policy.item.owner }}</dd></div>
+      <div><dt>Source of truth</dt><dd class="id">{{ policy.item.source_of_truth }}</dd></div>
+      <div><dt>Enforced by</dt><dd>{% for entry in policy.item.enforced_by %}<span class="id">{{ entry }}</span>{% if not loop.last %}, {% endif %}{% endfor %}</dd></div>
+    </dl>
+    <h3>Done when</h3>
+    <ul class="policy-done">
+      {%- for line in policy.item.done_when %}<li>{{ line }}</li>{% endfor %}
+    </ul>
+    {%- if policy.changes %}
+    <h3>Changes to it</h3>
+    <ul class="check-list">
+      {%- for change in policy.changes %}
+      <li class="check policy-change">
+        <div class="check-head">
+          <span class="check-name">{{ change.title }}</span>
+          {{ level_badge(change.level) }}
+          <a class="id check-effect" href="/governance?target={{ change.id }}">{{ change.id }}</a>
+        </div>
+        {{ change_facts(change) }}
+      </li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+    {%- else %}
+    {{ change_facts(policy.change) }}
+    <h3>Applies to</h3>
+    <ul class="table-list">
+      {%- for item in policy.items %}
+      <li>{{ item.name }} {{ level_badge(item.level) }} <span class="panel-note id">{{ item.source_of_truth }}</span></li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+  </section>
+  {%- endif %}
+
+  <section class="levels" aria-labelledby="levels-heading">
+    <h2 id="levels-heading">Decision levels</h2>
+    <p class="panel-note">From reading to changing the architecture. Each level decides the change types listed with it.</p>
+    <ol class="level-ladder">
+      {%- for group in framework.levels %}
+      {%- set level = group.level %}
+      <li class="level level-{{ level.id | lower }}" id="{{ level.id | lower }}">
+        <div class="level-head">
+          <h3><span class="id">{{ level.id }}</span> {{ level.name }}</h3>
+          <p class="level-who">{{ level.who }}</p>
+        </div>
+        <p class="level-can">{{ level.can }}. Recorded in {{ level.recorded_in | lower_first }}.</p>
+        {%- if group.changes %}
+        <ul class="level-changes">
+          {%- for change in group.changes %}
+          <li>
+            <a href="/governance?target={{ change.id }}">{{ change.title }}</a>
+            {%- if change.version_bump != "none" %} <span class="cell-note-inline">{{ change.version_bump }} bump</span>{% endif %}
+          </li>
+          {%- endfor %}
+        </ul>
+        {%- endif %}
+      </li>
+      {%- endfor %}
+    </ol>
+  </section>
+
+  <section class="boundaries" aria-labelledby="boundaries-heading">
+    <h2 id="boundaries-heading">No level allows</h2>
+    <p class="panel-note">No tool takes these actions, and a person takes them only when asked.</p>
+    <ul class="error-list">
+      {%- for boundary in framework.boundaries %}<li>{{ boundary }}</li>{% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

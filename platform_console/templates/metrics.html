@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "_macros.html" import external %}
+{% block content %}
+<div class="ops">
+  <h1 class="page-title">Metrics</h1>
+  <p class="lede">
+    The governed measures: each is defined once in the semantic layer, with an owner and a version, and is read from
+    <span class="id">main</span> only. Dashboards, agents, and this console ask for the same measure, and every
+    publish checks it against the Gold products.
+  </p>
+
+  {%- if error %}
+  <div class="note note-failed" role="alert"><p><strong>The semantic model could not be read.</strong> {{ error }}</p></div>
+  {%- else %}
+  {%- if bundle_error %}
+  <div class="note" role="status"><p><strong>The dashboards could not be read, so the list shows no dashboard.</strong> {{ bundle_error }}</p></div>
+  {%- endif %}
+  {%- for cube, items in groups %}
+  <section class="metric-group" aria-labelledby="cube-{{ cube }}">
+    <h2 id="cube-{{ cube }}"><span class="id">{{ cube }}</span> <span class="layer-role">{{ items | length }} {{ "measure" if items | length == 1 else "measures" }}</span></h2>
+    <table class="data-table metrics-table">
+      <thead>
+        <tr>
+          <th scope="col">Measure</th>
+          <th scope="col">What it counts</th>
+          <th scope="col">Version</th>
+          <th scope="col">On dashboards</th>
+        </tr>
+      </thead>
+      <tbody>
+        {%- for measure in items %}
+        <tr>
+          <th scope="row"><a class="id" href="{{ measure.url }}">{{ measure.name }}</a></th>
+          <td class="catalog-description">{{ measure.description }}<span class="cell-note">{{ measure.owner }}</span></td>
+          <td class="id">{{ measure.version }}</td>
+          <td>
+            {%- for use in measure.dashboards %}
+            <a class="dashboard-link" href="{{ use.url }}">{{ use.title }}{{ external() }}</a>
+            {%- else %}<span class="cell-note">None</span>{% endfor %}
+          </td>
+        </tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+  </section>
+  {%- endfor %}
+  <p class="panel-note metrics-foot">The same measures the <span class="id">list_metrics</span> and <span class="id">query_metric</span> read tools give agents.</p>
+  {%- endif %}
+</div>
+{% endblock %}
