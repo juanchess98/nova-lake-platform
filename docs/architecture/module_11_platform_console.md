@@ -129,6 +129,22 @@ Result (2026-12-06): done.
 
 Done when: a failed run, its branch, and its errors can be read in the console, and the CDC state matches `get_ingestion_status`.
 
+Result (2026-12-07): done.
+- **Runs** (`/runs`): the newest 30 Dagster runs, filtered by job. Each run shows its outcome, job, workspace (evaluations), Bronze source, start, and duration.
+- **Run page** (`/runs/<id>`, or the 8-character prefix a run branch uses):
+  - a headline that says whether the run published, and why it did not;
+  - the errors, with the job's own exception first and Dagster's step failure as context;
+  - the checks that failed or warned, with links to the table, Dagster, and Marquez (checks a workspace added are marked);
+  - the steps by layer, the tables written with their rows and rejections, and where the run's branch went.
+- **Branches** (`/branches`): `main` first, then every `run-*` branch a failed or unpublished run kept, with its run and the tables it changed (linked to their pages).
+- **Ingestion** (`/ingestion`, `?ref=<branch>`): the fields of `get_ingestion_status` as they are:
+  - the connector and its tasks;
+  - the replication slot and the WAL it retains;
+  - per table: the Kafka and Bronze offsets, the lag, and Silver's watermark.
+
+  A `ref` must be an existing branch before the tool is asked.
+- **Links from the home page:** the home page links its run and its Sources band to these pages.
+
 ### Phase 4 - Metrics and governance
 
 - The metrics page with the `query_metric` form, and links from each measure to the dashboards that use it (read from `bi/dashboards`).

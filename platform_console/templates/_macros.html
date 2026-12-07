@@ -9,6 +9,15 @@
 <span class="state state-{{ kind }}"><span class="state-mark" aria-hidden="true"></span>{{ label }}</span>
 {%- endmacro -%}
 
+{#- A Dagster run's outcome: kind from operations.run_state (or RunPage.state), the Dagster status for the word. -#}
+{%- macro run_state(kind, status) -%}
+  {%- if kind == "ok" %}{{ state("ok", "Succeeded") }}
+  {%- elif kind == "failed" %}{{ state("failed", "Canceled" if status == "CANCELED" else "Failed") }}
+  {%- elif kind == "warning" %}{{ state("warning", "Not published") }}
+  {%- elif kind == "running" %}{{ state("idle", "Running") }}
+  {%- else %}{{ state("idle", status | lower | capitalize) }}{% endif -%}
+{%- endmacro -%}
+
 {%- macro loading(text) -%}
 <p class="loading" role="status">{{ text }}</p>
 {%- endmacro -%}

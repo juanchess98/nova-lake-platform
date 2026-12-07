@@ -108,7 +108,7 @@ def _check(item: Dict[str, Any]) -> Check:
     )
 
 
-def _layer_of(asset_or_step: str) -> str:
+def layer_of(asset_or_step: str) -> str:
     return asset_or_step.replace("/", "_").split("_", 1)[0]
 
 
@@ -121,8 +121,8 @@ def summarize_run(status: Dict[str, Any], now: Optional[float] = None) -> RunSum
     layers = []
     for key, name, role in LAYERS:
         layer = Layer(key, name, role)
-        layer.tables_written = sum(1 for m in status.get("materializations", []) if _layer_of(m["asset"]) == key)
-        layer.failed_steps = sum(1 for step, state in steps.items() if _layer_of(step) == key and state == "FAILURE")
+        layer.tables_written = sum(1 for m in status.get("materializations", []) if layer_of(m["asset"]) == key)
+        layer.failed_steps = sum(1 for step, state in steps.items() if layer_of(step) == key and state == "FAILURE")
         layer.failed_checks = [check for check in failed if check.table.split(".")[0] == key]
         layer.warning_checks = [check for check in warnings if check.table.split(".")[0] == key]
         layers.append(layer)

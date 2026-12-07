@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import external, run_state %}
+{% block content %}
+<div class="ops">
+  <h1 class="page-title">Branches</h1>
+  <p class="lede">
+    main holds the published data. Every run writes to its own branch first; a run that publishes merges it into main
+    and deletes it, and a failed or unpublished run keeps it so its tables can be diagnosed.
+  </p>
+
+  {%- if error %}
+  <div class="note note-failed" role="alert"><p><strong>Nessie did not answer.</strong> {{ error }}</p></div>
+  {%- else %}
+  {%- if runs_error %}
+  <div class="note"><p><strong>Dagster did not answer,</strong> so the branches show without their runs. {{ runs_error }}</p></div>
+  {%- endif %}
+
+  <ul class="branch-list">
+    {%- for branch in rows %}
+    <li class="branch {% if branch.is_main %}branch-main{% endif %}" id="{{ branch.name }}">
+      <div class="branch-head">
+        <h2 class="id">{{ branch.name }}</h2>
+        {%- if branch.is_main %}
+        <span class="branch-role">Published data: what dashboards, agents, and DuckDB read</span>
+        {%- elif branch.run %}
+        <span class="branch-role">{{ branch.run.job_label }} run, {{ branch.run.started_ago }} ago</span>
+        {{ run_state(branch.run.state, branch.run.status) }}
+        {%- else %}
+        <span class="branch-role">Kept by run <span class="id">{{ branch.run_prefix }}</span></span>
+        {%- endif %}
+      </div>
+      <p class="panel-note id">{{ branch.hash[:12] }}</p>
+      {%- if branch.changed_tables %}
+      <p class="branch-tables">Changed {{ branch.changed_tables | length }} {{ "table" if branch.changed_tables | length == 1 else "tables" }}:
+        {% for table in branch.changed_tables %}<a class="id" href="/datasets/{{ table | replace('novalake.', '') }}">{{ table | replace("novalake.", "") }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+      </p>
+      {%- elif not branch.is_main %}
+      <p class="branch-tables">Changed no table.</p>
+      {%- endif %}
+      <p class="check-links">
+        {%- if not branch.is_main %}<a href="{{ branch.run_url }}">The run</a>{% endif %}
+        <a href="{{ links.nessie_tree(branch.name) }}">Tables in Nessie{{ external() }}</a>
+        <a href="{{ links.nessie_commits(branch.name) }}">Commits{{ external() }}</a>
+        <a href="/ingestion?ref={{ branch.name }}">Change feed offsets</a>
+      </p>
+    </li>
+    {%- endfor %}
+  </ul>
+
+  {%- if rows | length == 1 %}
+  <p class="empty">No run branch is kept: every recent run published, or its branch was deleted after diagnosis.</p>
+  {%- else %}
+  <p class="panel-note">Read a kept branch with <code>duck_query -Ref &lt;branch&gt;</code>, and delete it after diagnosis with <code>python -m core.catalog delete &lt;branch&gt;</code>. The console never changes a branch.</p>
+  {%- endif %}
+  {%- endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "_macros.html" import state %}
+{% block content %}
+<div class="ops">
+  <h1 class="page-title">Ingestion</h1>
+  <p class="lede">
+    Changes in the operational Postgres reach Bronze through Debezium and Kafka. Each pipeline run loads the events
+    Bronze has not consumed yet; the offsets it consumed are saved with the data, on the run's branch.
+  </p>
+
+  {%- if refs | length > 1 %}
+  <nav class="chip-links" aria-label="Offsets on a branch">
+    {%- for name in refs %}
+    <a class="chip-link id" href="/ingestion{% if name != 'main' %}?ref={{ name }}{% endif %}" {% if name == ref %}aria-current="true"{% endif %}>{{ name }}</a>
+    {%- endfor %}
+  </nav>
+  {%- endif %}
+
+  {%- if error %}
+  <div class="note note-failed" role="alert"><p><strong>The change feed could not be read.</strong> {{ error }}</p></div>
+  {%- else %}
+  <div class="feed-summary">
+    <section class="panel" aria-labelledby="connector-heading">
+      <h2 id="connector-heading">Debezium connector</h2>
+      <p class="feed-state">
+        {%- if feed.connector_state == "RUNNING" %}{{ state("ok", "Running") }}
+        {%- else %}{{ state("failed", feed.connector_state | capitalize) }}{% endif %}
+        <span class="id">{{ feed.connector.connector or "novalake-ops" }}</span>
+      </p>
+      {%- if feed.connector.error %}<pre class="error-text">{{ feed.connector.error }}</pre>{% endif %}
+      {%- for task in feed.connector.tasks or [] %}
+      <p class="panel-note">Task {{ task.id }}: {{ task.state | lower }}{% if task.error %}: {{ task.error }}{% endif %}</p>
+      {%- endfor %}
+      {%- if feed.connector_state != "RUNNING" %}
+      <p class="panel-note">Postgres changes are not captured while the connector is not running. <code>cdc-setup</code> registers or resumes it.</p>
+      {%- endif %}
+    </section>
+
+    <section class="panel" aria-labelledby="slot-heading">
+      <h2 id="slot-heading">Replication slot</h2>
+      {%- if feed.slot.error %}
+      <p>{{ state("failed", "Unreadable") }}</p><pre class="error-text">{{ feed.slot.error }}</pre>
+      {%- elif feed.slot.exists is false %}
+      <p>{{ state("failed", "Missing") }} <span class="id">{{ feed.slot.slot }}</span></p>
+      {%- else %}
+      <p class="feed-state">{% if feed.slot.active %}{{ state("ok", "Active") }}{% else %}{{ state("warning", "Inactive") }}{% endif %} <span class="id">{{ feed.slot.slot }}</span></p>
+      <dl class="main-facts">
+        <div><dt>WAL retained for the connector</dt><dd>{{ feed.retained_wal }}</dd></div>
+        <div><dt>Confirmed up to</dt><dd class="id">{{ feed.slot.confirmed_flush_lsn }}</dd></div>
+      </dl>
+      {%- endif %}
+    </section>
+
+    <section class="panel" aria-labelledby="lag-heading">
+      <h2 id="lag-heading">Waiting for the next run</h2>
+      <p class="num-large">{{ "{:,}".format(feed.total_lag) }}</p>
+      <p class="panel-note">{{ "event" if feed.total_lag == 1 else "events" }} in Kafka that Bronze on <span class="id">{{ feed.ref }}</span> has not loaded</p>
+      {%- if feed.kafka_error %}<pre class="error-text">{{ feed.kafka_error }}</pre>{% endif %}
+    </section>
+  </div>
+
+  <section class="feed-tables" aria-labelledby="entities-heading">
+    <h2 id="entities-heading">By table, on <span class="id">{{ feed.ref }}</span></h2>
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th scope="col">Entity</th>
+          <th scope="col">Kafka topic</th>
+          <th scope="col">Bronze loads from</th>
+          <th scope="col" class="num">In Kafka</th>
+          <th scope="col" class="num">In Bronze</th>
+          <th scope="col" class="num">Waiting</th>
+          <th scope="col">Silver processed through</th>
+        </tr>
+      </thead>
+      <tbody>
+        {%- for entity in feed.entities %}
+        <tr>
+          <th scope="row"><a class="id" href="/datasets/bronze.{{ entity.entity }}">{{ entity.entity }}</a></th>
+          <td class="id">{{ entity.topic }}{% if not entity.topic_exists %} {{ state("warning", "No topic yet") }}{% endif %}</td>
+          <td>
+            {%- if entity.error %}{{ state("failed", "Unreadable") }} <span class="cell-note">{{ entity.error }}</span>
+            {%- elif entity.bronze_source == "cdc" %}Change feed
+            {%- elif entity.bronze_source == "csv" %}CSV file <span class="cell-note">offsets start at the next CDC run</span>
+            {%- else %}{{ state("idle", "No table yet") }}{% endif %}
+          </td>
+          <td class="num">{% if entity.end_total is not none %}{{ "{:,}".format(entity.end_total) }}{% endif %}</td>
+          <td class="num">{% if entity.consumed_total is not none %}{{ "{:,}".format(entity.consumed_total) }}{% endif %}</td>
+          <td class="num">
+            {%- if entity.lag_events is defined and entity.lag_events is not none %}
+            {%- if entity.lag_events %}{{ state("warning", "{:,}".format(entity.lag_events)) }}{% else %}0{% endif %}
+            {%- endif %}
+          </td>
+          <td class="id">{{ entity.silver_watermark or "" }}</td>
+        </tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+    <p class="panel-note">The same facts the <span class="id">get_ingestion_status</span> read tool gives agents.</p>
+  </section>
+  {%- endif %}
+</div>
+{% endblock %}

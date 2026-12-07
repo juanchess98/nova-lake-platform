@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% from "_macros.html" import external, state, run_state %}
+{% block content %}
+<article class="ops run-page">
+  {%- if error %}
+  <h1 class="page-title">Run <span class="id">{{ run_id }}</span></h1>
+  <div class="note note-failed" role="alert"><p><strong>Dagster did not answer for this run.</strong> {{ error }}</p></div>
+  <p class="lede"><a href="/runs">Back to the runs</a></p>
+  {%- else %}
+  <header class="run-head run-head-{{ run.state }}">
+    <p class="run-kicker">{{ run.job_label }} run <span class="id">{{ run.run_id }}</span></p>
+    <h1 class="headline">{{ run.headline }}</h1>
+    <p class="lede">{{ run.detail }}</p>
+    <dl class="asset-facts">
+      <div><dt>Outcome</dt><dd>{{ run_state(run.state, run.status) }}</dd></div>
+      <div><dt>Started</dt><dd>{{ run.started_ago }} ago</dd></div>
+      <div><dt>Took</dt><dd>{{ run.took }}</dd></div>
+      {%- if run.source %}<div><dt>Bronze source</dt><dd class="id">{{ run.source }}</dd></div>{% endif %}
+      <div><dt>Checks passed</dt><dd>{{ run.passed_checks }}</dd></div>
+      {%- for key, value in run.workspace_tags %}
+      <div><dt>{{ key | capitalize }}</dt><dd class="id">{{ value }}</dd></div>
+      {%- endfor %}
+    </dl>
+    <ul class="tool-links">
+      <li><a href="{{ run.dagster_url }}">The run in Dagster{{ external() }}</a></li>
+    </ul>
+  </header>
+
+  <div class="asset-grid">
+    <div class="asset-main">
+      {%- if run.errors %}
+      <section class="panel" aria-labelledby="errors-heading">
+        <h2 id="errors-heading">Errors</h2>
+        <ul class="error-list">
+          {%- for error in run.errors %}
+          <li>
+            <p class="id error-step">{{ error.step }}</p>
+            <pre class="error-text">{{ error.message }}</pre>
+            {%- if error.dagster_error and error.dagster_error != error.message %}
+            <details class="error-context">
+              <summary>Dagster's step failure</summary>
+              <pre class="error-text">{{ error.dagster_error }}</pre>
+            </details>
+            {%- endif %}
+          </li>
+          {%- endfor %}
+        </ul>
+      </section>
+      {%- endif %}
+
+      {%- set attention = run.failed_checks + run.warning_checks %}
+      <section class="panel" aria-labelledby="checks-heading">
+        <h2 id="checks-heading">Checks</h2>
+        {%- if not attention %}
+        <p>{{ state("ok", "All " ~ run.passed_checks ~ " passed") }}</p>
+        {%- else %}
+        <p class="panel-note">{{ run.passed_checks }} passed. These did not:</p>
+        <ul class="check-list">
+          {%- for check in attention %}
+          <li class="check check-{{ 'failed' if check.severity == 'ERROR' else 'warning' }}">
+            <div class="check-head">
+              <span class="check-state">{% if check.severity == "ERROR" %}{{ state("failed", "Failed") }}{% else %}{{ state("warning", "Warning") }}{% endif %}</span>
+              <span class="id check-name">{{ check.name }}</span>
+              <span class="check-effect">{{ "Blocks publishing" if check.severity == "ERROR" else "Warns only" }}{% if not check.declared %}, added by the workspace{% endif %}</span>
+            </div>
+            <p class="check-description">on <a class="id" href="{{ check.page }}">{{ check.table }}</a></p>
+            {%- if check.metadata %}
+            <dl class="check-facts">
+              {%- for label, value in check.metadata.items() %}
+              <div><dt>{{ label | replace("_", " ") }}</dt><dd class="id">{{ value }}</dd></div>
+              {%- endfor %}
+            </dl>
+            {%- endif %}
+            <p class="check-links">
+              <a href="{{ check.page }}">The table</a>
+              <a href="{{ check.dagster_url }}">Check in Dagster{{ external() }}</a>
+              <a href="{{ links.marquez_dataset(check.table) }}">Lineage{{ external() }}</a>
+            </p>
+          </li>
+          {%- endfor %}
+        </ul>
+        {%- endif %}
+      </section>
+
+      <section class="panel" aria-labelledby="tables-heading">
+        <h2 id="tables-heading">Tables written</h2>
+        {%- if not run.tables %}
+        <p class="empty">This run wrote no table.</p>
+        {%- else %}
+        <p class="panel-note">On the run's branch <span class="id">{{ run.branch }}</span>{% if run.published %}, then merged into main{% endif %}.</p>
+        <table class="data-table">
+          <thead><tr><th scope="col">Table</th><th scope="col" class="num">Rows</th><th scope="col" class="num">Rejected</th><th scope="col">Source</th></tr></thead>
+          <tbody>
+            {%- for table in run.tables %}
+            <tr>
+              <th scope="row"><a class="id" href="/datasets/{{ table.table }}">{{ table.table }}</a></th>
+              <td class="num">{% if table.rows is not none %}{{ "{:,}".format(table.rows) }}{% endif %}</td>
+              <td class="num">{% if table.rejected %}{{ "{:,}".format(table.rejected) }}{% endif %}</td>
+              <td class="id">{{ table.source }}</td>
+            </tr>
+            {%- endfor %}
+          </tbody>
+        </table>
+        {%- endif %}
+      </section>
+    </div>
+
+    <aside class="asset-side">
+      <section class="panel" aria-labelledby="branch-heading">
+        <h2 id="branch-heading">Branch</h2>
+        <p class="id">{{ run.branch }}</p>
+        <p class="panel-note">{{ run.branch_note }}</p>
+        {%- if run.branch_exists %}
+        <ul class="table-list">
+          <li><a href="/branches#{{ run.branch }}">What it changed</a></li>
+          <li><a href="{{ links.nessie_tree(run.branch) }}">The branch in Nessie{{ external() }}</a></li>
+          <li><a href="/ingestion?ref={{ run.branch }}">Its change feed offsets</a></li>
+        </ul>
+        {%- endif %}
+      </section>
+
+      <section class="panel" aria-labelledby="steps-heading">
+        <h2 id="steps-heading">Steps</h2>
+        {%- for key, name, steps in run.steps %}
+        <h3>{{ name }}</h3>
+        <ul class="step-list">
+          {%- for step, status in steps %}
+          <li>
+            <span class="id">{{ step }}</span>
+            {%- if status == "SUCCESS" %}{{ state("ok", "Done") }}
+            {%- elif status == "FAILURE" %}{{ state("failed", "Failed") }}
+            {%- elif status == "SKIPPED" %}{{ state("idle", "Skipped") }}
+            {%- else %}{{ state("idle", status | lower) }}{% endif %}
+          </li>
+          {%- endfor %}
+        </ul>
+        {%- endfor %}
+      </section>
+    </aside>
+  </div>
+  {%- endif %}
+</article>
+{% endblock %}
