@@ -90,6 +90,18 @@ Result (2026-12-06): accepted. Every interface works on its subdomain, port 80 i
 
 Done when: from a fresh stack, `http://novalake.localhost` shows the health of every service and opens every tool by name.
 
+Result (2026-12-06): done.
+- The home page answers in two panels, loaded on their own:
+  - the last run, shown as a column of layers from the sources down to `main`, with the checks that need attention and links to them;
+  - the health of each service.
+- Every tool opens by name. A stopped tool (JupyterLab without the lab profile) gets a gateway page that says how to start it.
+- `scripts/platform_health` checks 9 services and 8 routes from inside the network. JupyterLab is reported as off, not failed.
+- The design system lives in `static/css/novalake.css`:
+  - the lake as depth strata;
+  - Atkinson Hyperlegible Next and Mono (OFL, vendored);
+  - states always shown as a shape and a word.
+- The `console` item type (L2) joins `governance/framework.yaml`.
+
 ### Phase 2 - Catalog and data asset pages
 
 - The catalog with search, and one page per data asset (table above).

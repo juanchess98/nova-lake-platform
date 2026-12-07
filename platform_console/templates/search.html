@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_macros.html" import external %}
+{% block content %}
+<div class="page">
+  {%- if not query %}
+  <h1 class="page-title">Search</h1>
+  <p class="lede">Type a table, an entity, or a measure, such as <span class="id">orders</span> or <span class="id">revenue</span>.</p>
+  {%- elif error %}
+  <h1 class="page-title">Search for “{{ query }}”</h1>
+  <div class="note note-failed" role="alert"><p><strong>The search could not read the platform.</strong> {{ error }}</p></div>
+  {%- else %}
+  {%- set total = results.datasets | length + results.measures | length %}
+  <h1 class="page-title">{{ total }} {{ "result" if total == 1 else "results" }} for “{{ query }}”</h1>
+  {%- if not total %}
+  <p class="lede">Nothing in the contract or the semantic model matches. Try part of a name, such as <span class="id">order</span>.</p>
+  {%- endif %}
+
+  {%- if results.datasets %}
+  <section class="results" aria-labelledby="datasets-heading">
+    <h2 id="datasets-heading">Tables</h2>
+    <ul class="result-list">
+      {%- for dataset in results.datasets %}
+      <li class="result">
+        <p class="result-title"><span class="id">{{ dataset.name }}</span> <span class="result-meta">version {{ dataset.version }}, owned by {{ dataset.owner }}</span></p>
+        {%- if dataset.description %}<p class="result-text">{{ dataset.description }}</p>{% endif %}
+        {%- for t in dataset.table_links %}
+        <p class="result-links">
+          <span class="id">{{ t.table }}</span>
+          <a href="{{ t.dagster }}">Dagster{{ external() }}</a>
+          <a href="{{ t.lineage }}">Lineage{{ external() }}</a>
+          <a href="{{ t.catalog }}">Catalog{{ external() }}</a>
+        </p>
+        {%- endfor %}
+      </li>
+      {%- endfor %}
+    </ul>
+  </section>
+  {%- endif %}
+
+  {%- if results.measures %}
+  <section class="results" aria-labelledby="measures-heading">
+    <h2 id="measures-heading">Governed measures</h2>
+    <ul class="result-list">
+      {%- for measure in results.measures %}
+      <li class="result">
+        <p class="result-title"><span class="id">{{ measure.name }}</span> <span class="result-meta">version {{ measure.version }}, owned by {{ measure.owner }}</span></p>
+        <p class="result-text">{{ measure.description }}</p>
+      </li>
+      {%- endfor %}
+    </ul>
+  </section>
+  {%- endif %}
+  {%- endif %}
+</div>
+{% endblock %}

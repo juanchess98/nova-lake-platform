@@ -198,6 +198,18 @@ item_types:
       - A docstring an agent can act on, a read-only annotation, and a test
     enforced_by: [tests/test_platform_mcp.py::test_server_exposes_only_read_only_tools]
 
+  - id: console
+    name: Console page or panel (gateway)
+    level: L2
+    owner: platform maintainers
+    source_of_truth: platform_console/app.py, platform_console/links.py
+    paths: ["platform_console/*"]
+    done:
+      - Reads only through the read tier; links to the tool that owns a detail instead of copying it
+      - States pair a shape with a word; the page works with a service down (its panel says which)
+      - A test with fake read tools and health checks
+    enforced_by: [tests/test_platform_console.py::test_console_imports_no_writer, tests/test_platform_console.py]
+
   - id: branch_write_tool
     name: Branch-write tool (agent workspaces)
     level: L2

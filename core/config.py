@@ -152,6 +152,41 @@ NESSIE_API_URI = os.getenv("NOVALAKE_NESSIE_API_URI", "http://nessie:19120/api/v
 # Module 10 (ADR-022): Cube, the semantic layer. Its REST API signs requests with this secret (local-only default).
 CUBE_URL = os.getenv("NOVALAKE_CUBE_URL", "http://cube:4000").rstrip("/")
 CUBE_API_SECRET = os.getenv("NOVALAKE_CUBE_API_SECRET", "novalake-local-cube-secret")
+
+# Module 11 (ADR-023): the gateway (Caddy, infra/gateway/Caddyfile) gives every web interface a name under one
+# domain instead of a port. Browsers resolve *.localhost to the loopback by themselves. Route -> subdomain
+# ("" is the domain itself: the console); infra/gateway/Caddyfile routes the same names (tests compare them).
+GATEWAY_DOMAIN = os.getenv("NOVALAKE_GATEWAY_DOMAIN", "novalake.localhost").strip().strip(".")
+GATEWAY_PORT = int(os.getenv("NOVALAKE_GATEWAY_PORT", "80"))
+GATEWAY_ROUTES = {
+    "console": "",
+    "dagster": "dagster",
+    "lineage": "lineage",
+    "bi": "bi",
+    "storage": "storage",
+    "catalog": "catalog",
+    "spark": "spark",
+    "lab": "lab",
+}
+
+
+def gateway_host(route: str) -> str:
+    """Host name of a gateway route (``dagster`` -> ``dagster.novalake.localhost``)."""
+    subdomain = GATEWAY_ROUTES[route]
+    return f"{subdomain}.{GATEWAY_DOMAIN}" if subdomain else GATEWAY_DOMAIN
+
+
+def gateway_url(route: str, path: str = "") -> str:
+    """Browser URL of a gateway route, with the port only when it is not 80."""
+    port = "" if GATEWAY_PORT == 80 else f":{GATEWAY_PORT}"
+    return f"http://{gateway_host(route)}{port}{path}"
+
+
+# Web interfaces the console checks from inside the Compose network (the gateway routes the browser to them).
+SUPERSET_URL = os.getenv("NOVALAKE_SUPERSET_URL", "http://superset:8088").rstrip("/")
+SPARK_MASTER_UI_URL = os.getenv("NOVALAKE_SPARK_MASTER_UI_URL", "http://spark-master:8080").rstrip("/")
+GATEWAY_INTERNAL_URL = os.getenv("NOVALAKE_GATEWAY_INTERNAL_URL", "http://gateway:80").rstrip("/")
+
 DEFAULT_BRANCH = "main"
 CATALOG_REF_ENV_VAR = "NOVALAKE_CATALOG_REF"
 
