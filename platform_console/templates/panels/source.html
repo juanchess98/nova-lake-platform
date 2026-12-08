@@ -1,0 +1,39 @@
+{#- Where a detail is defined (ADR-024 phase 6.3): its files with an editor link at the line, and what else changes in the same pull request. -#}
+{%- if bad_target %}
+<div class="note note-failed" role="alert"><p><strong>Nothing to open.</strong> {{ bad_target }}</p></div>
+{%- else %}
+<p class="panel-note">
+  {%- if source.in_feature %}
+  In the worktree of <span class="id">{{ source.environment }}</span>, on its own git branch: commit there, then run its pipeline.
+  {%- else %}
+  In the project checkout. A change reaches <span class="id">{{ source.environment }}</span> through a feature or a branch, then a promotion pull request.
+  {%- endif %}
+</p>
+<ul class="source-list">
+  {%- for file in source.files %}
+  <li>
+    {%- if file.url %}
+    <a class="id source-path" href="{{ file.url }}">{{ file.path }}:{{ file.line }}</a>
+    {%- else %}
+    <span class="id source-path">{{ file.path }}:{{ file.line }}</span>
+    {%- endif %}
+    <span class="panel-note">{{ file.role }}</span>
+  </li>
+  {%- endfor %}
+</ul>
+{%- if not source.host_root %}
+<p class="panel-note">To open these files in your editor, start the stack with <span class="id">run_job up</span>: it tells the console where the project is on this machine.</p>
+{%- endif %}
+<p class="panel-note">
+  <span class="id">{{ source.files[0].path }}</span> is {{ source.item.name | lower_first }}, decided at
+  <a class="id" href="/governance?target={{ source.files[0].path | urlencode }}">{{ source.item.level }}</a>.
+</p>
+{%- if source.together %}
+<h3>Changes with it</h3>
+<ul class="table-list">
+  {%- for path, why in source.together %}
+  <li><span class="id">{{ path }}</span> <span class="panel-note">{{ why }}</span></li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+{%- endif %}

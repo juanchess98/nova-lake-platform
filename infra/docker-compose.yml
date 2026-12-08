@@ -292,12 +292,15 @@ services:
       NOVALAKE_MARQUEZ_URL: http://marquez:5000
       NOVALAKE_MCP_ALLOWED_HOSTS: localhost,127.0.0.1,mcp
       NOVALAKE_SOURCE: cdc
+      # Module 11 phase 6.3 (ADR-024): locate_source reads a feature's files in its worktree.
+      NOVALAKE_ENVIRONMENTS: /opt/novalake-envs
     entrypoint: ["python", "-m", "platform_mcp.server", "--transport", "streamable-http", "--port", "8765"]
     ports:
       - "127.0.0.1:8765:8765"
     volumes:
       # Read-only: the tools read the contract, the registry, and raw files; they never write.
       - ../:/opt/novalake:ro
+      - ${NOVALAKE_ENVIRONMENTS_HOST:-../../novalake-environments}:/opt/novalake-envs:ro
     working_dir: /opt/novalake
 
   # Module 11 (ADR-023): the NovaLake console, a read-only web application over the MCP server's read tier
@@ -317,11 +320,17 @@ services:
       PYTHONPATH: /opt/novalake:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
       NOVALAKE_DAGSTER_URL: http://dagster-webserver:3000/graphql
       NOVALAKE_MARQUEZ_URL: http://marquez:5000
+      # Module 11 phase 6.3 (ADR-024): features' files (locate_source), and the host paths of the checkout and the
+      # worktrees for the editor links (vscode://file/<host path>). run_job sets them; empty hides the links.
+      NOVALAKE_ENVIRONMENTS: /opt/novalake-envs
+      NOVALAKE_HOST_PROJECT_DIR: ${NOVALAKE_HOST_PROJECT_DIR:-}
+      NOVALAKE_HOST_ENVIRONMENTS_DIR: ${NOVALAKE_HOST_ENVIRONMENTS_DIR:-}
     entrypoint: ["python", "-m", "platform_console", "--port", "8090"]
     ports:
       - "127.0.0.1:8090:8090"
     volumes:
       - ../:/opt/novalake:ro
+      - ${NOVALAKE_ENVIRONMENTS_HOST:-../../novalake-environments}:/opt/novalake-envs:ro
     working_dir: /opt/novalake
 
   # Module 11 (ADR-023): the gateway. One name per web interface under NOVALAKE_GATEWAY_DOMAIN

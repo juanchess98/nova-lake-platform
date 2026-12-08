@@ -18,11 +18,12 @@ from core import cdc, semantic
 from core.catalog import RUN_BRANCH_PREFIX, NessieBranches, run_branch_name
 from core.config import DEFAULT_BRANCH, PROJECT_ROOT, QUARANTINE_NAMESPACE, resolve_raw_dir
 from core.contracts import ENTITY, MODEL_TABLE, Contract, Dataset, load_contract
-from core.environments import load_environments
+from core.environments import environments_dir, load_environments
 from core.environments import resolve as resolve_environment
 from core.governance import change_policy
 from core.pipeline import JOBS, tables
 from core.semantic import CubeClient
+from platform_mcp import sources
 from platform_mcp.clients import PARTITION_TAG, RAW_NAMESPACE, DagsterClient, MarquezClient
 from platform_mcp.readonly_sql import QueryResult, run_query
 
@@ -161,6 +162,40 @@ class PlatformTools:
         the same pull request, the version bump, what enforces it, and the actions no level allows.
         """
         return change_policy(target)
+
+    def locate_source(self, target: str, env: str = DEFAULT_BRANCH) -> Dict[str, Any]:
+        """Where a detail is defined, to change it (ADR-024): the files and lines that own a table
+        (``silver.orders``), one of its checks (``gold.daily_revenue#not_empty``), or a measure
+        (``orders.revenue``), and the change policy of the first file (level, what changes together).
+
+        In a feature (``feature/<name>``) the files are its worktree's. In an environment (main, uat, dev) they are
+        the project checkout's: environment worktrees follow their branch and are not edited; a change reaches an
+        environment through a feature or a branch and a pull request."""
+        environment = resolve_environment(env)
+        if environment.is_feature:
+            root, tree = environments_dir() / environment.directory, "feature_worktree"
+            if not root.is_dir():
+                raise ValueError(f"The feature {environment.name} has no worktree here ({root})")
+        else:
+            root, tree = PROJECT_ROOT, "checkout"
+        files = sources.locate(root, target)
+        if not files:
+            raise ValueError(f"No file defines {target} in the {tree.replace('_', ' ')}")
+        policy = change_policy(files[0].path)
+        return {
+            "target": target,
+            "environment": environment.name,
+            "tree": tree,
+            "tree_directory": environment.directory if environment.is_feature else None,
+            "files": [file.as_dict() for file in files],
+            "item": {"type": policy["item"]["type"], "name": policy["item"]["name"],
+                     "level": policy["item"]["level"]["id"]},
+            "changes": [
+                {"id": change["id"], "title": change["title"], "level": change["level"]["id"],
+                 "together": change["together"]}
+                for change in policy["changes"]
+            ],
+        }
 
     def _tables_for(self, dataset: Dataset) -> List[str]:
         return [spec.key for spec in tables() if spec.name == dataset.name]

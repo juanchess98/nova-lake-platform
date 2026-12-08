@@ -33,6 +33,7 @@
       <li><a href="{{ links.dagster_asset(asset.table) }}">Asset in Dagster{{ external() }}</a></li>
       <li><a href="{{ links.marquez_dataset(asset.table) }}">Lineage in Marquez{{ external() }}</a></li>
       <li><a href="{{ links.nessie_table(asset.table) }}">Catalog entry in Nessie{{ external() }}</a></li>
+      <li><a href="/sql?q={{ ('SELECT * FROM novalake.' ~ asset.table) | urlencode }}">Query it in SQL</a></li>
     </ul>
   </header>
 
@@ -121,6 +122,11 @@
         </ul>
       </section>
       {%- endif %}
+
+      <section class="panel" aria-labelledby="source-heading">
+        <h2 id="source-heading">Change this table</h2>
+        <div hx-get="/panels/source?target={{ asset.table | urlencode }}" hx-trigger="load" hx-swap="innerHTML">{{ loading("Finding the files that define it.") }}</div>
+      </section>
 
       <section class="panel" aria-labelledby="lineage-heading">
         <h2 id="lineage-heading">Lineage</h2>

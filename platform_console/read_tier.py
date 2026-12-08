@@ -21,6 +21,7 @@ READ_TOOLS = frozenset(
         "list_branches",
         "get_lineage",
         "query",
+        "locate_source",
         "run_quality_check",
         "get_rejections",
         "inspect_source_file",

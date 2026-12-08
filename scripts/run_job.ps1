@@ -13,6 +13,18 @@ if (-not (Test-Path $envFile)) {
     exit 1
 }
 
+# Module 11 phase 6.3 (ADR-024): the host paths of the checkout and the environment worktrees, for the console's
+# editor links (vscode://file/...). A value in .env or the environment wins.
+foreach ($pair in @(
+        @("NOVALAKE_HOST_PROJECT_DIR", (Get-Location).Path),
+        @("NOVALAKE_HOST_ENVIRONMENTS_DIR", (Join-Path (Split-Path (Get-Location).Path -Parent) "novalake-environments"))
+    )) {
+    $name, $value = $pair
+    if (-not [Environment]::GetEnvironmentVariable($name) -and -not (Select-String -Path $envFile -Pattern "^$name=" -Quiet)) {
+        [Environment]::SetEnvironmentVariable($name, $value)
+    }
+}
+
 $submitBase = @(
     "/opt/spark/bin/spark-submit",
     "--master",
