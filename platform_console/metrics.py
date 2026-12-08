@@ -21,7 +21,7 @@ import yaml
 
 from core import semantic
 from core.config import PROJECT_ROOT
-from platform_console import links
+from platform_console import charts, links
 
 BUNDLE_DIR = PROJECT_ROOT / "bi" / "dashboards"
 QUERY_ROW_LIMIT = 100
@@ -410,3 +410,14 @@ def summarize_answer(answer: Mapping[str, Any], measure: Measure, form: QueryFor
     }
     adds_currencies = measure.is_money and bool(currency_members) and form.by not in currency_members
     return Answer(columns, table, total, bool(answer.get("truncated")), dict(answer.get("query") or {}), adds_currencies)
+
+
+def chart(answer: Mapping[str, Any], measure: Measure, form: QueryForm) -> Tuple[Optional[charts.Chart], str]:
+    """The measure by period as lines (phase 6.4), one per value of the grouping; none without a period."""
+    if not form.grain:
+        return None, ""
+    return charts.measure_by_period(
+        answer.get("rows") or [], f"{form.time}.{form.grain}", measure.name, form.by,
+        lambda period: format_period(period, form.grain), lambda value: format_value(value, measure),
+        measure.member.replace("_", " ").capitalize(),
+    )

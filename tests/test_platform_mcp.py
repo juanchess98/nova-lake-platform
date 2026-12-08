@@ -357,7 +357,7 @@ def test_server_exposes_only_read_only_tools():
     assert {tool.name for tool in tools} == {
         "list_environments", "list_datasets", "describe_dataset", "list_runs", "get_run_status", "get_asset_checks", "list_branches",
         "get_lineage", "query", "run_quality_check", "get_rejections", "inspect_source_file", "get_ingestion_status",
-        "get_change_policy", "locate_source", "list_metrics", "query_metric",
+        "get_change_policy", "locate_source", "list_metrics", "query_metric", "get_table_history",
     }
     for tool in tools:
         assert tool.annotations.read_only_hint is True and tool.annotations.destructive_hint is False
@@ -457,7 +457,7 @@ def test_eval_preflight_lists_the_tools_over_http():
     deadline = time.monotonic() + 20
     while True:
         try:
-            assert check_mcp_server(endpoint, timeout=2) == ("novalake", 17)
+            assert check_mcp_server(endpoint, timeout=2) == ("novalake", 18)
             break
         except Exception:
             if time.monotonic() > deadline:
@@ -472,7 +472,7 @@ def test_eval_preflight_lists_the_tools_over_stdio():
 
     # The same command shape the host uses inside docker exec: the server module over stdio.
     endpoint = MCPEndpoint(command=(sys.executable, "-m", "platform_mcp.server"))
-    assert check_mcp_server(endpoint, timeout=60) == ("novalake", 17)
+    assert check_mcp_server(endpoint, timeout=60) == ("novalake", 18)
 
 
 def test_claude_code_config_matches_the_eval_command():

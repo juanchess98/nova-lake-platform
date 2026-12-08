@@ -51,6 +51,7 @@ metadata/datasets.yaml is the data contract.
 To diagnose a run: get_run_status first (step errors, failed and warning checks, row counts), then follow
 the evidence with describe_dataset, inspect_source_file (CSV runs), get_ingestion_status (CDC runs),
 get_rejections, run_quality_check, get_lineage, and query (DuckDB, one SELECT, on main or the run's branch).
+get_table_history says when a table's row count changed and how long an environment went without a publish.
 
 Business questions (revenue, orders, average order value, payment success, delivery rates): list_metrics,
 then query_metric. They answer with the governed measures of the semantic layer (Cube), defined once,
@@ -114,6 +115,13 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         error each job logged (its exception), failed blocking checks, warning checks, row counts and rejection counts per table, the run's
         environment, its Nessie branch and whether it still exists."""
         return platform.get_run_status(run_id)
+
+    def get_table_history(table: str, env: str = "main", limit: int = 30) -> Dict[str, Any]:
+        """A table's history in one environment (main, uat, dev, feature/<name>), newest first: each pipeline
+        run that wrote it, when (epoch seconds), its row count, and whether the run published into the
+        environment. Also the contract's freshness in hours. Use it to see when row counts changed, or how long
+        an environment went without a publish."""
+        return platform.get_table_history(table, env, limit)
 
     def get_asset_checks(table: str, run_id: str = "", env: str = "") -> Dict[str, Any]:
         """Check results for one table, such as "silver.orders" or "bronze.products", in a run
@@ -213,6 +221,7 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         list_runs,
         get_run_status,
         get_asset_checks,
+        get_table_history,
         list_branches,
         get_lineage,
         query,

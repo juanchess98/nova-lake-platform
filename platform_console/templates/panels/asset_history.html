@@ -1,0 +1,11 @@
+{%- from "_charts.html" import chart -%}
+{%- if not history.entries %}
+<p class="empty">No pipeline run of <span class="id">{{ env.name }}</span> has written this table yet.</p>
+{%- else %}
+{%- set last = history.entries[0] %}
+<p class="panel-note">{{ history.entries | length }} {{ "run" if history.entries | length == 1 else "runs" }} of <span class="id">{{ env.name }}</span> wrote it; the latest, <a class="id" href="/runs/{{ last.run_id }}">{{ last.run_id[:8] }}</a>, {{ "published" if last.published else "did not publish" }}.</p>
+<div class="chart-pair">
+  {%- if row_chart %}{{ chart(row_chart) }}{% else %}<p class="panel-note">A chart of its rows needs two runs or more.</p>{% endif %}
+  {%- if gap_chart %}{{ chart(gap_chart) }}{% else %}<p class="panel-note">No run has published it into <span class="id">{{ env.name }}</span>, so there is no freshness to chart.</p>{% endif %}
+</div>
+{%- endif %}

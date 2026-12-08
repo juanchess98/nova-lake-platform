@@ -1,3 +1,4 @@
+{%- from "_charts.html" import chart as draw_chart -%}
 {%- if preview and not bad_query %}
 <div class="note note-warning" role="note"><p><strong>A preview.</strong> {{ preview }}</p></div>
 {%- endif %}
@@ -13,6 +14,7 @@
 {%- elif not answer.rows %}
 <p class="empty">No rows. Try a wider date range.</p>
 {%- else %}
+{%- if chart %}{{ draw_chart(chart) }}{% elif chart_note %}<p class="panel-note">{{ chart_note }}</p>{% endif %}
 <div class="sample-scroll" tabindex="0" role="region" aria-label="Values of {{ measure.name }}">
   <table class="sample metric-rows">
     <thead><tr>{% for column in answer.columns %}<th scope="col" {% if loop.last %}class="num"{% endif %}>{{ column }}</th>{% endfor %}</tr></thead>

@@ -6,8 +6,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ crumbs[-1][0] }} | NovaLake</title>
   <link rel="icon" href="/static/img/mark.svg" type="image/svg+xml">
+  <script>
+    // The chosen theme, before the first paint (the toggle in the top bar sets it; otherwise the system's).
+    try { const theme = localStorage.getItem("novalake-theme"); if (theme) document.documentElement.dataset.theme = theme; } catch (error) {}
+  </script>
   <link rel="stylesheet" href="/static/css/novalake.css">
   <script src="/static/js/htmx.min.js" defer></script>
+  <script src="/static/js/console.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -73,6 +78,16 @@
                  value="{{ query or '' }}" autocomplete="off">
           <kbd aria-hidden="true">/</kbd>
         </form>
+        <div class="topbar-tools">
+          <button type="button" class="icon-button" id="palette-open" aria-haspopup="dialog" aria-controls="palette" title="Go to a page, table, or measure (Ctrl K)">
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 4.5h10M3 8h10M3 11.5h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            <span class="visually-hidden">Go to a page, table, or measure</span><kbd aria-hidden="true">Ctrl K</kbd>
+          </button>
+          <button type="button" class="icon-button" id="theme-toggle" aria-pressed="false" title="Dark theme">
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1Z" fill="currentColor"/></svg>
+            <span class="visually-hidden">Dark theme</span>
+          </button>
+        </div>
       </header>
 
       {%- if env.is_production %}
@@ -86,6 +101,13 @@
       </main>
     </div>
   </div>
+  <dialog class="palette" id="palette" aria-label="Go to a page, table, or measure">
+    <input class="palette-input" type="search" name="q" placeholder="Go to a page, table, or measure" autocomplete="off"
+           aria-label="Go to" aria-controls="palette-results"
+           hx-get="/panels/palette" hx-trigger="input delay:120ms" hx-target="#palette-results" hx-swap="innerHTML">
+    <ul class="palette-results" id="palette-results" role="listbox" aria-label="Results"></ul>
+    <p class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> to choose</span><span><kbd>Enter</kbd> to open</span><span><kbd>Esc</kbd> to close</span></p>
+  </dialog>
   <script>
     // Choosing an environment shows it at once; the Show button stays for keyboards and without scripts.
     document.getElementById("env-select").addEventListener("change", (event) => event.target.form.submit());
