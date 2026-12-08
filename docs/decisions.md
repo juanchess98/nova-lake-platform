@@ -1384,3 +1384,13 @@ Date: 2026-12-07. Actions and features:
 - **The console posts actions from its own pages only** (the `Origin` header must be the console's). Actions are confirmed, not authorized: the platform stays local and single-user.
 - **Agent workspaces appear as features owned by an agent** from their validation runs (`novalake/workspace`): the read tier runs in a container without git.
 - Action runs belong to no environment: the read tools report them as `platform`, and the runs page lists them unfiltered.
+
+### Addendum: Phase 6.3 Implementation Notes
+
+Date: 2026-12-07. Development from the console:
+
+- **A read tool says where a detail is defined.** `locate_source(target, env)` (`platform_mcp/sources.py`) answers for a table (`gold.daily_revenue`), one of its checks (`gold.daily_revenue#not_empty`), or a measure (`orders.revenue`) with files and lines: the job's function (`transform_<entity>`, `quality_rules` for quarantine, `build_<name>`), the entry in the contract, the pinned definition, and the registry; the registry entry of a check, or the `core/quality.py` helper that builds it from the contract; the cube entry of a measure and its reconciliation. Plain text search, no import, so a feature's files are located even when they do not import. It adds the change policy of the first file (its level and what changes together), so agents and the console read the same answer.
+- **Edits happen where code is written.** In a feature, the files are its worktree's (it has its own git branch). In `main`, `uat`, or `dev` they are the project checkout's: environment worktrees follow their branch at a detached commit and `sync` refuses local changes, so a change reaches an environment through a feature or a branch and a promotion pull request, and the panel says so.
+- **Editor links are `vscode://file/<host path>:<line>`** (`links.editor`). The console runs in a container, so `run_job up` passes the host paths of the checkout and of the environments directory (`NOVALAKE_HOST_PROJECT_DIR`, `NOVALAKE_HOST_ENVIRONMENTS_DIR`; `.env` can set them). Without them the files and lines still show, without links. The MCP and console containers mount the environments directory read-only (`/opt/novalake-envs`).
+- **Pages link to their source:** a "Change this table" panel on each data asset page, "Change this measure" on each measure page, and "Change this check" on every check, which opens `/source?target=<table>#<check>`.
+- **The SQL page** (`/sql`) runs one read-only `SELECT` through the `query` read tool on the chosen environment's Nessie branch, at most 200 rows. A query the guard or DuckDB refuses says why; a service that does not answer says which. The data asset pages link to it with the table's query.

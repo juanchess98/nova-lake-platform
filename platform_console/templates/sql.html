@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="ops sql">
+  <h1 class="page-title">SQL</h1>
+  <p class="lede">
+    One read-only <span class="id">SELECT</span> on the data of <span class="id">{{ env.name }}</span>, with DuckDB on the
+    Nessie branch <span class="id">{{ env.nessie_branch }}</span>: the <span class="id">query</span> read tool agents use.
+    Tables are <span class="id">novalake.&lt;layer&gt;.&lt;table&gt;</span>. For business numbers, use the <a href="/metrics">governed measures</a>.
+  </p>
+
+  <form class="sql-form" action="/sql" method="get">
+    <label class="filter-label" for="sql-query">Query</label>
+    <textarea id="sql-query" name="q" rows="6" maxlength="{{ max_length }}" spellcheck="false" required
+              placeholder="SELECT * FROM novalake.gold.daily_revenue">{{ answer.sql }}</textarea>
+    <button type="submit">Run on {{ env.nessie_branch }}</button>
+  </form>
+  <nav class="chip-links" aria-label="Example queries">
+    {%- for example in examples %}
+    <a class="chip-link id" href="/sql?q={{ example | urlencode }}">{{ example }}</a>
+    {%- endfor %}
+  </nav>
+
+  {%- if error %}
+  <div class="note note-failed" role="alert"><p><strong>DuckDB on {{ env.nessie_branch }} did not answer.</strong> {{ error }}</p></div>
+  {%- elif answer.refused %}
+  <div class="note note-failed" role="alert"><p><strong>The query did not run.</strong> {{ answer.refused }}</p></div>
+  {%- elif answer.ran %}
+  <section class="panel sql-answer" aria-labelledby="answer-heading">
+    <h2 id="answer-heading">{{ answer.rows | length }} {{ "row" if answer.rows | length == 1 else "rows" }} on <span class="id">{{ answer.ref }}</span></h2>
+    {%- if answer.truncated %}<p class="panel-note">The first {{ row_limit }} rows. Narrow the query to see others.</p>{% endif %}
+    {%- if answer.rows %}
+    <div class="sample-scroll" tabindex="0" role="region" aria-label="Rows of the query">
+      <table class="sample">
+        <thead><tr>{% for column in answer.columns %}<th scope="col" class="id">{{ column }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {%- for row in answer.rows %}
+          <tr>{% for value in row %}<td class="id">{{ "NULL" if value is none else value }}</td>{% endfor %}</tr>
+          {%- endfor %}
+        </tbody>
+      </table>
+    </div>
+    {%- else %}
+    <p class="empty">The query returned no rows.</p>
+    {%- endif %}
+  </section>
+  {%- endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="ops source">
+  <h1 class="page-title">Change <span class="id">{{ target }}</span></h1>
+  <p class="lede">The files that define it, each opened in your editor at its line, and what the operating framework asks to change with it.</p>
+  {%- if error %}
+  <div class="note note-failed" role="alert"><p><strong>The platform did not answer.</strong> {{ error }}</p></div>
+  {%- else %}
+  <section class="panel" aria-labelledby="source-heading">
+    <h2 id="source-heading">Where it is defined</h2>
+    {% include "panels/source.html" %}
+  </section>
+  {%- endif %}
+</div>
+{% endblock %}

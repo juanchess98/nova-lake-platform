@@ -22,6 +22,7 @@ from core.config import DEFAULT_BRANCH, GATEWAY_DOMAIN
 from core.environments import Environment, load_environments
 from platform_console import (
     catalog,
+    develop,
     environment,
     features,
     governance,
@@ -31,6 +32,7 @@ from platform_console import (
     metrics,
     operate,
     operations,
+    sql,
 )
 from platform_console.read_tier import ReadTier
 
@@ -46,6 +48,7 @@ SECTIONS = (
     ("features", "Features", "/features"),
     ("branches", "Branches", "/branches"),
     ("ingestion", "Ingestion", "/ingestion"),
+    ("sql", "SQL", "/sql"),
     ("metrics", "Metrics", "/metrics"),
     ("governance", "Governance", "/governance"),
 )
@@ -399,7 +402,43 @@ def create_app(
             status_code=404 if lookup_error else 200,
         )
 
+    def locate(request: Request) -> Tuple[Dict[str, Any], int]:
+        """The context of the source panel and page: the files of ``?target=`` in the chosen environment."""
+        target = request.query_params.get("target", "").strip()[:200]
+        env = current_environment(request)
+        try:
+            return {"target": target, "source": develop.development(read.locate_source(target, env=env.name))}, 200
+        except ValueError as error:  # an unknown target, or a feature without a worktree here
+            return {"target": target, "bad_target": str(error)}, 404
+
+    def sql_page(request: Request) -> Response:
+        """One read-only SELECT on the chosen environment's branch, through the ``query`` read tool."""
+        env = current_environment(request)
+        context: Dict[str, Any] = {
+            "examples": sql.EXAMPLES, "max_length": sql.MAX_LENGTH, "row_limit": sql.ROW_LIMIT,
+            "answer": sql.Answer(sql=sql.clean(request.query_params.get("q", ""))),
+        }
+        try:
+            context["answer"] = sql.run(read, request.query_params.get("q", ""), env.nessie_branch)
+        except Exception as error:  # noqa: BLE001
+            context["error"] = _service_error(error)
+        return page(request, "sql.html", "sql", [("SQL", None)], env=env, **context)
+
+    def source_page(request: Request) -> Response:
+        try:
+            context, status = locate(request)
+        except Exception as error:  # noqa: BLE001
+            context, status = {"target": request.query_params.get("target", ""), "error": _service_error(error)}, 200
+        return page(request, "source.html", "", [("Change", None)], status_code=status, **context)
+
     # --- Panels (htmx) -------------------------------------------------------------------------
+
+    def source_panel(request: Request) -> Response:
+        try:
+            context, _ = locate(request)  # htmx swaps only 2xx answers: a bad target says so in the panel
+        except Exception as error:  # noqa: BLE001
+            return panel_error(request, "The MCP read tools", error)
+        return panel(request, "panels/source.html", **context)
 
     def services_panel(request: Request) -> Response:
         try:
@@ -521,8 +560,11 @@ def create_app(
             Route("/metrics", metrics_page),
             Route("/metrics/{measure}", metric_page),
             Route("/governance", governance_page),
+            Route("/source", source_page),
+            Route("/sql", sql_page),
             Route("/panels/services", services_panel),
             Route("/panels/run", run_panel),
+            Route("/panels/source", source_panel),
             Route("/panels/datasets/{table}/checks", checks_panel),
             Route("/panels/datasets/{table}/main", main_panel),
             Route("/panels/datasets/{table}/lineage", lineage_panel),

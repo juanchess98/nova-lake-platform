@@ -170,6 +170,15 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         level allows. Ask before acting; report a change above your level instead of making it."""
         return platform.get_change_policy(target)
 
+    def locate_source(target: str, env: str = "main") -> Dict[str, Any]:
+        """Where a detail is defined, to change it: the files and 1-based lines that own a table
+        ("silver.orders"), one of its checks ("gold.daily_revenue#not_empty"), or a governed measure
+        ("orders.revenue"): the job, the contract entry, the pinned definition, the registry, the cube. Also the
+        change policy of the first file: its item type, level, and the change types with what changes together.
+        env "feature/<name>" reads that feature's worktree; main, uat, and dev read the project checkout, because
+        environment worktrees are never edited (changes reach them through a pull request)."""
+        return platform.locate_source(target, env)
+
     def list_metrics() -> Dict[str, Any]:
         """The governed business measures (for example orders.revenue, orders.avg_order_value,
         payments.payment_success_rate, shipments.delivery_rate) with description, owner, and version; the
@@ -212,6 +221,7 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         inspect_source_file,
         get_ingestion_status,
         get_change_policy,
+        locate_source,
         list_metrics,
         query_metric,
     ):

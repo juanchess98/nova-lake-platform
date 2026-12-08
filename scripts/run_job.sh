@@ -5,6 +5,16 @@ COMPOSE_FILE="infra/docker-compose.yml"
 SPARK_SUBMIT="/opt/spark/bin/spark-submit --master spark://spark-master:7077"
 ENV_FILE=".env"
 
+# Module 11 phase 6.3 (ADR-024): the host paths of the checkout and the environment worktrees, for the console's
+# editor links (vscode://file/...). A value in .env or the environment wins. pwd -W gives C:/... in Git Bash.
+host_dir="$(pwd -W 2>/dev/null || pwd)"
+if [[ -z "${NOVALAKE_HOST_PROJECT_DIR:-}" ]] && ! grep -q '^NOVALAKE_HOST_PROJECT_DIR=' "$ENV_FILE" 2>/dev/null; then
+  export NOVALAKE_HOST_PROJECT_DIR="$host_dir"
+fi
+if [[ -z "${NOVALAKE_HOST_ENVIRONMENTS_DIR:-}" ]] && ! grep -q '^NOVALAKE_HOST_ENVIRONMENTS_DIR=' "$ENV_FILE" 2>/dev/null; then
+  export NOVALAKE_HOST_ENVIRONMENTS_DIR="$(dirname "$host_dir")/novalake-environments"
+fi
+
 BRONZE_JOBS=(
   "/opt/novalake/ingestion/batch/load_customers_to_bronze.py"
   "/opt/novalake/ingestion/batch/load_products_to_bronze.py"

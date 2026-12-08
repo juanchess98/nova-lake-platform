@@ -1,6 +1,6 @@
 # Module 11 Phase 6 - Environments, Feature Branches, and Actions from the Console (Plan)
 
-Status: phases 6.1 (environments) and 6.2 (actions and features) done; phases 6.3 to 6.5 planned. ADR-024 is accepted. Rationale, alternatives, and the spike results: ADR-024 in `docs/decisions.md`.
+Status: phases 6.1 (environments), 6.2 (actions and features), and 6.3 (development from the console) done; phases 6.4 and 6.5 planned. ADR-024 is accepted. Rationale, alternatives, and the spike results: ADR-024 in `docs/decisions.md`.
 
 Module 11 gave people one address and a read-only console. Phase 6 turns the console into a place to work end to end:
 
@@ -128,6 +128,8 @@ Result (2026-12-07): done. The actions are data (`core/actions.py`); `novalake_o
 
 - "Edit" links into the person's editor (`vscode://`), at the file and line that own a detail, in the chosen environment's worktree, with the files that change together from `governance/framework.yaml`.
 - A SQL page: one read-only `SELECT` through the `query` read tool on the chosen environment.
+
+Result (2026-12-07): done. The read tool `locate_source` gives the files and lines of a table, a check, or a measure, with the change policy; the console links each to the person's editor (`vscode://`) in a feature's worktree or the project checkout (environment worktrees are not edited), with the host paths `run_job up` passes. The SQL page runs the `query` read tool on the chosen environment. Details: the phase 6.3 addendum to ADR-024.
 
 ### Phase 6.4 - Visual pass
 

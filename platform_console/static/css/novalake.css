@@ -864,3 +864,23 @@ section.policy-result { padding: var(--space-5); background: var(--paper); borde
   .state-mark { forced-color-adjust: none; background: CanvasText; }
   .stratum { border-left-color: CanvasText; }
 }
+
+/* Development (ADR-024 phase 6.3): where a detail is defined, and the SQL page. */
+.source-list { list-style: none; margin: var(--space-3) 0; padding: 0; display: grid; gap: var(--space-2); }
+.source-list .panel-note { display: block; }
+.source-path { font-weight: 600; overflow-wrap: anywhere; }
+.sql-form { display: grid; gap: var(--space-2); max-width: 60rem; }
+.sql-form textarea {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--limestone);
+  color: var(--ink);
+  font-family: var(--font-id);
+  font-size: var(--step--1);
+  resize: vertical;
+}
+.sql-form textarea:focus { background: var(--paper); border-color: var(--current); outline: none; box-shadow: 0 0 0 1px var(--current); }
+.sql-form button { justify-self: start; }
+.sql-answer { margin-top: var(--space-5); }

@@ -111,3 +111,12 @@ def pull_requests(head: str, base: str) -> Optional[str]:
     if not url:
         return None
     return f"{url}/pulls?{urlencode({'q': f'is:pr head:{head} base:{base}'})}"
+
+
+def editor(host_path: str, line: int = 1) -> str:
+    """Open a file at a line in the person's editor (VS Code's URL handler, ADR-024 phase 6.3). ``host_path`` is
+    the file's absolute path on the person's machine."""
+    path = host_path.replace("\\", "/")
+    if not path.startswith("/"):
+        path = "/" + path  # C:/x -> /C:/x
+    return f"vscode://file{quote(path, safe='/:')}:{max(1, int(line))}"

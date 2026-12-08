@@ -33,15 +33,16 @@
       {%- endfor %}
     </dl>
     {%- endif %}
-    {%- if row.state in ("failed", "warning") %}
     <p class="check-links">
+      {%- if row.state in ("failed", "warning") %}
       <a href="{{ checks.run_url }}">The run{{ external() }}</a>
       <a href="{{ links.marquez_dataset(asset.table) }}">Lineage{{ external() }}</a>
       {%- if asset.quarantine_table %}
       <a href="{% if asset.layer == 'quarantine' %}#rejections{% else %}/datasets/{{ asset.quarantine_table }}#rejections{% endif %}">Rejected rows</a>
       {%- endif %}
+      {%- endif %}
+      <a href="/source?target={{ (asset.table ~ '#' ~ row.name) | urlencode }}">Change this check</a>
     </p>
-    {%- endif %}
   </li>
   {%- endfor %}
 </ul>
