@@ -44,6 +44,16 @@
         <div hx-get="{{ base }}/checks" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the latest checks from Dagster.") }}</div>
       </section>
 
+      <section class="panel" aria-labelledby="history-heading">
+        <h2 id="history-heading">History on <span class="id">{{ env.name }}</span></h2>
+        <div hx-get="{{ base }}/history" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the table's runs from Dagster.") }}</div>
+      </section>
+
+      <section class="panel" aria-labelledby="lineage-heading">
+        <h2 id="lineage-heading">Lineage</h2>
+        <div hx-get="{{ base }}/lineage" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading lineage from Marquez.") }}</div>
+      </section>
+
       <section class="panel" aria-labelledby="main-heading">
         <h2 id="main-heading">On <span class="id">{{ env.nessie_branch }}</span></h2>
         <div hx-get="{{ base }}/main" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading the table on " ~ env.nessie_branch ~ " with DuckDB.") }}</div>
@@ -128,10 +138,6 @@
         <div hx-get="/panels/source?target={{ asset.table | urlencode }}" hx-trigger="load" hx-swap="innerHTML">{{ loading("Finding the files that define it.") }}</div>
       </section>
 
-      <section class="panel" aria-labelledby="lineage-heading">
-        <h2 id="lineage-heading">Lineage</h2>
-        <div hx-get="{{ base }}/lineage" hx-trigger="load" hx-swap="innerHTML">{{ loading("Reading lineage from Marquez.") }}</div>
-      </section>
     </aside>
   </div>
 </article>

@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "_macros.html" import external, run_state %}
+{% from "_charts.html" import chart %}
 {% block content %}
-<div class="ops">
+<div class="ops runs-page"{% if running %} hx-get="{{ here }}" hx-trigger="every {{ poll_seconds }}s" hx-select=".runs-page" hx-swap="outerHTML"{% endif %}>
   <h1 class="page-title">Runs</h1>
   <p class="lede">
     The newest {{ rows | length if rows else "" }} Dagster runs. Pipeline runs of <span class="id">{{ env.name }}</span> publish to <span class="id">{{ env.nessie_branch }}</span> when every blocking check passes;
@@ -21,6 +22,8 @@
   {%- elif not rows %}
   <p class="empty">No runs yet. Start the pipeline with <code>run_job pipeline</code>.</p>
   {%- else %}
+  {%- if durations %}<section class="panel chart-panel" aria-label="Run durations">{{ chart(durations) }}</section>{% endif %}
+  {%- if running %}<p class="panel-note live-note" role="status">{{ "A run is running" }}: this page updates every {{ poll_seconds }} seconds.</p>{% endif %}
   <table class="data-table runs-table">
     <thead>
       <tr>

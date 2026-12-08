@@ -1,0 +1,146 @@
+{#- Charts (ADR-024 phase 6.4): the geometry comes from platform_console/charts.py, in percent of the plot.
+    Every chart has its table view; hover and keyboard focus show each target's value (static/js/console.js). -#}
+
+{%- macro chart(c) -%}
+<figure class="chart chart-{{ c.kind }}">
+  <figcaption class="chart-head">
+    <span class="chart-title">{{ c.title }}</span>
+    {%- if c.unit %}<span class="chart-unit">{{ c.unit }}</span>{% endif %}
+  </figcaption>
+  {%- if c.legend %}
+  <ul class="chart-legend">
+    {%- for slot, name in c.legend %}
+    <li><span class="chart-key-line" style="--series: var(--series-{{ slot }})" aria-hidden="true"></span>{{ name }}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  <div class="chart-frame">
+    <div class="chart-y" aria-hidden="true">
+      {%- for tick in c.y_ticks %}<span style="bottom: {{ '%.2f' % tick.position }}%">{{ tick.label }}</span>{% endfor %}
+    </div>
+    <div class="chart-plot" role="group" aria-label="{{ c.summary }}">
+      {%- for tick in c.y_ticks %}<span class="chart-grid{% if loop.first %} chart-baseline{% endif %}" style="bottom: {{ '%.2f' % tick.position }}%" aria-hidden="true"></span>{% endfor %}
+      {%- for rule in c.rules %}
+      <span class="chart-rule chart-rule-{{ rule.state }}" style="bottom: {{ '%.2f' % rule.y }}%" aria-hidden="true"></span>
+      {%- endfor %}
+      {%- if c.lines %}
+      <svg class="chart-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        {%- for line in c.lines %}<polyline points="{{ line.points }}" style="--series: var(--series-{{ line.slot }})" vector-effect="non-scaling-stroke"/>{% endfor %}
+      </svg>
+      {%- endif %}
+      {%- for dot in c.dots %}<span class="chart-dot{% if dot.hollow %} chart-dot-hollow{% endif %}" style="left: {{ '%.2f' % dot.x }}%; bottom: {{ '%.2f' % dot.y }}%; --series: var(--series-{{ dot.slot }})" aria-hidden="true"></span>{% endfor %}
+      {%- for band in c.bands %}
+      {%- set bar = c.bars[loop.index0] if c.bars else none %}
+      {%- set tag = "a" if band.href else "span" %}
+      <{{ tag }} class="chart-band" {% if band.href %}href="{{ band.href }}"{% else %}tabindex="0"{% endif %}
+         style="left: {{ '%.2f' % band.left }}%; width: {{ '%.2f' % band.width }}%"
+         data-value="{{ band.value }}" data-label="{{ band.label }}" aria-label="{{ band.value }}, {{ band.label }}">
+        {%- if bar %}
+        <span class="chart-bar" style="height: {{ '%.2f' % bar.height }}%; {% if bar.color %}--series: var(--{{ bar.color }}){% else %}--series: var(--series-{{ bar.slot }}){% endif %}"></span>
+        {%- if bar.mark %}<span class="state state-{{ bar.mark }} chart-bar-mark" style="bottom: calc({{ '%.2f' % bar.height }}% + 4px)"><span class="state-mark" aria-hidden="true"></span></span>{% endif %}
+        {%- else %}
+        <span class="chart-hair" style="left: {{ '%.2f' % ((band.x - band.left) / band.width * 100) }}%" aria-hidden="true"></span>
+        {%- endif %}
+      </{{ tag }}>
+      {%- endfor %}
+    </div>
+    <div class="chart-x" aria-hidden="true">
+      {%- for tick in c.x_ticks %}<span class="{% if tick.minor %}chart-tick-minor{% endif %}{% if loop.first %} chart-tick-first{% elif loop.last %} chart-tick-last{% endif %}" style="left: {{ '%.2f' % tick.position }}%">{{ tick.label }}</span>{% endfor %}
+    </div>
+  </div>
+  {%- if c.keys %}
+  <ul class="chart-keys">
+    {%- for mark, meaning in c.keys %}
+    <li>
+      {%- if mark == "hollow" %}<span class="chart-dot chart-dot-hollow chart-key-dot" style="--series: var(--series-1)" aria-hidden="true"></span>
+      {%- elif mark.startswith("rule-") %}<span class="chart-key-rule chart-rule-{{ mark[5:] }}" aria-hidden="true"></span>
+      {%- else %}<span class="state state-{{ mark }}"><span class="state-mark" aria-hidden="true"></span></span>{% endif %}
+      {{ meaning }}
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- if c.table_rows %}
+  <details class="chart-table">
+    <summary>Show as a table</summary>
+    <div class="sample-scroll" tabindex="0" role="region" aria-label="{{ c.title }} as a table">
+      <table class="sample">
+        <thead><tr>{% for column in c.table_columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for row in c.table_rows %}<tr>{% for value in row %}<td class="id">{{ value }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </details>
+  {%- endif %}
+</figure>
+{%- endmacro -%}
+
+{#- A run's steps on a time axis, grouped by layer. -#}
+{%- macro timeline(t) -%}
+<div class="timeline" role="group" aria-label="The run's steps over time: {{ t.total }} in all">
+  <div class="timeline-axis" aria-hidden="true">
+    <span class="timeline-name"></span>
+    <span class="timeline-track">{% for tick in t.ticks %}<span {% if tick.minor %}class="chart-tick-minor" {% endif %}style="left: {{ '%.2f' % tick.position }}%">{{ tick.label }}</span>{% endfor %}</span>
+  </div>
+  {%- for layer in t.layers %}
+  <div class="timeline-layer timeline-{{ layer.key }}">
+    <h3 class="timeline-layer-name"><span class="layer-swatch" aria-hidden="true"></span>{{ layer.name }}</h3>
+    <ul class="timeline-steps">
+      {%- for step in layer.steps %}
+      <li class="timeline-row">
+        <span class="timeline-name id">{{ step.step }}</span>
+        <span class="timeline-track">
+          {%- for tick in t.ticks %}<span class="timeline-grid" style="left: {{ '%.2f' % tick.position }}%" aria-hidden="true"></span>{% endfor %}
+          {%- if step.width %}
+          <span class="timeline-bar timeline-bar-{{ step.status | lower }}" style="left: {{ '%.2f' % step.left }}%; width: {{ '%.2f' % step.width }}%"
+                tabindex="0" data-value="{{ step.took }}" data-label="{{ step.step }}, {{ step.status | lower | replace('_', ' ') }}"
+                aria-label="{{ step.step }}: {{ step.took }}, {{ step.status | lower | replace('_', ' ') }}"></span>
+          {%- endif %}
+        </span>
+        <span class="timeline-took">
+          {%- if step.status == "FAILURE" %}<span class="state state-failed"><span class="state-mark" aria-hidden="true"></span>Failed</span>
+          {%- elif step.status == "IN_PROGRESS" %}<span class="state state-idle"><span class="state-mark" aria-hidden="true"></span>Running</span>
+          {%- elif step.status == "SKIPPED" %}<span class="state state-idle"><span class="state-mark" aria-hidden="true"></span>Skipped</span>
+          {%- elif not step.width %}<span class="state state-idle"><span class="state-mark" aria-hidden="true"></span>Waiting</span>
+          {%- endif %}
+          {%- if step.took %} {{ step.took }}{% endif %}
+        </span>
+      </li>
+      {%- endfor %}
+    </ul>
+  </div>
+  {%- endfor %}
+</div>
+{%- endmacro -%}
+
+{#- A table between what it reads and what reads it. -#}
+{%- macro node(n, here=false) -%}
+{%- if n.href %}<a class="graph-node graph-{{ n.layer }}" href="{{ n.href }}"><span class="layer-swatch" aria-hidden="true"></span><span class="id">{{ n.label }}</span></a>
+{%- else %}<span class="graph-node graph-{{ n.layer }}{% if here %} graph-here{% endif %}" {% if here %}aria-current="page"{% endif %}><span class="layer-swatch" aria-hidden="true"></span><span class="id">{{ n.label }}</span></span>{% endif %}
+{%- endmacro -%}
+
+{%- macro lineage(g) -%}
+<div class="graph">
+  <div class="graph-heads">
+    <h3 class="graph-heading">Reads</h3>
+    <span></span>
+    <span></span>
+    <span></span>
+    <h3 class="graph-heading">Read by</h3>
+  </div>
+  <div class="graph-body" style="--rows: {{ g.rows }}">
+    <ul class="graph-column graph-upstream" aria-label="Reads">
+      {%- for n in g.upstream %}<li>{{ node(n) }}</li>{% else %}<li class="panel-note">Nothing: it starts the flow.</li>{% endfor %}
+    </ul>
+    <svg class="graph-edges" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      {%- for d in g.left_edges %}<path d="{{ d }}" vector-effect="non-scaling-stroke"/>{% endfor %}
+    </svg>
+    <ul class="graph-column graph-center" aria-label="This table"><li>{{ node(g.center, here=true) }}</li></ul>
+    <svg class="graph-edges" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      {%- for d in g.right_edges %}<path d="{{ d }}" vector-effect="non-scaling-stroke"/>{% endfor %}
+    </svg>
+    <ul class="graph-column graph-downstream" aria-label="Read by">
+      {%- for n in g.downstream %}<li>{{ node(n) }}</li>{% else %}<li class="panel-note">Nothing reads it.</li>{% endfor %}
+    </ul>
+  </div>
+</div>
+{%- endmacro -%}

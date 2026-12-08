@@ -1,6 +1,6 @@
 # Module 11 Phase 6 - Environments, Feature Branches, and Actions from the Console (Plan)
 
-Status: phases 6.1 (environments), 6.2 (actions and features), and 6.3 (development from the console) done; phases 6.4 and 6.5 planned. ADR-024 is accepted. Rationale, alternatives, and the spike results: ADR-024 in `docs/decisions.md`.
+Status: phases 6.1 (environments), 6.2 (actions and features), 6.3 (development from the console), and 6.4 (visual pass) done; phase 6.5 planned. ADR-024 is accepted. Rationale, alternatives, and the spike results: ADR-024 in `docs/decisions.md`.
 
 Module 11 gave people one address and a read-only console. Phase 6 turns the console into a place to work end to end:
 
@@ -140,6 +140,8 @@ With the `frontend-design` and `dataviz` skills, and a design review of the rend
 - a lineage graph one step up and down on the data asset page;
 - runs that update while they run (htmx polling or server-sent events);
 - a command palette (Ctrl+K) and a dark theme.
+
+Result (2026-12-07): done. New history in the read tools first (`get_table_history`, step timings in `get_run_status`, direct neighbors in `get_lineage`); charts rendered on the server as data (`platform_console/charts.py`) with a table view each; a run's timeline; a one-step lineage graph; the runs pages update every 5 seconds while a run runs; a command palette and a dark theme. The palette was validated for color vision deficiencies on both themes, and the pages reviewed on a phone and a desktop. Details: the phase 6.4 addendum to ADR-024.
 
 ### Phase 6.5 - Framework and documentation
 

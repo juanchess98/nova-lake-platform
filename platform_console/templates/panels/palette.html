@@ -1,0 +1,19 @@
+{#- The command palette's results: links, grouped; the first is selected. -#}
+{%- set ns = namespace(count=0) %}
+{%- if pages %}
+<li class="palette-group" role="presentation">Pages</li>
+{%- for name, href in pages %}{% set ns.count = ns.count + 1 %}<li role="presentation"><a role="option" href="{{ href }}">{{ name }}<span class="palette-hint">page</span></a></li>{% endfor %}
+{%- endif %}
+{%- if tables %}
+<li class="palette-group" role="presentation">Tables</li>
+{%- for table in tables %}{% set ns.count = ns.count + 1 %}<li role="presentation"><a role="option" href="/datasets/{{ table }}"><span class="id">{{ table }}</span><span class="palette-hint">{{ table.split(".")[0] }}</span></a></li>{% endfor %}
+{%- endif %}
+{%- if measures %}
+<li class="palette-group" role="presentation">Measures</li>
+{%- for measure in measures %}{% set ns.count = ns.count + 1 %}<li role="presentation"><a role="option" href="/metrics/{{ measure }}"><span class="id">{{ measure }}</span><span class="palette-hint">measure</span></a></li>{% endfor %}
+{%- endif %}
+{%- if query %}
+<li class="palette-group" role="presentation">Everything</li>
+<li role="presentation"><a role="option" href="/search?q={{ query | urlencode }}"><span>Search for <strong>{{ query }}</strong></span><span class="palette-hint">search page</span></a></li>
+{%- endif %}
+{%- if error %}<li class="palette-group" role="presentation">Tables and measures did not load: {{ error }}</li>{% endif %}

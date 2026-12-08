@@ -1,6 +1,10 @@
 {%- from "_macros.html" import external -%}
+{%- from "_charts.html" import lineage -%}
 {%- if not (neighbors.upstream_tables or neighbors.upstream_files or neighbors.downstream_tables) %}
 <p class="empty">Marquez has no lineage for this table yet. A pipeline run records it.</p>
+{%- elif graph %}
+{{ lineage(graph) }}
+{%- if neighbors.further %}<p class="panel-note">{{ neighbors.further }} more {{ "table or file" if neighbors.further == 1 else "tables and files" }} further up or down the flow.</p>{% endif %}
 {%- else %}
 <h3>Upstream</h3>
 {%- if neighbors.upstream_tables or neighbors.upstream_files %}

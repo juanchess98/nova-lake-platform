@@ -60,7 +60,7 @@ RUN_QUERY = f"""
 query Run($runId: ID!) {{
   runOrError(runId: $runId) {{
     __typename
-    ... on Run {{ {RUN_FIELDS} stepStats {{ stepKey status }} }}
+    ... on Run {{ {RUN_FIELDS} stepStats {{ stepKey status startTime endTime }} }}
     ... on RunNotFoundError {{ message }}
     ... on PythonError {{ message }}
   }}
@@ -104,6 +104,27 @@ query Run($runId: ID!) {{
 }}
 """
 
+
+MATERIALIZATIONS_QUERY = """
+query Materializations($key: AssetKeyInput!, $limit: Int) {
+  assetOrError(assetKey: $key) {
+    __typename
+    ... on Asset {
+      assetMaterializations(limit: $limit) {
+        timestamp
+        runId
+        partition
+        metadataEntries {
+          label
+          ... on IntMetadataEntry { intValue }
+          ... on FloatMetadataEntry { floatValue }
+          ... on TextMetadataEntry { text }
+        }
+      }
+    }
+  }
+}
+"""
 
 REPOSITORIES_QUERY = """
 { repositoriesOrError { __typename ... on RepositoryConnection { nodes { name location { name } pipelines { name } } } } }
@@ -272,6 +293,22 @@ class DagsterClient:
                 return run["run_id"]
         raise ServiceError(f"No Dagster run starts with {run_id!r}")
 
+    def materializations(self, asset: str, limit: int = 100) -> List[Dict[str, Any]]:
+        """An asset's materializations (``gold/daily_revenue``), newest first: when, by which run, in which
+        partition, with their metadata (``row_count`` for tables). An asset never materialized has none."""
+        data = self._query(MATERIALIZATIONS_QUERY, {"key": {"path": asset.split("/")}, "limit": limit})["assetOrError"]
+        if data["__typename"] != "Asset":
+            return []
+        return [
+            {
+                "timestamp": float(item["timestamp"]) / 1000,
+                "run_id": item["runId"],
+                "partition": item.get("partition"),
+                "metadata": _metadata(item.get("metadataEntries", [])),
+            }
+            for item in data.get("assetMaterializations", [])
+        ]
+
     def run(self, run_id: str) -> Dict[str, Any]:
         data = self._query(RUN_QUERY, {"runId": self.resolve_run_id(run_id)})
         run = data["runOrError"]
@@ -317,6 +354,10 @@ class DagsterClient:
 
         summary = _run_summary(run)
         summary["steps"] = {step["stepKey"]: step["status"] for step in run.get("stepStats", [])}
+        summary["step_timings"] = {
+            step["stepKey"]: {"status": step["status"], "start": step.get("startTime"), "end": step.get("endTime")}
+            for step in run.get("stepStats", [])
+        }
         summary["step_failures"] = failures
         summary["error_logs"] = error_logs
         summary["checks"] = checks

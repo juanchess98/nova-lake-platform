@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "_macros.html" import external, state, run_state %}
+{% from "_charts.html" import timeline as draw_timeline %}
 {% block content %}
-<article class="ops run-page">
+<article class="ops run-page"{% if run and run.state == "running" %} hx-get="{{ here }}" hx-trigger="every {{ poll_seconds }}s" hx-select=".run-page" hx-swap="outerHTML"{% endif %}>
   {%- if error %}
   <h1 class="page-title">Run <span class="id">{{ run_id }}</span></h1>
   <div class="note note-failed" role="alert"><p><strong>Dagster did not answer for this run.</strong> {{ error }}</p></div>
@@ -45,6 +46,14 @@
           </li>
           {%- endfor %}
         </ul>
+      </section>
+      {%- endif %}
+
+      {%- if timeline %}
+      <section class="panel" aria-labelledby="timeline-heading">
+        <h2 id="timeline-heading">Steps over time</h2>
+        {%- if run.state == "running" %}<p class="panel-note live-note" role="status">Running: this page updates every {{ poll_seconds }} seconds.</p>{% endif %}
+        {{ draw_timeline(timeline) }}
       </section>
       {%- endif %}
 
@@ -122,6 +131,7 @@
         {%- endif %}
       </section>
 
+      {%- if not timeline %}
       <section class="panel" aria-labelledby="steps-heading">
         <h2 id="steps-heading">Steps</h2>
         {%- for key, name, steps in run.steps %}
@@ -139,6 +149,7 @@
         </ul>
         {%- endfor %}
       </section>
+      {%- endif %}
     </aside>
   </div>
   {%- endif %}

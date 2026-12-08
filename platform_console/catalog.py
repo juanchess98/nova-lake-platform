@@ -335,6 +335,15 @@ class Neighbors:
     upstream_tables: List[str]
     upstream_files: List[str]
     downstream_tables: List[str]
+    # One job away (phase 6.4): what the table's job reads, and what the jobs that read it write.
+    direct_upstream: List[str] = field(default_factory=list)
+    direct_downstream: List[str] = field(default_factory=list)
+
+    @property
+    def further(self) -> int:
+        """Tables and files beyond the direct neighbors, in both directions."""
+        everything = len(self.upstream_tables) + len(self.upstream_files) + len(self.downstream_tables)
+        return max(0, everything - len(self.direct_upstream) - len(self.direct_downstream))
 
 
 def lineage(read: Any, asset: Asset, known: Optional[set] = None, env: str = DEFAULT_BRANCH) -> Neighbors:
@@ -348,4 +357,7 @@ def lineage(read: Any, asset: Asset, known: Optional[set] = None, env: str = DEF
     def tables(names: List[str]) -> List[str]:
         return [name for name in names if not name.endswith(".csv") and (known is None or name in known)]
 
-    return Neighbors(tables(up), [name for name in up if name.endswith(".csv")], tables(down))
+    direct = found.get("direct") or {}
+    direct_up = [name for name in direct.get("upstream", []) if name.endswith(".csv") or known is None or name in known]
+    direct_down = tables(direct.get("downstream", []))
+    return Neighbors(tables(up), [name for name in up if name.endswith(".csv")], tables(down), direct_up, direct_down)

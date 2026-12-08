@@ -39,6 +39,10 @@ WORKSPACE_RUN_SCAN = 50
 # Production's runs are filtered after reading (see PlatformTools._runs): read this many times more, up to a cap.
 PRODUCTION_RUN_FACTOR = 5
 RUN_SCAN_LIMIT = 200
+HISTORY_LIMIT = 60
+HISTORY_SCAN = 200
+# The assets a run materializes only when it merged into its environment (before environments: catalog/main).
+PUBLISH_ASSETS = ("catalog/publish", "catalog/main")
 SOURCE_SAMPLE_ROWS = 3
 REJECTION_SAMPLES = 5
 # query_metric (Module 10): Cube's time granularities and filter operators, and the largest answer it returns.
@@ -358,6 +362,7 @@ class PlatformTools:
             "nessie_branch": branch,
             "nessie_branch_exists": self._branch_exists(branch),
             "steps": run["steps"],
+            "step_timings": run.get("step_timings", {}),
             "step_failures": run["step_failures"],
             "error_logs": run["error_logs"],
             "failed_checks": [c for c in failed_checks if c["severity"] == "ERROR"],
@@ -367,6 +372,41 @@ class PlatformTools:
                 {"asset": item["asset"], "metadata": _scalar_metadata(item["metadata"])}
                 for item in run["materializations"]
             ],
+        }
+
+    def get_table_history(self, table: str, env: str = DEFAULT_BRANCH, limit: int = 30) -> Dict[str, Any]:
+        """A table's history in one environment, newest first: each pipeline run that wrote it, when, its row
+        count, and whether the run published into the environment (a run whose blocking check failed wrote its
+        own branch only). With the contract's freshness, in hours, for the gaps between publishes."""
+        identifier = _identifier(table)
+        layer, name = identifier.split(".")[1:]
+        dataset = self.contract.dataset(name)
+        environment = resolve_environment(env)
+        limit = max(1, min(int(limit), HISTORY_LIMIT))
+        written = self.dagster.materializations(f"{layer}/{name}", HISTORY_SCAN)
+        runs = {run["run_id"]: run for run in self.dagster.runs(
+            limit=len(written) or 1, run_ids=sorted({item["run_id"] for item in written}))} if written else {}
+        published = {item["run_id"] for asset in PUBLISH_ASSETS for item in self.dagster.materializations(asset, HISTORY_SCAN)}
+        entries = []
+        for item in written:
+            run = runs.get(item["run_id"])
+            if run is None or run["job"] != PIPELINE_JOB or _run_environment(run) != environment.name:
+                continue
+            entries.append({
+                "time": item["timestamp"],
+                "run_id": item["run_id"],
+                "run_status": run["status"],
+                "row_count": item["metadata"].get("row_count"),
+                "published": item["run_id"] in published,
+            })
+            if len(entries) == limit:
+                break
+        return {
+            "table": identifier,
+            "environment": environment.name,
+            "entries": entries,
+            "freshness_hours": {"warn_after": dataset.freshness.warn_after_hours,
+                                "fail_after": dataset.freshness.fail_after_hours},
         }
 
     def _branch_exists(self, branch: str) -> bool:
@@ -405,7 +445,8 @@ class PlatformTools:
 
     def get_lineage(self, dataset: str, depth: int = 10, env: str = DEFAULT_BRANCH) -> Dict[str, Any]:
         """Upstream and downstream of a table (``gold.daily_revenue``) or raw file (``data/raw/orders.csv``),
-        from the OpenLineage events in Marquez, in the environment's lineage namespace."""
+        from the OpenLineage events in Marquez, in the environment's lineage namespace: everything reachable, and
+        the direct neighbors (one job away: what the job that writes it reads, what jobs that read it write)."""
         environment = resolve_environment(env)
         namespace = RAW_NAMESPACE if dataset.endswith(".csv") else environment.lineage_namespace
         node_id = f"dataset:{namespace}:{dataset}"
@@ -421,7 +462,16 @@ class PlatformTools:
             "environment": environment.name,
             "upstream": self._walk(node_id, parents),
             "downstream": self._walk(node_id, children),
+            "direct": {"upstream": self._one_job_away(node_id, parents),
+                       "downstream": self._one_job_away(node_id, children)},
         }
+
+    @staticmethod
+    def _one_job_away(start: str, edges: Dict[str, List[str]]) -> List[str]:
+        """Datasets one job away from ``start``: dataset -> job -> dataset."""
+        found = {dataset for job in edges.get(start, []) if job.startswith("job:")
+                 for dataset in edges.get(job, []) if dataset.startswith("dataset:")}
+        return sorted(node.split(":", 2)[2] for node in found)
 
     @staticmethod
     def _walk(start: str, edges: Dict[str, List[str]]) -> Dict[str, List[str]]:

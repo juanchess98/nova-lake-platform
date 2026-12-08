@@ -5,9 +5,10 @@ stopped service delays or fails only its own panel, and the panel says which ser
 functions (Starlette runs them in its thread pool) because the read tools are synchronous.
 """
 
+import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
@@ -22,6 +23,7 @@ from core.config import DEFAULT_BRANCH, GATEWAY_DOMAIN
 from core.environments import Environment, load_environments
 from platform_console import (
     catalog,
+    charts,
     develop,
     environment,
     features,
@@ -38,6 +40,8 @@ from platform_console.read_tier import ReadTier
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 SEARCH_RESULT_LIMIT = 25
+PALETTE_LIMIT = 8
+POLL_SECONDS = 5  # how often a page that shows a running run asks for its new state
 Crumb = Tuple[str, Optional[str]]
 
 # The sidebar's sections. Each phase of Module 11 adds its pages here.
@@ -83,7 +87,8 @@ def create_app(
     operator = operator or operate.OperateTier()
     check_services = check_services or health.check_services
     templates = Jinja2Templates(directory=str(PACKAGE_DIR / "templates"))
-    templates.env.globals.update(links=links, tools=links.TOOLS, sections=SECTIONS, domain=GATEWAY_DOMAIN)
+    templates.env.globals.update(links=links, tools=links.TOOLS, sections=SECTIONS, domain=GATEWAY_DOMAIN,
+                                 poll_seconds=POLL_SECONDS)
     templates.env.filters["lower_first"] = _lower_first
 
     def branch_names() -> List[str]:
@@ -229,8 +234,16 @@ def create_app(
             return page(
                 request, "runs.html", "runs", crumbs, error=_service_error(error), job=job, jobs=operations.JOBS, env=env
             )
+        rows = operations.run_rows(runs)
+        timed = [
+            {**run, "mark": "failed" if row.state == "failed" else "", "outcome": row.status.lower().replace("_", " "),
+             "label": f"{row.job_label} run {row.short_id}"}
+            for run, row in zip(runs, rows)
+        ]
         return page(
-            request, "runs.html", "runs", crumbs, rows=operations.run_rows(runs), job=job, jobs=operations.JOBS, env=env
+            request, "runs.html", "runs", crumbs, rows=rows, job=job, jobs=operations.JOBS, env=env,
+            durations=charts.run_durations(timed, time.time()),
+            running=any(row.state == "running" for row in rows),
         )
 
     def run_page(request: Request) -> Response:
@@ -244,7 +257,9 @@ def create_app(
             return page(request, "run.html", "runs", crumbs, error=_service_error(error), run_id=run_id)
         if status.get("job") == operations.OPS_JOB:
             return page(request, "action_result.html", "runs", crumbs, result=operate.action_result(status))
-        return page(request, "run.html", "runs", crumbs, run=operations.summarize(status))
+        summary = operations.summarize(status)
+        timeline = charts.run_timeline(status.get("step_timings") or {}, summary.steps, time.time())
+        return page(request, "run.html", "runs", crumbs, run=summary, timeline=timeline)
 
     def branches_page(request: Request) -> Response:
         crumbs = [("Branches", None)]
@@ -433,6 +448,23 @@ def create_app(
 
     # --- Panels (htmx) -------------------------------------------------------------------------
 
+    def palette_panel(request: Request) -> Response:
+        """The command palette's results (Ctrl+K): pages, then tables and measures whose name matches."""
+        query = request.query_params.get("q", "").strip()[:100]
+        needle = query.lower()
+        pages = [(name, href) for _key, name, href in SECTIONS if needle in name.lower()]
+        pages += [(f"SQL: {query}", f"/sql?q={quote(query)}")] if needle.startswith("select") else []
+        results: Dict[str, Any] = {"datasets": [], "measures": []}
+        error = ""
+        if query:
+            try:
+                results = search(read, query)
+            except Exception as exc:  # noqa: BLE001 - pages still show
+                error = _service_error(exc)
+        tables = [link["table"] for dataset in results["datasets"] for link in dataset["table_links"]][:PALETTE_LIMIT]
+        measures = [measure["name"] for measure in results["measures"]][:PALETTE_LIMIT]
+        return panel(request, "panels/palette.html", query=query, pages=pages, tables=tables, measures=measures, error=error)
+
     def source_panel(request: Request) -> Response:
         try:
             context, _ = locate(request)  # htmx swaps only 2xx answers: a bad target says so in the panel
@@ -493,9 +525,29 @@ def create_app(
         "panels/asset_main.html", "DuckDB on {branch}",
         lambda asset, _ref, env: {"main": catalog.on_main(read, asset, ref=env.nessie_branch)},
     )
+    def lineage_context(asset: catalog.Asset, env: Environment) -> Dict[str, Any]:
+        neighbors = catalog.lineage(read, asset, known_tables(), env.name)
+        upstream = neighbors.direct_upstream
+        graph = charts.lineage_graph(
+            asset.table, [name for name in upstream if not name.endswith(".csv")],
+            [name for name in upstream if name.endswith(".csv")], neighbors.direct_downstream,
+        )
+        return {"neighbors": neighbors, "graph": graph}
+
     lineage_panel = asset_panel(
-        "panels/asset_lineage.html", "Marquez",
-        lambda asset, _ref, env: {"neighbors": catalog.lineage(read, asset, known_tables(), env.name)},
+        "panels/asset_lineage.html", "Marquez", lambda asset, _ref, env: lineage_context(asset, env),
+    )
+
+    def history_context(asset: catalog.Asset, env: Environment) -> Dict[str, Any]:
+        history = read.get_table_history(asset.table, env=env.name)
+        return {
+            "history": history,
+            "row_chart": charts.row_counts(history),
+            "gap_chart": charts.publish_gaps(history, time.time()),
+        }
+
+    history_panel = asset_panel(
+        "panels/asset_history.html", "Dagster", lambda asset, _ref, env: history_context(asset, env),
     )
     rejections_panel = asset_panel(
         "panels/asset_rejections.html", "DuckDB",
@@ -527,8 +579,10 @@ def create_app(
             return panel(request, "panels/metric_query.html", bad_query=str(error), **context)
         except Exception as error:  # noqa: BLE001
             return panel_error(request, "Cube", error)
+        chart, chart_note = metrics.chart(answer, measure, form)
         response = panel(
             request, "panels/metric_query.html", form=form, call=metrics.tool_call(arguments),
+            chart=chart, chart_note=chart_note,
             answer=metrics.summarize_answer(answer, measure, form, listing), preview=answer.get("preview"),
             env=env, **context,
         )
@@ -565,9 +619,11 @@ def create_app(
             Route("/panels/services", services_panel),
             Route("/panels/run", run_panel),
             Route("/panels/source", source_panel),
+            Route("/panels/palette", palette_panel),
             Route("/panels/datasets/{table}/checks", checks_panel),
             Route("/panels/datasets/{table}/main", main_panel),
             Route("/panels/datasets/{table}/lineage", lineage_panel),
+            Route("/panels/datasets/{table}/history", history_panel),
             Route("/panels/datasets/{table}/rejections", rejections_panel),
             Route("/panels/metrics/{measure}/query", metric_query_panel),
             Route("/healthz", healthz),
