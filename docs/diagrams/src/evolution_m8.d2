@@ -3,6 +3,18 @@
 # Rendered to docs/diagrams/evolution/m8.svg by scripts/render_diagrams.
 ...@platform
 
+# Module 11 phase 6 (not built yet): environments, features, and console actions
+control.spec.environments.style.opacity: 0.1
+control.orchestration.ops.style.opacity: 0.1
+(services.console -> control.orchestration.ops)[0].style.opacity: 0.1
+control.orchestration.dagster.label: "Asset graph\nchecks · freshness · schedule"
+control.orchestration.publish.label: "catalog/main\npublish step (WAP)"
+control.orchestration.recon.label: "semantic/reconciliation\nmeasures vs Gold on main"
+data.lakehouse.catalog.label: "Project Nessie\nIceberg REST catalog\nbranches main, run-*"
+data.semantic.cube.label: "Cube :4000 · :15432\ngoverned measures\nmain only, read-only"
+services.console.label: "NovaLake Console\nhome · catalog · runs · branches\ningestion · metrics · governance"
+services.workspaces.label: "Agent workspaces\ngit worktrees on agent/<id>\nmounted read-only"
+
 # Module 11 (not built yet)
 services.gateway.style.opacity: 0.1
 services.console.style.opacity: 0.1

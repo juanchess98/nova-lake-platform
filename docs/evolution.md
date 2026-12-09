@@ -17,7 +17,9 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 | Specification | Data contract (`metadata/datasets.yaml`) | Schemas, keys, constraints, owners, freshness, and versions that the pipeline enforces | 1 (documentation), 6 (enforced) |
 | Specification | Pipeline registry (`core/pipeline.py`) | Which job reads and writes which tables, and their checks | 4 |
 | Specification | Semantic model (`semantic/model`) | Governed measures (description, owner, version), joins from the contract relationships, and flat views for BI | 10 |
-| Orchestration | Dagster | Asset graph, checks, run history, freshness, schedule | 4 |
+| Specification | Environments (`governance/environments.yaml`) | `main`, `uat`, `dev`, and features: each a git branch (code, in its own worktree) paired with a Nessie branch (data), a lineage namespace, and a promotion order | 11 |
+| Orchestration | Dagster | Asset graph, checks, run history, freshness, schedules; every asset and check partitioned by environment | 4 (environments in 11) |
+| Orchestration | `novalake_ops` code location (host) | Carries out the console's confirmed actions with git, `gh`, Nessie, Dagster, and Kafka Connect: features and their worktrees, pipeline runs, promotion pull requests; each recorded as a run | 11 |
 | Compute | Spark 3.5 | Batch transformations, including the dimensional model (`novalake.model`: facts and dimensions); the only writer | 1 (model in 10) |
 | Compute | DuckDB | Interactive, read-only queries on any branch | 5 |
 | Table format | Apache Iceberg | ACID tables, snapshots, schema evolution | 1 |
@@ -26,11 +28,11 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 | Operational store | PostgreSQL | `ops` schema (the source of record since 8), Nessie, Dagster, Marquez, and Superset state | 3.5 |
 | Ingestion | Debezium + Kafka (KRaft) | Change data capture from `ops`: one compacted topic per table, merged incrementally into Bronze | 8 |
 | Observability | OpenLineage + Marquez | Open lineage events and graph | 6 |
-| Semantic layer | Cube | Serves the governed measures over the model on `main` (read-only, through DuckDB) by REST and the Postgres protocol; `semantic/reconciliation` checks them against Gold after every publish | 10 |
+| Semantic layer | Cube | Serves the governed measures over the model of any environment (read-only, through DuckDB; `main` is production) by REST and the Postgres protocol; `semantic/reconciliation` checks them against Gold after every publish | 10 |
 | BI | Apache Superset | Three reference dashboards on Cube's views, kept in `bi/dashboards` and imported at every start | 10 |
 | Access for people | Gateway (Caddy) | One name per web interface under `novalake.localhost` (Dagster, Marquez, Superset, MinIO, Nessie, Spark, JupyterLab), on the host loopback | 11 |
-| Access for people | NovaLake Console | Read-only pages over the MCP read tier: home, catalog and a page per data asset, runs, branches, ingestion, measures with a query form, and governance; each links into the tool that owns the detail | 11 |
-| Agent access | NovaLake MCP server | Fifteen read-only tools over the contract, runs, checks, lineage, branches, quarantine, DuckDB, the CDC feed, the change policy, and the governed measures (`list_metrics`, `query_metric`) | 7 (CDC in 8, policy with ADR-021, measures in 10) |
+| Access for people | NovaLake Console | Pages over the MCP read tier, on the environment chosen in the top bar: home, catalog and a page per data asset with its history and lineage graph, runs with a timeline, features, branches, ingestion, SQL, measures with a query form and chart, and governance; each links into the tool that owns the detail, and into the editor at the line that defines it. Six confirmed actions run as `novalake_ops` runs | 11 |
+| Agent access | NovaLake MCP server | Eighteen read-only tools over the contract, environments, runs and table history, checks, lineage, branches, quarantine, DuckDB, the CDC feed, the change policy, where a detail is defined (`locate_source`), and the governed measures (`list_metrics`, `query_metric`) | 7 (CDC in 8, policy with ADR-021, measures in 10, environments, sources, and history in 11) |
 | Agent access | Branch-write MCP server (`novalake_write`) and agent workspaces | Agents change code in their own git worktree on `agent/<id>`; tools run its tests, validate it with a pipeline run that never publishes, and commit a validated proposal | 9 |
 | Agent access | Agent evaluations (`evals/`) | Scored diagnoses of injected faults (raw files or the live CDC feed), code fixes of injected bugs, data product builds from the contract, escalations, and business questions answered with governed measures | 7 (fixes and builds in 9, questions in 10) |
 | Engineering | pytest, ruff, GitHub Actions, `CLAUDE.md` | Self-verification for humans and coding agents | 3.5 |
@@ -64,7 +66,8 @@ flowchart LR
 8. An operator, human or agent, diagnoses the run through the MCP tools: run status and errors, failed checks, quarantine, source files, ingestion lag and connector state, lineage, and the branch's data.
 9. An agent that fixes the cause, or builds a new data product, does it in its own workspace. Its validation is the same run on its code (`novalake_eval`, tag `novalake/workspace`), which never publishes. A validated change becomes a proposal commit on `agent/<id>`, and a human publishes it as a pull request.
 10. People read the measures in Superset dashboards, and agents answer business questions with `query_metric`: both through Cube, both from `main`, so they see the same numbers.
-11. People follow all of it in the console at http://novalake.localhost: the run and whether it published, the failed check and its rejected rows on the run's branch, the CDC feed, and the measures. Each page reads through the same tools agents use and links into the tool that owns the detail.
+11. People follow all of it in the console at http://novalake.localhost, on the environment they choose: the run and whether it published, the failed check and its rejected rows on the run's branch, the CDC feed, and the measures. Each page reads through the same tools agents use and links into the tool that owns the detail.
+12. A change reaches production through environments: a person creates a feature from `dev`, changes its code in the feature's worktree, runs it on the feature's own data, and opens a promotion pull request into `dev`, then `uat`, then `main`. Each action is a confirmed `novalake_ops` run. Each environment rebuilds its data with its own run after the merge, and a promotion opens only when the source's latest run passed at the promoted commit.
 
 ## Evolution at a Glance
 
@@ -83,7 +86,7 @@ flowchart LR
 | 8. CDC Ingestion | Can the lakehouse follow the operational database, and say how far behind it is? | Postgres as the source, Debezium, Kafka (KRaft), incremental Bronze `MERGE` and incremental Silver, ingestion health checks and MCP tool | Updates and deletes arrive as changes; runs process only what changed; lag is visible | Streaming analytics on the same feed (Module 12); agents that diagnose ingestion |
 | 9. Agent Builder & Operator | Can an agent change the platform safely: fix a failure, build a data product? | Agent workspaces (git worktrees), the branch-write MCP server, workspace runs that never publish, validated proposals, code-fix and product build evaluations | Agents go from diagnosis to a validated change; every proposal names the run that validated it; humans still merge | Agent-built products on the streaming feed (Module 12); measuring agents on changes, not only answers |
 | 10. Semantic Layer and BI | Do people and agents get the same number for the same business question? | Dimensional model (`novalake.model`), Cube with governed measures, reconciliation with Gold, Superset dashboards, `list_metrics` and `query_metric`, business question evaluations | Measures defined once, versioned, and owned; dashboards and agents read the same numbers, and those numbers match Gold after every publish | New questions answered by combining existing measures and dimensions, without a new job |
-| 11. Platform Gateway and Console | Can people find and follow what spans the platform's services, the way agents do through MCP? | Caddy gateway with one name per tool, the NovaLake Console (Starlette, Jinja2, htmx) over the MCP read tier, a design system, the `new_console_page` change type | No ports to remember; from the home page to a failed check, its run, its lineage, and its rejected rows in a few clicks; measures and change policies readable by people | Pages for new capabilities (streaming lag, agent proposals) that reuse the read tier and the design system |
+| 11. Platform Gateway and Console | Can people find and follow what spans the platform's services, the way agents do through MCP, and take a change from a feature to production in one place? | Caddy gateway with one name per tool, the NovaLake Console (Starlette, Jinja2, htmx) over the MCP read tier, a design system with charts and a dark theme; environments (`dev`, `uat`, `main`) and features pairing git and Nessie branches; six confirmed actions run by the `novalake_ops` code location; editor links and a SQL page | No ports to remember; from the home page to a failed check, its run, its lineage, its rejected rows, and the line that builds it in a few clicks; a change runs on its own data in each environment before production, and every action is a recorded run | Pages for new capabilities (streaming lag, agent proposals) that reuse the read tier and the design system; agent workspaces promoted like any feature |
 
 ## The Story, Module by Module
 
@@ -208,6 +211,7 @@ flowchart LR
 - **Phase 6.2, actions and features (ADR-024):** the console's operate tier. Six confirmed actions (create a feature, run the pipeline, open a promotion pull request, delete a feature, delete a run branch, resume CDC) run as `novalake_ops` runs in a Dagster code location the host serves (`python -m platform_ops.server`), which owns git, worktrees, pushes, and pull requests with the person's own credentials. A features page shows each feature's runs, checks, data diff against `dev`, and promotion state, with agent workspaces as features owned by an agent. Dagster now loads the platform from `main`'s worktree. Value: a person works end to end from one place, every change to the platform is a recorded run, and a promotion opens only for code whose run passed.
 - **Phase 6.3, development from the console (ADR-024):** every table, check, and measure links to the files and lines that define it, opened in the person's editor (`vscode://`): in a feature's worktree when a feature is shown, in the project checkout otherwise, with what the operating framework asks to change in the same pull request. The read tool `locate_source` gives agents the same answer. A SQL page runs one read-only `SELECT` on the chosen environment through the `query` read tool. Value: from a failed check to the line that builds it in one click, and a question about the data without leaving the console or writing to it.
 - **Phase 6.4, visual pass (ADR-024):** charts where the console showed only numbers: a table's rows at each run and the hours between its publishes against the contract's freshness, run durations, a measure by period, and a run as a timeline of its steps by layer; a one-step lineage graph; runs that update while they run; a command palette (Ctrl+K) and a dark theme. The history comes from read tools first (`get_table_history`), so agents read it too. Charts are server-rendered data with a table view each, in a palette validated for color vision deficiencies. Value: a stale table, a slow run, or a step that failed shows at a glance, and the console reads on a phone.
+- **Phase 6.5, framework and documentation (ADR-024):** the item types `environments` (L4), `console_actions` (L4), and `platform_operations` (L2), and the change types `environment_change` and `new_console_action` (L4) in the operating framework; `CLAUDE.md` describes environments, features, and promotion; the module document, this page, and the diagrams show the environments, the `novalake_ops` location, and the actions. Value: who decides a new environment or a new action is written down and enforced by tests, like every other change.
 
 ## Capability Growth
 
@@ -225,7 +229,7 @@ flowchart LR
 | Enforced, versioned contract | | | | | | | yes | yes | yes | yes | yes | yes |
 | Ownership and freshness | | | | | | | yes | yes | yes | yes | yes | yes |
 | Open lineage | | | | | | | yes | yes | yes | yes | yes | yes |
-| Agent tools (read tier) | | | | | | | | yes | yes + ingestion | yes + ingestion | yes + governed measures | yes + governed measures |
+| Agent tools (read tier) | | | | | | | | yes | yes + ingestion | yes + ingestion | yes + governed measures | yes + environments, sources, history |
 | Measured agent diagnoses | | | | | | | | yes | yes | yes | yes | yes |
 | Change data capture, incremental Bronze and Silver | | | | | | | | | yes | yes | yes | yes |
 | Agent tools (branch-write tier), validated proposals | | | | | | | | | | yes | yes | yes |
@@ -235,7 +239,9 @@ flowchart LR
 | Reference BI dashboards | | | | | | | | | | | yes | yes |
 | Measured agent answers to business questions | | | | | | | | | | | yes | yes |
 | One address for every tool (gateway) | | | | | | | | | | | | yes |
-| Console for people over the read tier | | | | | | | | | | | | yes |
+| Console for people over the read tier | | | | | | | | | | | | yes + charts |
+| Environments and features, each with its own code and data | | | | | | | | | | | | yes |
+| Confirmed actions recorded as runs (operate tier) | | | | | | | | | | | | yes |
 
 ## Principles Behind Every Addition
 

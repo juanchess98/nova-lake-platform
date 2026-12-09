@@ -151,6 +151,7 @@ class RunPage:
     branch: str
     branch_exists: bool
     workspace_tags: List[Tuple[str, str]] = field(default_factory=list)
+    environment: str = "main"  # the environment or feature the run publishes into: its partition (ADR-024)
 
     @property
     def short_id(self) -> str:
@@ -189,7 +190,7 @@ class RunPage:
         if self.branch_exists:
             return "The run kept its branch: its tables stay there for diagnosis."
         if self.published:
-            return "Merged into main and deleted."
+            return f"Merged into {self.environment} and deleted."
         return "Deleted."
 
 
@@ -272,6 +273,7 @@ def summarize(status: Dict[str, Any], now: Optional[float] = None) -> RunPage:
     warnings = [_check(item, kept) for item in status.get("warning_checks", [])]
     errors = _errors(status)
     start, end = status.get("start_time"), status.get("end_time")
+    target = status.get("environment") or "main"
 
     reasons = []
     if failed:
@@ -281,20 +283,20 @@ def summarize(status: Dict[str, Any], now: Optional[float] = None) -> RunPage:
         reasons.append(f"{failed_steps} {'step' if failed_steps == 1 else 'steps'} failed")
 
     if run_status in home.RUNNING_STATES:
-        headline, detail = "This run is in progress.", "It writes to its own branch; main changes only if it publishes."
+        headline, detail = "This run is in progress.", f"It writes to its own branch; {target} changes only if it publishes."
     elif job == EVAL_JOB:
         headline = f"Evaluation run {'passed' if run_status == 'SUCCESS' else 'failed'}. It never publishes."
         detail = ("Because " + " and ".join(reasons) + "." if reasons else
                   "Every check passed on the run's branch.")
     elif published:
-        headline = "Published to main."
+        headline = f"Published to {target}."
         detail = "Every blocking check passed."
         if warnings:
             detail += f" {len(warnings)} {'check needs' if len(warnings) == 1 else 'checks need'} attention."
         if reconciled is False:
             detail += " The measures do not match Gold: the reconciliation failed after the publish."
     else:
-        headline = "Did not publish. main kept the previous data."
+        headline = f"Did not publish. {target} kept the previous data."
         detail = "Because " + " and ".join(reasons) + "." if reasons else f"The run ended in {run_status.lower()}."
 
     tags = status.get("tags") or {}
@@ -318,6 +320,7 @@ def summarize(status: Dict[str, Any], now: Optional[float] = None) -> RunPage:
         branch=status.get("nessie_branch", ""),
         branch_exists=bool(status.get("nessie_branch_exists")),
         workspace_tags=[(key.split("/", 1)[1], tags[key]) for key in WORKSPACE_TAGS if tags.get(key)],
+        environment=target,
     )
 
 
