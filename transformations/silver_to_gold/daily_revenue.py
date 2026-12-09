@@ -8,6 +8,10 @@ from core.spark import get_logger, table_identifier
 
 
 def build_daily_revenue(silver_orders_df: DataFrame) -> DataFrame:
+    """Revenue of completed orders per day and currency: never converted, so each currency stays its own row.
+
+    The meaning is pinned by metadata/definitions/daily_revenue.yaml.
+    """
     return (
         silver_orders_df.filter(F.col("order_status") == F.lit("completed"))
         .withColumn("order_date", F.to_date("order_timestamp"))
