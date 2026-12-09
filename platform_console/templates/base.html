@@ -56,6 +56,8 @@
             {%- for label, href in crumbs %}
             {%- if loop.last %}
             <li aria-current="page">{{ label }}</li>
+            {%- elif not href %}
+            <li>{{ label }}</li>
             {%- else %}
             <li><a href="{{ href }}">{{ label }}</a></li>
             {%- endif %}

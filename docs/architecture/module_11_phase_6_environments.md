@@ -1,6 +1,6 @@
 # Module 11 Phase 6 - Environments, Feature Branches, and Actions from the Console (Plan)
 
-Status: phases 6.1 (environments), 6.2 (actions and features), 6.3 (development from the console), and 6.4 (visual pass) done; phase 6.5 planned. ADR-024 is accepted. Rationale, alternatives, and the spike results: ADR-024 in `docs/decisions.md`.
+Status: done. Phases 6.1 (environments), 6.2 (actions and features), 6.3 (development from the console), 6.4 (visual pass), and 6.5 (framework and documentation) are complete. ADR-024 is accepted. The current architecture is in `module_11_platform_console.md`; this document keeps the plan and each phase's result. Rationale, alternatives, and the spike results: ADR-024 in `docs/decisions.md`.
 
 Module 11 gave people one address and a read-only console. Phase 6 turns the console into a place to work end to end:
 
@@ -149,6 +149,8 @@ Result (2026-12-07): done. New history in the read tools first (`get_table_histo
 - `CLAUDE.md`: environments, features, and promotion replace "only the `catalog/main` asset merges into `main`".
 - `docs/evolution.md`, the Module 11 architecture document, and the D2 diagrams.
 
+Result (2026-12-08): done. The item types and change types were in place since phases 6.1 and 6.2 (`environments`, `console_actions`, `platform_operations`, `environment_change`, `new_console_action`), and so was `CLAUDE.md`. This phase brought the Module 11 architecture document up to date (environments, actions, development, charts, guarantees and limits, and the demo from a feature to production), `docs/evolution.md`, the roadmap, and the D2 diagrams (the environments file, the `novalake_ops` location, and the console's actions; earlier modules fade them).
+
 ## Definition of Done
 
 A scripted demo through the console, without ports:
@@ -160,6 +162,8 @@ A scripted demo through the console, without ports:
 5. Every action of the demo appears in Dagster as a recorded run.
 
 ADR-024 accepted, and the CI tests pass.
+
+Result (2026-12-08): met, through the console at `novalake.localhost`. The feature `feature/demo-revenue` documented `build_daily_revenue`. Its run published to the feature with 106 checks passed. The console then opened three promotion pull requests, which a person merged: the feature into `dev`, `dev` into `uat`, and `uat` into `main` (juanchess98/nova-lake-platform#42, #43, #44). After each merge, the console ran the target environment, and each run published with 106 checks passed in about four minutes. In Nessie, `main` stayed at the same commit through the feature, `dev`, and `uat` runs, and moved only when `main`'s own run merged. Marquez recorded each environment's jobs in its own namespace (`novalake`, `novalake-uat`, `novalake-dev`, `novalake-feature-demo-revenue`). Measure pages read each environment and label its values as previews outside production. Every action, the promotions included, is a `novalake_ops` run in Dagster, tagged with its target and result. The demo found two console bugs, both fixed with tests: a breadcrumb without a page rendered `href="None"`, and run pages said `main` for runs of other environments.
 
 ## Risks
 

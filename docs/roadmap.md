@@ -215,7 +215,7 @@ Status: completed. Phase 0 was the spike, phase 1 the gateway, the design system
 
 Outcome: people develop end to end from the console, and a change reaches production data only through its environments.
 
-Status: in progress. The spike (phase 6.0) is done and ADR-024 is accepted. See `docs/architecture/module_11_phase_6_environments.md`.
+Status: completed. Phase 6.0 was the spike (ADR-024 accepted), 6.1 the environments, 6.2 the actions and features, 6.3 development from the console, 6.4 the visual pass, and 6.5 the framework and documentation. See `docs/architecture/module_11_phase_6_environments.md` and `docs/architecture/module_11_platform_console.md`.
 
 ### Module 12 - Streaming Analytics (Optional)
 

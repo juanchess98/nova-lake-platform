@@ -99,7 +99,7 @@
         {%- if not run.tables %}
         <p class="empty">This run wrote no table.</p>
         {%- else %}
-        <p class="panel-note">On the run's branch <span class="id">{{ run.branch }}</span>{% if run.published %}, then merged into main{% endif %}.</p>
+        <p class="panel-note">On the run's branch <span class="id">{{ run.branch }}</span>{% if run.published %}, then merged into {{ run.environment }}{% endif %}.</p>
         <table class="data-table">
           <thead><tr><th scope="col">Table</th><th scope="col" class="num">Rows</th><th scope="col" class="num">Rejected</th><th scope="col">Source</th></tr></thead>
           <tbody>

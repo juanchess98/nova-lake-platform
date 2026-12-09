@@ -1189,7 +1189,7 @@ Changes to the decision:
 
 ## ADR-024: Environments, Feature Branches, and Actions from the Console
 
-- Status: Accepted (2026-12-07, after the spike of Module 11 phase 6; see "Addendum: Spike Results (Module 11, Phase 6.0)")
+- Status: Accepted (2026-12-07, after the spike of Module 11 phase 6; see "Addendum: Spike Results (Module 11, Phase 6.0)"). Implemented in phases 6.1 to 6.5 (completed 2026-12-08); see the implementation notes below and `docs/architecture/module_11_platform_console.md`
 - Date: 2026-12-07
 - Amends ADR-013 (write-audit-publish publishes into an environment, not only into `main`), ADR-020 (worktree code may publish into its own feature branch), and ADR-023 (the console gets a closed set of actions).
 

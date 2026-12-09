@@ -7,7 +7,7 @@ grid-gap: 60
 
 title: |md
   # NovaLake platform
-  Local-first lakehouse · Module 11 baseline: change data capture, enforced contracts, write-audit-publish, open lineage, governed measures for dashboards and agents, agents that operate and build in their own branches, and one console for people over the same read tools
+  Local-first lakehouse · Module 11 baseline: change data capture, enforced contracts, write-audit-publish, open lineage, governed measures for dashboards and agents, agents that operate and build in their own branches, environments from a feature to production, and one console for people over the same read tools
 | {near: top-center}
 
 legend: {
@@ -41,8 +41,9 @@ control: "CONTROL PLANE · what should run, and how it is verified" {
 
   spec: Specification {
     class: layer
-    grid-rows: 3
+    grid-rows: 4
     grid-gap: 50
+    environments: "Environments\ngovernance/environments.yaml\nmain · uat · dev · features" {class: spec}
     registry: "Pipeline registry\ncore/pipeline.py" {class: spec}
     contract: "Data contract\nmetadata/datasets.yaml" {class: spec}
     semantic: "Semantic model\nsemantic/model · measures, views" {class: spec}
@@ -53,9 +54,10 @@ control: "CONTROL PLANE · what should run, and how it is verified" {
     class: layer
     grid-rows: 2
     grid-gap: 50
-    dagster: "Asset graph\nchecks · freshness · schedule" {class: svc}
-    publish: "catalog/main\npublish step (WAP)" {class: svc}
-    recon: "semantic/reconciliation\nmeasures vs Gold on main" {class: svc}
+    dagster: "Asset graph\npartitioned by environment\nchecks · freshness · schedules" {class: svc}
+    publish: "catalog/publish\nmerge into the run's\nenvironment (WAP)" {class: svc}
+    recon: "semantic/reconciliation\nmeasures vs Gold" {class: svc}
+    ops: "novalake_ops (host) :4266\nfeatures · worktrees · runs\npromotion pull requests" {class: svc}
     dagster -> publish: "all blocking\nchecks passed" {class: meta}
     publish -> recon: "after\npublish" {class: meta}
   }
@@ -90,14 +92,14 @@ data: "DATA PLANE · raw files to published data products and governed measures"
     class: layer
     grid-rows: 2
     grid-gap: 50
-    catalog: "Project Nessie\nIceberg REST catalog\nbranches main, run-*" {class: svc; height: 96}
+    catalog: "Project Nessie\nIceberg REST catalog\nmain · uat · dev\nfeature/*, run-*" {class: svc; height: 110}
     storage: "MinIO\nS3 object storage\ntable files" {class: store}
     catalog -> storage: "table\nlocations" {class: meta}
   }
 
   semantic: "Semantic layer" {
     class: layer
-    cube: "Cube :4000 · :15432\ngoverned measures\nmain only, read-only" {class: svc; height: 96}
+    cube: "Cube :4000 · :15432\ngoverned measures\nper environment, read-only" {class: svc; height: 96}
   }
 
   serve: "Consumption" {
@@ -118,7 +120,7 @@ data: "DATA PLANE · raw files to published data products and governed measures"
   sources.cdc -> compute.spark: "MERGE new events\n(offsets on the branch)" {class: data}
   compute.spark -> lakehouse.catalog: "write on the\nrun's branch" {class: data}
   lakehouse.storage -> serve.duckdb: "published\ntables" {class: data}
-  lakehouse.storage -> semantic.cube: "model tables\n(main)" {class: data}
+  lakehouse.storage -> semantic.cube: "model tables" {class: data}
   semantic.cube -> serve.superset: "SQL API\nMEASURE()" {class: data}
 }
 
@@ -127,12 +129,12 @@ services: "PLATFORM SERVICES · state, observability, and access for people and 
   grid-columns: 4
   grid-gap: 60
   gateway: "Gateway (Caddy) :80\n*.novalake.localhost\none name per tool" {class: svc; height: 110}
-  console: "NovaLake Console\nhome · catalog · runs · branches\ningestion · metrics · governance" {class: svc; height: 110}
+  console: "NovaLake Console\nany environment · catalog · runs\nfeatures · SQL · metrics · governance\nconfirmed actions" {class: svc; height: 110}
   marquez: "Marquez :3001\nOpenLineage store and UI" {class: svc}
   postgres: "PostgreSQL\nops · nessie · dagster\nmarquez · superset" {class: store}
-  mcp: "NovaLake MCP server :8765\n15 read-only tools\nDagster · Marquez · Nessie\nDuckDB · Kafka · Debezium · Cube" {class: svc; height: 110}
+  mcp: "NovaLake MCP server :8765\n18 read-only tools\nDagster · Marquez · Nessie\nDuckDB · Kafka · Debezium · Cube" {class: svc; height: 110}
   write: "novalake_write MCP (host)\nbranch-write tier\nrun_tests · validate · propose" {class: svc; height: 110}
-  workspaces: "Agent workspaces\ngit worktrees on agent/<id>\nmounted read-only" {class: store; height: 110}
+  workspaces: "Worktrees (host)\nmain · uat · dev · feature/*\nagent/<id> · mounted read-only" {class: store; height: 110}
   marquez -> postgres: {class: meta}
   write -> workspaces: "tests ·\npropose (commit)" {class: meta}
   gateway -> console: "novalake.localhost" {class: flow}
@@ -143,7 +145,7 @@ services: "PLATFORM SERVICES · state, observability, and access for people and 
 # Across planes.
 control.orchestration.dagster -> data.compute.spark: "spark-submit (Pipes)" {class: flow}
 control.spec.contract -> data.compute.spark: "rules and\nschema checks" {class: meta}
-control.orchestration.publish -> data.lakehouse.catalog: "merge into main" {class: flow}
+control.orchestration.publish -> data.lakehouse.catalog: "merge (WAP)" {class: flow}
 data.compute.spark -> services.marquez: "OpenLineage events" {class: meta}
 data.serve.agents -> services.mcp: "MCP tools\n(read tier)" {class: meta}
 services.postgres -> data.sources.cdc: "ops changes\n(logical replication)" {class: data}
@@ -153,3 +155,4 @@ control.spec.semantic -> data.semantic.cube: "measures,\njoins, views" {class: m
 control.orchestration.recon -> data.semantic.cube: "compare\nwith Gold" {class: meta}
 services.mcp -> data.semantic.cube: "list_metrics\nquery_metric" {class: meta}
 data.serve.people -> services.gateway: "names,\nnot ports" {class: flow}
+services.console -> control.orchestration.ops: "confirmed\nactions" {class: flow}

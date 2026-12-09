@@ -253,6 +253,7 @@ def test_the_confirmation_page_says_what_will_change_and_posts_the_request():
         assert line in text
     assert "Cannot be undone" in text and 'method="post"' in page.text
     assert operator.requests == []  # showing the page changes nothing
+    assert 'href="None"' not in page.text and "<li>Actions</li>" in page.text  # a crumb without a page is text
 
 
 def test_an_action_is_requested_only_from_the_console_itself():

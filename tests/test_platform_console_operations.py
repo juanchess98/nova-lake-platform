@@ -189,6 +189,16 @@ def test_a_published_run_says_where_its_branch_went():
     assert [key for key, _name, _steps in run.steps] == ["bronze", "catalog", "semantic"]
 
 
+def test_a_run_names_the_environment_it_publishes_into():
+    feature = "feature/demo-revenue"
+    published = operations.summarize({**PUBLISHED_STATUS, "environment": feature}, now=NOW)
+    assert published.headline == f"Published to {feature}." and published.branch_note == f"Merged into {feature} and deleted."
+    kept = operations.summarize({**KEPT_STATUS, "environment": "dev"}, now=NOW)
+    assert kept.headline == "Did not publish. dev kept the previous data."
+    running = operations.summarize({**PUBLISHED_STATUS, "status": "STARTED", "environment": "uat"}, now=NOW)
+    assert running.detail == "It writes to its own branch; uat changes only if it publishes."
+
+
 def test_steps_group_by_layer_in_flow_order_and_tables_by_layer():
     run = operations.summarize(EVAL_STATUS, now=NOW)
     assert [name for _key, name, _steps in run.steps] == ["Bronze", "Silver", "Gold"]
