@@ -217,6 +217,16 @@ Outcome: people develop end to end from the console, and a change reaches produc
 
 Status: completed. Phase 6.0 was the spike (ADR-024 accepted), 6.1 the environments, 6.2 the actions and features, 6.3 development from the console, 6.4 the visual pass, and 6.5 the framework and documentation. See `docs/architecture/module_11_phase_6_environments.md` and `docs/architecture/module_11_platform_console.md`.
 
+#### Phase 7 - Platform Wiki in the Console
+
+- a wiki in the console, in the style of the Azure DevOps project wiki: a page tree, rendered pages, a table of contents, search, and edit and history links, read directly from the Markdown files of `docs/` on the chosen environment
+- read tools `list_docs`, `read_doc`, and `search_docs`, so agents read the same documentation
+- one guide per tool in `docs/tools/` (what it is here, how to reach it, common tasks, good practices, known problems, references), with tests that every component and gateway route has one
+
+Outcome: people and agents find how to use each tool, and its good practices, where they work, from documentation that cannot drift from the repository.
+
+Status: planned. See `docs/architecture/module_11_phase_7_wiki.md`.
+
 ### Module 12 - Streaming Analytics (Optional)
 
 #### Scope
