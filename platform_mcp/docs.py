@@ -219,8 +219,8 @@ class DocTree:
     # --- Search --------------------------------------------------------------------------------------------------
 
     def search(self, query: str, limit: int = SEARCH_LIMIT) -> List[Dict[str, Any]]:
-        """Pages that contain every word of the query, ranked by where the words are: the title, then a heading,
-        then the text. Each match has the heading of the section where the words first appear, and an excerpt."""
+        """Pages that contain every word of the query, ranked by where the words are: a title that is the query,
+        then the title, then a heading, then the text. Each match has the heading of the section where the words first appear, and an excerpt."""
         terms = [term for term in re.findall(r"[\w./-]+", (query or "").lower()) if term]
         if not terms:
             raise ValueError("Search for at least one word.")
@@ -235,7 +235,8 @@ class DocTree:
             title_hits = sum(term in page.title.lower() for term in terms)
             sections = _sections(text)
             heading_hits = max((sum(term in heading.lower() for term in terms) for heading, _ in sections), default=0)
-            score = 100 * title_hits + 10 * heading_hits + sum(text.lower().count(term) for term in terms)
+            exact = " ".join(re.findall(r"[\w./-]+", page.title.lower())) == " ".join(terms)
+            score = 1000 * exact + 100 * title_hits + 10 * heading_hits + sum(text.lower().count(term) for term in terms)
             heading, excerpt = self._match(sections, terms)
             results.append({"path": page.path, "title": page.title, "heading": heading, "excerpt": excerpt, "score": score})
         results.sort(key=lambda result: (-result["score"], result["title"].lower()))

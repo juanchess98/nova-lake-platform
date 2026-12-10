@@ -117,6 +117,7 @@ def test_search_needs_every_word_and_ranks_titles_then_headings_then_text(tree):
     assert [result["path"] for result in results] == ["docs/tools/dagster.md", "docs/tools/nessie.md"]
     assert results[0]["heading"] == "Good practices"
     assert tree.search("dagster")[0]["path"] == "docs/tools/dagster.md"  # the title outranks the text
+
     best = tree.search("never merge environment")[0]
     assert {key: best[key] for key in ("path", "title", "heading", "excerpt")} == {
         "path": "docs/tools/nessie.md",
@@ -128,6 +129,14 @@ def test_search_needs_every_word_and_ranks_titles_then_headings_then_text(tree):
     assert len(tree.search("the", limit=1)) <= 1
     with pytest.raises(ValueError, match="at least one word"):
         tree.search("  ")
+
+
+def test_search_puts_the_page_titled_as_the_query_first(tmp_path):
+    (tmp_path / "docs" / "tools").mkdir(parents=True)
+    (tmp_path / "docs" / "module_04.md").write_text("# Module 4 - Orchestration (Dagster)\n\nDagster, Dagster, Dagster.\n")
+    (tmp_path / "docs" / "tools" / "dagster.md").write_text("# Dagster\n\nThe orchestrator.\n")
+    assert [result["path"] for result in docs.DocTree(tmp_path).search("Dagster")] == [
+        "docs/tools/dagster.md", "docs/module_04.md"]
 
 
 def test_search_excerpts_show_where_the_words_are(tree, tmp_path):

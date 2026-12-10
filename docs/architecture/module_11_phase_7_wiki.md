@@ -1,6 +1,6 @@
 # Module 11 Phase 7 - Platform Wiki in the Console (Plan)
 
-Status: in progress. Phases 7.1 (read tools), 7.2 (wiki pages), 7.3 (tool guides), and 7.4 (framework and documentation) are done; the Definition of Done runs once the phase is merged into `main`. It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
+Status: completed (2026-12-10). Phases 7.1 (read tools), 7.2 (wiki pages), 7.3 (tool guides), and 7.4 (framework and documentation) are done, and the Definition of Done passed (below). It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
 
 The platform's documentation lives in `docs/`, as Markdown, next to the code. It is complete but hard to use:
 
@@ -172,6 +172,15 @@ A demo through the console:
 5. An agent connected to the MCP server finds the same guide with `search_docs` and reads it with `read_doc`.
 
 The CI tests pass, and every page of `docs/` renders with no broken links.
+
+Result (2026-12-09 and 2026-12-10): passed, through the console.
+
+- Before the demo, `dev` and `uat` were fast-forwarded to `main` (they had no commits of their own), since features start from `dev` and the guides were only on `main`. `main`'s run 169cfbf1 moved its worktree to the merge of this phase.
+- **1.** On `main`, the Dagster guide opened from the tree and from Ctrl+K, showed Dagster up with a link through the gateway, and its links led to the heading of ADR-012 and to `CLAUDE.md`. In the palette the guide came after "Module 4 - … (Dagster)"; search now ranks a page whose title is the query first.
+- **2.** The search for "write-audit-publish" opened ADR-013 at its heading.
+- **3.** The feature `feature/dagster-guide` was created from the console, its guide's Edit link opened the feature's worktree, and a commit there added a known problem to the Dagster guide (reload the `novalake_ops` location after starting its server). The wiki on the feature showed it; the wiki on `main` did not.
+- **4.** The feature ran (c7ab6341) and was promoted to `dev` (#48, run 89cfbb16), `uat` (#49, run 1ada9daa), and `main` (#50, run 2c09c24f), each promotion opened from the console after the source's run passed and merged by a person. After `main`'s run moved its worktree, the wiki on `main` showed the change. Every run published.
+- **5.** An MCP client on the server found the Dagster guide with `search_docs` and read it with `read_doc` on `main`, at the worktree's commit, before and after the change.
 
 ## Risks
 
