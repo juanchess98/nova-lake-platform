@@ -1,0 +1,16 @@
+dagster
+spark
+iceberg
+nessie
+minio
+postgres
+kafka-debezium
+duckdb
+marquez
+cube
+superset
+gateway
+console
+mcp
+jupyterlab
+evaluations

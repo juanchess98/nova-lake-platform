@@ -62,7 +62,7 @@ Status: completed baseline
 - add transformation and data-quality tests that run on a local Spark session against small fixtures
 - add GitHub Actions CI (`pytest`, `ruff`)
 - add a `CLAUDE.md` describing repository conventions, commands, and boundaries for coding agents
-- clean up stale artifacts (`notebooks/Untitled.ipynb`, Module 1 labels in requirements and metadata)
+- clean up stale artifacts (an untitled notebook, `Untitled.ipynb`, Module 1 labels in requirements and metadata)
 
 #### Outcome
 

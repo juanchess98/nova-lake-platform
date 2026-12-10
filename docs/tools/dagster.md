@@ -1,0 +1,47 @@
+# Dagster
+
+## What it is in NovaLake
+
+Dagster orchestrates the pipeline as an asset graph: one asset per table, with its checks, partitioned by environment (`novalake_env`: `main`, `uat`, `dev`, and features). A pipeline run refreshes one environment: it writes to its own Nessie branch `run-<id>`, and the `catalog/publish` asset merges it into the environment only when every blocking check passed. Dagster also records every console action as a run of the `novalake_ops` job, served from the host. Since Module 4; environments since Module 11 ([ADR-012](../decisions.md#adr-012-asset-based-orchestration-with-dagster-and-pipes), [ADR-024](../decisions.md#adr-024-environments-feature-branches-and-actions-from-the-console)).
+
+Two code locations:
+
+- `orchestration.definitions`: the assets, checks, the `novalake_pipeline` and `novalake_eval` jobs, and the schedules of `governance/environments.yaml`. Dagster loads it from `main`'s worktree through `infra/dagster/code_location.py`.
+- `novalake_ops`: the console's actions, served by `python -m platform_ops.server` on the host (port 4266), because they need git, `gh`, and the worktrees.
+
+## How to reach it
+
+- UI: http://dagster.novalake.localhost (or http://localhost:3000).
+- Containers: `novalake-dagster-webserver` and `novalake-dagster-daemon`; instance settings in `orchestration/dagster.yaml`.
+- The ops code location: `python -m platform_ops.server` on the host. It needs `dagster-postgres` from `requirements-dev.txt`, and `NOVALAKE_POSTGRES_HOST_PORT` in `.env` when another Postgres holds port 5432.
+- From agents: the read tools `list_runs`, `get_run_status`, and `get_asset_checks` (see [MCP servers](mcp.md)).
+
+## Common tasks
+
+- Run the pipeline on an environment: the console's **Run the pipeline** action, or `.\scripts\run_job.ps1 pipeline -Environment dev` (default `main`).
+- Follow a run: the console's run page (`/runs/<id>`) summarizes it and links to the run in Dagster for logs and step details.
+- See why a check failed: the asset's checks in Dagster, or the asset page in the console, which links to both.
+- Reload the platform code location after `main`'s worktree moved: **Deployment → Reload** in Dagster. The console's run action on `main` reloads it itself.
+- Run the full test suite with Spark and Dagster: `.\scripts\run_job.ps1 test`.
+
+## Good practices
+
+- Launch pipeline runs only through the console or `run_job pipeline`: jobs never choose a branch, and only `catalog/publish` merges, into the run's environment ([`CLAUDE.md`](../../CLAUDE.md), conventions).
+- A new or changed job updates the registry in `core/pipeline.py` (script, reads, writes, checks); Dagster's assets are generated from it ([`CLAUDE.md`](../../CLAUDE.md), conventions).
+- Use `ERROR` checks when downstream products must not use a table, and `WARN` when it is usable but needs attention ([ADR-014](../decisions.md#adr-014-the-data-contract-drives-the-pipeline)).
+- The console launches no job but `novalake_ops`, and no action merges a branch into an environment ([ADR-024](../decisions.md#adr-024-environments-feature-branches-and-actions-from-the-console)).
+- Leave a failed run's `run-*` branch until its failure is diagnosed; delete it only then, or when asked ([`CLAUDE.md`](../../CLAUDE.md), boundaries).
+
+## Known problems
+
+- **Dagster runs old code on `main`.** The worktree of `main` moved (`python -m platform_ops.environments sync main`) but the code location was not reloaded. Reload it in Dagster, or let the console's run action on `main` move the worktree and reload it.
+- **`novalake_ops` shows as unavailable.** The ops server is not running on the host. Start `python -m platform_ops.server`; the console's actions say the same.
+- **A pipeline run waits in the queue.** One pipeline run at a time (`novalake/kind=pipeline`, limit 1, in `orchestration/dagster.yaml`). It starts when the running one ends.
+- **The ops server cannot reach Postgres.** A native Postgres on the host holds port 5432. Publish NovaLake's on another port with `NOVALAKE_POSTGRES_HOST_PORT` in `.env`.
+
+## References
+
+- [Module 4 - Asset-Based Orchestration](../architecture/module_04_asset_orchestration.md) and [Module 5 - Write-Audit-Publish](../architecture/module_05_wap_and_duckdb.md).
+- [Module 11 phase 6 - Environments](../architecture/module_11_phase_6_environments.md).
+- [ADR-012](../decisions.md#adr-012-asset-based-orchestration-with-dagster-and-pipes), [ADR-013](../decisions.md#adr-013-nessie-iceberg-rest-write-audit-publish-and-duckdb), [ADR-024](../decisions.md#adr-024-environments-feature-branches-and-actions-from-the-console).
+- Dagster documentation: https://docs.dagster.io

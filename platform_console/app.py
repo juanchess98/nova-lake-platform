@@ -505,7 +505,8 @@ def create_app(
             crumbs: List[Crumb] = [("Wiki", None)]
         else:
             crumbs = [("Wiki", "/wiki")] + [(node.title, node.href) for node in trail] + [(answer["title"], None)]
-        return page(request, "wiki.html", "wiki", crumbs, doc=answer, rendered=rendered, origin=origin, **context)
+        return page(request, "wiki.html", "wiki", crumbs, doc=answer, rendered=rendered, origin=origin,
+                    service_key=wiki.GUIDE_SERVICES.get(answer["path"]), **context)
 
     def wiki_search(request: Request, env: Environment, listing: Dict[str, Any], query: str) -> Response:
         nodes, _ = wiki.tree(listing["pages"], "")
@@ -584,6 +585,15 @@ def create_app(
         except Exception as error:  # noqa: BLE001
             return panel_error(request, "Service health", error)
         return panel(request, "panels/services.html", statuses=statuses)
+
+    def wiki_service_panel(request: Request) -> Response:
+        """A tool guide's service: its health and its link through the gateway."""
+        key = request.path_params["key"]
+        try:
+            service = next((status for status in check_services() if status.key == key), None)
+        except Exception as error:  # noqa: BLE001
+            return panel_error(request, "Service health", error)
+        return panel(request, "panels/wiki_service.html", service=service)
 
     def run_panel(request: Request) -> Response:
         env = current_environment(request)
@@ -729,6 +739,7 @@ def create_app(
             Route("/panels/run", run_panel),
             Route("/panels/source", source_panel),
             Route("/panels/palette", palette_panel),
+            Route("/panels/wiki/service/{key}", wiki_service_panel),
             Route("/panels/datasets/{table}/checks", checks_panel),
             Route("/panels/datasets/{table}/main", main_panel),
             Route("/panels/datasets/{table}/lineage", lineage_panel),

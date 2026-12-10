@@ -1,6 +1,6 @@
 # Module 11 Phase 7 - Platform Wiki in the Console (Plan)
 
-Status: in progress. Phases 7.1 (read tools) and 7.2 (wiki pages) are done. It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
+Status: in progress. Phases 7.1 (read tools), 7.2 (wiki pages), and 7.3 (tool guides) are done. It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
 
 The platform's documentation lives in `docs/`, as Markdown, next to the code. It is complete but hard to use:
 
@@ -152,6 +152,8 @@ The sixteen guides, the index, and the `.order` files. The health panel on tool 
 - every component of the components table in `docs/evolution.md` and every gateway route of `core.config.GATEWAY_ROUTES` has a guide;
 - every guide has the six sections, in order;
 - every relative link and path in a code span, in every page of `docs/`, resolves (this will find and fix broken references in older pages).
+
+Result (2026-12-09): done. Sixteen guides in `docs/tools/`, the index `docs/tools.md`, and `.order` files for `docs/` (evolution, tools, architecture, then the rest) and `docs/tools/`. Every good practice names the rule it summarizes, and a test checks it. Specifications (the contract, the registry) map to no guide: `docs/framework.md` explains them. The guides of the nine services that the console checks show the service's health and its link through the gateway, in a panel loaded after the page (`GUIDE_SERVICES` in `platform_console/wiki.py`). The reference test found five broken references in older pages (a warehouse folder that is an S3 prefix, an untitled notebook, two shortened paths, and the then-missing `docs/tools`), and they are fixed. It also checks every link to a heading, in the same page or another. Tests: `tests/test_tool_guides.py`. An environment's wiki shows the guides after their promotion and that environment's next run, as any page.
 
 ### Phase 7.4 - Framework and documentation
 

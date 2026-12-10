@@ -443,7 +443,7 @@ Finally, inspect MinIO:
 - open `http://localhost:9001`
 - sign in with `NOVALAKE_S3_ACCESS_KEY` and `NOVALAKE_S3_SECRET_KEY` from `.env`
 - verify bucket `novalake-lakehouse` exists
-- verify the `warehouse/` prefix contains Iceberg-managed table data for `bronze`, `silver`, and `gold`
+- verify the `warehouse` prefix contains Iceberg-managed table data for `bronze`, `silver`, and `gold`
 
 Review what Silver rejected and why:
 

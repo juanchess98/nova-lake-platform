@@ -37,6 +37,19 @@ PAGE_SUFFIX = ".md"
 IMAGE_SUFFIXES = (".svg", ".png", ".gif", ".jpg", ".jpeg")
 SEARCH_LIMIT = 30
 PALETTE_LIMIT = 5
+# The tool guides (phase 7.3) whose page shows the service's health and its link through the gateway: the guide's
+# file and the key of its service in platform_console.health.SERVICES.
+GUIDE_SERVICES = {
+    "docs/tools/dagster.md": "dagster",
+    "docs/tools/marquez.md": "marquez",
+    "docs/tools/nessie.md": "nessie",
+    "docs/tools/minio.md": "minio",
+    "docs/tools/spark.md": "spark",
+    "docs/tools/kafka-debezium.md": "kafka-connect",
+    "docs/tools/cube.md": "cube",
+    "docs/tools/superset.md": "superset",
+    "docs/tools/jupyterlab.md": "lab",
+}
 # A repository path in a code span: relative, segments of safe characters, a file with an extension or a folder ending
 # in "/". Git refs (origin/main, feature/x), placeholders (run-<id>), globs, and URLs do not match.
 PATH_PATTERN = re.compile(r"^(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:\.[A-Za-z0-9]+|/)$")

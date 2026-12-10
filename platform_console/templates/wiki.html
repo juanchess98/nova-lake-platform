@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{%- from "_macros.html" import external, state -%}
+{%- from "_macros.html" import external, state, loading -%}
 
 {#- The page tree: folders open on the way to the current page; each title opens its page. -#}
 {%- macro tree_nodes(nodes) -%}
@@ -83,6 +83,11 @@
         {%- if origin.repository %}<li><a href="{{ origin.repository }}">On the repository{{ external() }}</a></li>{% endif %}
       </ul>
     </div>
+    {%- if service_key %}
+    <div class="wiki-service" hx-get="/panels/wiki/service/{{ service_key }}" hx-trigger="load" hx-swap="innerHTML">
+      {{ loading("Checking the service…") }}
+    </div>
+    {%- endif %}
     {%- if origin.note %}
     <div class="note note-warning" role="status"><p>{{ origin.note }}</p></div>
     {%- endif %}

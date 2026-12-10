@@ -315,6 +315,24 @@ def test_images_are_served_sandboxed_with_their_media_type(roots, monkeypatch):
     assert app.get("/wiki-files/diagrams/none.svg").status_code == 404
 
 
+def test_a_tool_guide_shows_its_services_health_and_link(roots, monkeypatch):
+    from platform_console import health
+
+    def statuses():
+        return [health.Status("dagster", "Dagster", "Orchestration", True, False, 12, "HTTP 200", "dagster"),
+                health.Status("cube", "Cube", "Governed measures", False, False, 3000, "TimeoutError", None)]
+
+    monkeypatch.setenv(develop.HOST_PROJECT_ENV_VAR, "")
+    app = TestClient(create_app(read=FakeRead(roots), check_services=statuses, operator=object()))
+    page = app.get("/wiki/tools/dagster")
+    assert 'hx-get="/panels/wiki/service/dagster"' in page.text
+    assert "hx-get=\"/panels/wiki/service" not in app.get("/wiki/tools").text  # only tool guides with a service
+    panel = app.get("/panels/wiki/service/dagster").text
+    assert "state-ok" in panel and "12 ms" in panel and f'href="{links.tool("dagster")}"' in panel
+    down = app.get("/panels/wiki/service/cube").text
+    assert "state-failed" in down and "TimeoutError" in down and "Open Cube" not in down
+
+
 def test_the_wiki_says_when_the_read_tools_do_not_answer(roots, monkeypatch):
     page = client(FakeRead(roots, fail=True), monkeypatch).get("/wiki")
     assert page.status_code == 200 and "The MCP read tools did not answer" in page.text and "mcp unreachable" in page.text
