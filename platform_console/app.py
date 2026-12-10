@@ -5,6 +5,8 @@ stopped service delays or fails only its own panel, and the panel says which ser
 functions (Starlette runs them in its thread pool) because the read tools are synchronous.
 """
 
+import base64
+import binascii
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -35,6 +37,7 @@ from platform_console import (
     operate,
     operations,
     sql,
+    wiki,
 )
 from platform_console.read_tier import ReadTier
 
@@ -55,6 +58,7 @@ SECTIONS = (
     ("sql", "SQL", "/sql"),
     ("metrics", "Metrics", "/metrics"),
     ("governance", "Governance", "/governance"),
+    ("wiki", "Wiki", "/wiki"),
 )
 
 
@@ -446,6 +450,83 @@ def create_app(
             context, status = {"target": request.query_params.get("target", ""), "error": _service_error(error)}, 200
         return page(request, "source.html", "", [("Change", None)], status_code=status, **context)
 
+    def wiki_page(request: Request) -> Response:
+        """A documentation page of the chosen environment (Module 11 phase 7), or the wiki's search with ``?q=``."""
+        env = current_environment(request)
+        wiki_path = request.path_params.get("path", "")
+        if wiki_path.endswith(wiki.PAGE_SUFFIX):
+            return RedirectResponse(wiki.page_href(wiki.doc_path(wiki_path)), status_code=301)
+        query = request.query_params.get("q", "").strip()[:200]
+        try:
+            listing = read.list_docs(env=env.name)
+        except Exception as error:  # noqa: BLE001 - the page says which service failed
+            return page(request, "wiki.html", "wiki", [("Wiki", None)], env=env, error=_service_error(error),
+                        nodes=[], wiki_query=query)
+        if query and not wiki_path:
+            return wiki_search(request, env, listing, query)
+        path = wiki.doc_path(wiki_path)
+        nodes, trail = wiki.tree(listing["pages"], path)
+        context: Dict[str, Any] = {"env": env, "nodes": nodes, "wiki_query": query, "listing": listing}
+        try:
+            answer = read.read_doc(path, env=env.name)
+        except ValueError as error:
+            folder_href = wiki.page_href(path)
+            nodes, trail = wiki.tree(listing["pages"], folder_href)
+            folder = wiki.find_folder(nodes, folder_href)
+            if folder is None:
+                return page(request, "wiki.html", "wiki", [("Wiki", "/wiki"), ("Not found", None)], status_code=404,
+                            missing=str(error), **{**context, "nodes": nodes})
+            crumbs = [("Wiki", "/wiki")] + [(node.title, node.href) for node in trail] + [(folder.title, None)]
+            return page(request, "wiki.html", "wiki", crumbs, folder=folder, **{**context, "nodes": nodes})
+        except Exception as error:  # noqa: BLE001
+            return page(request, "wiki.html", "wiki", [("Wiki", None)], error=_service_error(error), **context)
+        rendered = wiki.render(answer["text"], answer["path"], wiki.paths(listing["pages"]), links.repository_url(),
+                               env.git_branch)
+        root = develop.host_root(wiki.edit_tree(answer, env))
+        origin = wiki.source(answer, answer["path"], env, root)
+        if answer["path"] == wiki.HOME_PAGE:
+            crumbs: List[Crumb] = [("Wiki", None)]
+        else:
+            crumbs = [("Wiki", "/wiki")] + [(node.title, node.href) for node in trail] + [(answer["title"], None)]
+        return page(request, "wiki.html", "wiki", crumbs, doc=answer, rendered=rendered, origin=origin, **context)
+
+    def wiki_search(request: Request, env: Environment, listing: Dict[str, Any], query: str) -> Response:
+        nodes, _ = wiki.tree(listing["pages"], "")
+        results: List[Dict[str, Any]] = []
+        error = ""
+        try:
+            for result in read.search_docs(query, env=env.name, limit=wiki.SEARCH_LIMIT)["results"]:
+                anchor = wiki.slug(result["heading"]) if result.get("heading") and result["heading"] != result["title"] else ""
+                results.append({**result, "href": wiki.page_href(result["path"], anchor)})
+        except ValueError as exc:
+            error = str(exc)
+        except Exception as exc:  # noqa: BLE001
+            error = _service_error(exc)
+        return page(request, "wiki.html", "wiki", [("Wiki", "/wiki"), ("Search", None)], env=env, nodes=nodes,
+                    wiki_query=query, results=results, search_error=error, listing=listing)
+
+    def wiki_file(request: Request) -> Response:
+        """An image under docs/ for the wiki's pages, as the read tool serves it. Scripts in an SVG never run: the
+        response is sandboxed when opened on its own, and pages show images with <img>."""
+        env = current_environment(request)
+        path = f"{wiki.DOCS_PREFIX}{request.path_params['path']}"
+        if not wiki.is_image(path):
+            return not_found_page(request, "The wiki serves only images.")
+        try:
+            answer = read.read_doc(path, env=env.name)
+            content = base64.b64decode(answer["base64"], validate=True)
+        except (ValueError, KeyError, binascii.Error) as error:
+            return not_found_page(request, str(error))
+        return Response(
+            content,
+            media_type=answer["media_type"],
+            headers={
+                "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, max-age=60",
+            },
+        )
+
     # --- Panels (htmx) -------------------------------------------------------------------------
 
     def palette_panel(request: Request) -> Response:
@@ -463,7 +544,15 @@ def create_app(
                 error = _service_error(exc)
         tables = [link["table"] for dataset in results["datasets"] for link in dataset["table_links"]][:PALETTE_LIMIT]
         measures = [measure["name"] for measure in results["measures"]][:PALETTE_LIMIT]
-        return panel(request, "panels/palette.html", query=query, pages=pages, tables=tables, measures=measures, error=error)
+        documents: List[Dict[str, str]] = []
+        if query:
+            try:
+                found = read.search_docs(query, env=current_environment(request).name, limit=wiki.PALETTE_LIMIT)
+                documents = [{"title": item["title"], "href": wiki.page_href(item["path"])} for item in found["results"]]
+            except Exception:  # noqa: BLE001 - the wiki's own search page says why
+                documents = []
+        return panel(request, "panels/palette.html", query=query, pages=pages, tables=tables, measures=measures,
+                     documents=documents, error=error)
 
     def source_panel(request: Request) -> Response:
         try:
@@ -616,6 +705,9 @@ def create_app(
             Route("/governance", governance_page),
             Route("/source", source_page),
             Route("/sql", sql_page),
+            Route("/wiki", wiki_page),
+            Route("/wiki/{path:path}", wiki_page),
+            Route("/wiki-files/{path:path}", wiki_file),
             Route("/panels/services", services_panel),
             Route("/panels/run", run_panel),
             Route("/panels/source", source_panel),

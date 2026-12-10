@@ -70,6 +70,7 @@ RUN /opt/venv/bin/pip install --no-cache-dir \
     dagster-postgres==0.29.31 \
     jinja2==3.1.6 \
     httpx==0.29.0 \
+    markdown-it-py==4.0.0 \
     && mkdir -p /opt/dagster/home \
     && chown -R spark:spark /opt/dagster
 

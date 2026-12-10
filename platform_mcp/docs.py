@@ -81,6 +81,16 @@ def _sections(text: str) -> List[Tuple[str, str]]:
     return [(heading, "\n".join(lines)) for heading, lines in sections]
 
 
+def _plain(text: str) -> str:
+    """Markdown as plain text, for excerpts: images and links keep their text; bold and italic stars, code marks, table pipes,
+    and list and quote marks go."""
+    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"(?m)^\s*(?:[-*+>]|\d+\.)\s+", "", text)
+    text = re.sub(r"(?m)^\s*\|?[\s:|-]*\|[\s:|-]*$", " ", text)  # table rules
+    return re.sub(r"[*`]+", "", text).replace("|", " ")
+
+
 def _order(folder: Path) -> List[str]:
     """The names listed in a folder's ``.order`` file (without ``.md``), in order."""
     file = folder / ORDER_FILE
@@ -239,7 +249,7 @@ class DocTree:
             if hits > best_hits:
                 best, best_hits = section, hits
         heading, body = best
-        flat = re.sub(r"\s+", " ", body).strip()
+        flat = re.sub(r"\s+", " ", _plain(body)).strip()
         positions = [flat.lower().find(term) for term in terms if term in flat.lower()]
         start = max(0, min(positions) - EXCERPT_CHARS // 3) if positions else 0
         excerpt = flat[start : start + EXCERPT_CHARS].strip()

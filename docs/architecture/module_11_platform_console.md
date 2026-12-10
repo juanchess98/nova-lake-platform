@@ -109,7 +109,8 @@ Direct ports stay for scripts, CLIs, Cube's SQL API, the MCP server, and evaluat
 | Metrics `/metrics`, `/metrics/<cube>.<measure>` | governed measures by cube; a measure's value as one value, by a dimension, or by period with a chart, and the equivalent `query_metric` call; the dashboard tiles that use it; the Gold columns it reconciles with; where it is defined | Superset dashboards, Gold asset pages, the reconciliation asset, the editor | `list_metrics`, `query_metric`, `locate_source` |
 | Source `/source?target=` | the files and lines that define a table, a check, or a measure, its item type and level, and the files that change with it | the editor, in the project checkout or the feature's worktree | `locate_source` |
 | Governance `/governance` | decision levels with their change types, the boundaries no level allows, and the policy of any path or change type | the change types | `get_change_policy` |
-| Search `/search`, palette (Ctrl+K) | pages, tables, and measures by name or description | asset and measure pages, Dagster, Marquez, Nessie | `list_datasets`, `list_metrics` |
+| Wiki `/wiki`, `/wiki/<path>` | the documentation of the chosen environment (`README.md` and `docs/`), read from its tree: a page tree by folder and `.order`, the rendered page with anchors and its table of contents, links between pages and to repository files, diagrams; full-text search (`/wiki?q=`) | the editor (the project checkout, or the feature's worktree), the file and its history on the repository host | `list_docs`, `read_doc`, `search_docs` |
+| Search `/search`, palette (Ctrl+K) | pages, tables, and measures by name or description, and wiki pages (palette) | asset and measure pages, Dagster, Marquez, Nessie, wiki pages | `list_datasets`, `list_metrics`, `search_docs` |
 
 ### Actions
 

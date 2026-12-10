@@ -113,6 +113,28 @@ def pull_requests(head: str, base: str) -> Optional[str]:
     return f"{url}/pulls?{urlencode({'q': f'is:pr head:{head} base:{base}'})}"
 
 
+def repository_url() -> Optional[str]:
+    """The repository's web address (``repository_url`` in governance/environments.yaml), or None."""
+    return load_environments().repository_url or None
+
+
+def repository_file(repository: Optional[str], branch: str, path: str, folder: bool = False) -> Optional[str]:
+    """A file (or folder) of the repository on its host, at a branch (the wiki's links to files that are not pages,
+    Module 11 phase 7). None without a repository url."""
+    if not repository:
+        return None
+    kind = "tree" if folder else "blob"
+    return f"{repository.rstrip('/')}/{kind}/{quote(branch, safe='/')}/{quote(path.strip('/'), safe='/')}"
+
+
+def repository_history(repository: Optional[str], branch: str, path: str) -> Optional[str]:
+    """A file's commits on the repository host, at a branch (the wiki's History link). None without a repository
+    url."""
+    if not repository:
+        return None
+    return f"{repository.rstrip('/')}/commits/{quote(branch, safe='/')}/{quote(path, safe='/')}"
+
+
 def editor(host_path: str, line: int = 1) -> str:
     """Open a file at a line in the person's editor (VS Code's URL handler, ADR-024 phase 6.3). ``host_path`` is
     the file's absolute path on the person's machine."""

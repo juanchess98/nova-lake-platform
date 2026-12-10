@@ -1,6 +1,6 @@
 # Module 11 Phase 7 - Platform Wiki in the Console (Plan)
 
-Status: in progress. Phase 7.1 (read tools) is done. It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
+Status: in progress. Phases 7.1 (read tools) and 7.2 (wiki pages) are done. It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
 
 The platform's documentation lives in `docs/`, as Markdown, next to the code. It is complete but hard to use:
 
@@ -142,6 +142,8 @@ Result (2026-12-09): done. `platform_mcp/docs.py` reads the tree without importi
 ### Phase 7.2 - Wiki pages
 
 `/wiki` and `/wiki/<path>` in the console: tree, rendering, link and code-span rewriting, images, table of contents, edit and history links (deep link formats only in `platform_console/links.py`), search, and the palette. Pin `markdown-it-py`. Tests: rendering (escaped HTML, tables, anchors, every kind of link), the environment rule, a page per environment and per tree, the service-down state, and the visual checks on both themes and on a narrow screen. Every existing page of `docs/` must render.
+
+Result (2026-12-09): done. `platform_console/wiki.py` renders the pages and rewrites their links; `/wiki`, `/wiki/<path>`, and `/wiki-files/<path>` serve them, and the Ctrl+K palette lists wiki pages. Every page of `docs/` renders, and every link and repository path in a code span resolves (`tests/test_platform_console_wiki.py`, which renders them all). Code spans link only paths with a file extension or a trailing `/`, so git refs (`origin/main`, `feature/x`) stay code. Tables and diagrams take the page's full width, and text keeps a measure of about 72 characters; diagrams keep a light ground in the dark theme (`--figure`), since they are drawn for a light page. Images are served with `Content-Security-Policy: sandbox`. Checked in the browser on both themes, at 1440 px and on a phone (375 px, no horizontal overflow), on `main` and on a feature (Edit opens the feature's worktree). The top bar's search stays for tables and measures; the wiki has its own search box.
 
 ### Phase 7.3 - Tool guides
 

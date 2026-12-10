@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{%- from "_macros.html" import external, state -%}
+
+{#- The page tree: folders open on the way to the current page; each title opens its page. -#}
+{%- macro tree_nodes(nodes) -%}
+<ul class="wiki-tree-list">
+  {%- for node in nodes %}
+  <li>
+    {%- if node.children %}
+    <details {% if node.open %}open{% endif %}>
+      <summary><a href="{{ node.href }}" {% if node.current %}aria-current="page"{% endif %}>{{ node.title }}</a></summary>
+      {{ tree_nodes(node.children) }}
+    </details>
+    {%- else %}
+    <a href="{{ node.href }}" {% if node.current %}aria-current="page"{% endif %}>{{ node.title }}</a>
+    {%- endif %}
+  </li>
+  {%- endfor %}
+</ul>
+{%- endmacro -%}
+
+{% block content %}
+<div class="wiki{% if rendered and rendered.toc %} wiki-with-toc{% endif %}">
+  <aside class="wiki-nav" aria-label="Wiki">
+    <form class="wiki-search" action="/wiki" method="get" role="search">
+      <label class="visually-hidden" for="wiki-query">Search the wiki</label>
+      <input id="wiki-query" name="q" type="search" placeholder="Search the wiki" value="{{ wiki_query }}" autocomplete="off">
+    </form>
+    {%- if nodes %}
+    <nav class="wiki-tree" aria-label="Pages">
+      {{ tree_nodes(nodes) }}
+    </nav>
+    {%- endif %}
+  </aside>
+
+  <div class="wiki-main">
+    {%- if error %}
+    <h1 class="page-title">Wiki</h1>
+    <div class="note note-failed" role="alert"><p><strong>The MCP read tools did not answer,</strong> so the documentation of <span class="id">{{ env.name }}</span> did not load. {{ error }}</p></div>
+
+    {%- elif results is defined %}
+    <h1 class="page-title">Search the wiki</h1>
+    <p class="lede">Pages of <span class="id">{{ env.name }}</span> with every word of <strong>{{ wiki_query }}</strong>, best first.</p>
+    {%- if search_error %}
+    <div class="note note-failed" role="alert"><p>{{ search_error }}</p></div>
+    {%- elif not results %}
+    <p class="empty">No page has every word. Try fewer words, or browse the pages.</p>
+    {%- else %}
+    <ol class="result-list wiki-results">
+      {%- for result in results %}
+      <li class="result">
+        <a href="{{ result.href }}"><strong>{{ result.title }}</strong></a>
+        {%- if result.heading and result.heading != result.title %}<span class="result-meta">{{ result.heading }}</span>{% endif %}
+        {%- if result.excerpt %}<p class="result-text">{{ result.excerpt }}</p>{% endif %}
+      </li>
+      {%- endfor %}
+    </ol>
+    {%- endif %}
+
+    {%- elif missing is defined %}
+    <h1 class="page-title">No such page</h1>
+    <div class="note note-warning" role="status"><p>{{ missing }} Choose a page in the tree, or search the wiki.</p></div>
+
+    {%- elif folder is defined %}
+    <h1 class="page-title">{{ folder.title }}</h1>
+    <p class="lede">A folder of <span class="id">docs/</span> without a page of its own. Its pages:</p>
+    <ul class="wiki-folder">
+      {%- for node in folder.children %}<li><a href="{{ node.href }}">{{ node.title }}</a></li>{% endfor %}
+    </ul>
+
+    {%- else %}
+    <div class="wiki-source">
+      <p>
+        <span class="id">{{ doc.path }}</span>
+        <span class="wiki-source-tree">
+          {%- if origin.tree == "worktree" %} on <span class="id">{{ env.name }}</span>{% if origin.commit %} at <span class="id">{{ origin.commit[:8] }}</span>{% endif %}
+          {%- else %} from the project checkout{% if origin.commit %} at <span class="id">{{ origin.commit[:8] }}</span>{% endif %}{% endif %}
+        </span>
+      </p>
+      <ul class="wiki-actions">
+        {%- if origin.edit %}<li><a href="{{ origin.edit }}">Edit</a></li>{% endif %}
+        {%- if origin.history %}<li><a href="{{ origin.history }}">History{{ external() }}</a></li>{% endif %}
+        {%- if origin.repository %}<li><a href="{{ origin.repository }}">On the repository{{ external() }}</a></li>{% endif %}
+      </ul>
+    </div>
+    {%- if origin.note %}
+    <div class="note note-warning" role="status"><p>{{ origin.note }}</p></div>
+    {%- endif %}
+    {%- if not origin.edit %}
+    <p class="panel-note wiki-edit-note">Edit links need the host paths that <span class="id">run_job up</span> passes to the console.</p>
+    {%- endif %}
+    <article class="prose">
+      {{ rendered.html | safe }}
+    </article>
+    {%- endif %}
+  </div>
+
+  {%- if rendered and rendered.toc %}
+  <nav class="wiki-toc" aria-label="On this page">
+    <h2>On this page</h2>
+    <ul>
+      {%- for heading in rendered.toc %}
+      <li class="wiki-toc-{{ heading.level }}"><a href="#{{ heading.anchor }}">{{ heading.text }}</a></li>
+      {%- endfor %}
+    </ul>
+  </nav>
+  {%- endif %}
+</div>
+{% endblock %}
