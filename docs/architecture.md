@@ -19,6 +19,7 @@ Start with `docs/evolution.md`: the current architecture and data flow, and how 
 - Module 10 formal architecture: `docs/architecture/module_10_semantic_layer_bi.md`
 - Module 11 formal architecture: `docs/architecture/module_11_platform_console.md`
 - Module 11 phase 6 plan (environments, feature branches, and actions from the console, ADR-024 accepted): `docs/architecture/module_11_phase_6_environments.md`
+- Module 11 phase 7 plan (platform wiki in the console and one guide per tool): `docs/architecture/module_11_phase_7_wiki.md`
 
 Module 11 (Platform Gateway and Console) is the current baseline of the project.
 
