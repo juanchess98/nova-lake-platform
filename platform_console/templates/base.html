@@ -5,14 +5,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ crumbs[-1][0] }} | NovaLake</title>
-  <link rel="icon" href="/static/img/mark.svg" type="image/svg+xml">
+  <link rel="icon" href="{{ static('img/mark.svg') }}" type="image/svg+xml">
   <script>
     // The chosen theme, before the first paint (the toggle in the top bar sets it; otherwise the system's).
     try { const theme = localStorage.getItem("novalake-theme"); if (theme) document.documentElement.dataset.theme = theme; } catch (error) {}
   </script>
-  <link rel="stylesheet" href="/static/css/novalake.css">
-  <script src="/static/js/htmx.min.js" defer></script>
-  <script src="/static/js/console.js" defer></script>
+  <link rel="stylesheet" href="{{ static('css/novalake.css') }}">
+  <script src="{{ static('js/htmx.min.js') }}" defer></script>
+  <script src="{{ static('js/console.js') }}" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>

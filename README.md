@@ -206,6 +206,9 @@ Module 2 behavior that remains unchanged:
 
 ## Documentation Map
 
+The console shows this documentation as a wiki, on the environment you choose: http://novalake.localhost/wiki. Agents read it with the MCP tools `list_docs`, `read_doc`, and `search_docs`.
+
+- Tool guides (what each tool is here, how to reach it, common tasks, good practices, known problems): `docs/tools.md`
 - Platform evolution (current architecture, why each tool joined, and the value it added): `docs/evolution.md`
 - Architecture index: `docs/architecture.md`
 - Module 1 formal architecture: `docs/architecture/module_01_lakehouse_foundation.md`
@@ -221,6 +224,7 @@ Module 2 behavior that remains unchanged:
 - Module 10 formal architecture: `docs/architecture/module_10_semantic_layer_bi.md`
 - Module 11 formal architecture: `docs/architecture/module_11_platform_console.md`
 - Module 11 phase 6 plan (environments, feature branches, and console actions, ADR-024 accepted): `docs/architecture/module_11_phase_6_environments.md`
+- Module 11 phase 7 plan (the platform wiki and the tool guides): `docs/architecture/module_11_phase_7_wiki.md`
 - Data contract model and versioning rules: `core/contracts.py`
 - Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
@@ -443,7 +447,7 @@ Finally, inspect MinIO:
 - open `http://localhost:9001`
 - sign in with `NOVALAKE_S3_ACCESS_KEY` and `NOVALAKE_S3_SECRET_KEY` from `.env`
 - verify bucket `novalake-lakehouse` exists
-- verify the `warehouse/` prefix contains Iceberg-managed table data for `bronze`, `silver`, and `gold`
+- verify the `warehouse` prefix contains Iceberg-managed table data for `bronze`, `silver`, and `gold`
 
 Review what Silver rejected and why:
 

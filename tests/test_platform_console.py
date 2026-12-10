@@ -453,6 +453,24 @@ def test_static_files_and_healthz_are_served():
     assert c.get("/static/img/mark.svg").status_code == 200
 
 
+def test_static_files_are_linked_with_their_contents_version(tmp_path, monkeypatch):
+    from platform_console import app as console_app
+
+    url = console_app.static_url("css/novalake.css")
+    assert url.startswith("/static/css/novalake.css?v=") and len(url.rsplit("=", 1)[1]) == 12
+    assert f'href="{url}"' in client().get("/").text
+    monkeypatch.setattr(console_app, "PACKAGE_DIR", tmp_path)
+    (tmp_path / "static").mkdir()
+    style = tmp_path / "static" / "a.css"
+    style.write_text("a {}", encoding="utf-8")
+    first = console_app.static_url("a.css")
+    style.write_text("a { color: red }", encoding="utf-8")
+    import os
+    os.utime(style, (style.stat().st_atime, style.stat().st_mtime + 5))
+    assert console_app.static_url("a.css") != first  # a changed file gets a new address
+    assert console_app.static_url("missing.css") == "/static/missing.css"
+
+
 def test_every_template_and_static_file_is_part_of_the_console():
     assert (CONSOLE_DIR / "static" / "fonts" / "OFL.txt").is_file()
     for template in (CONSOLE_DIR / "templates").rglob("*.html"):

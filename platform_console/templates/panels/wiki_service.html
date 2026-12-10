@@ -1,0 +1,12 @@
+{#- A tool guide's service: its health now, and the tool through the gateway (phase 7.3). -#}
+{%- from "_macros.html" import state, external -%}
+{%- if service %}
+<p class="wiki-service-line">
+  {%- if service.state == "up" %}{{ state("ok", "Up") }} <span class="panel-note">{{ service.name }} answered in {{ service.latency_ms }} ms.</span>
+  {%- elif service.state == "off" %}{{ state("idle", "Not started") }} <span class="panel-note">{{ service.name }} is optional and not running.</span>
+  {%- else %}{{ state("failed", "Down") }} <span class="panel-note">{{ service.name }} did not answer: {{ service.detail }}</span>{% endif %}
+  {%- if service.route %} <a href="{{ links.tool(service.route) }}">Open {{ service.name }}{{ external() }}</a>{% endif %}
+</p>
+{%- else %}
+<p class="wiki-service-line panel-note">This service is not among the health checks.</p>
+{%- endif %}

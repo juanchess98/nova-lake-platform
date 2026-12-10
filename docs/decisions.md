@@ -1187,6 +1187,24 @@ Changes to the decision:
 - **Spark's reverse proxy is on** (`spark.ui.reverseProxy`), and the gateway has no route for the worker.
 - **The gateway image is pinned** (`caddy:2.11.9`), like every other service.
 
+### Amendment: The Platform Wiki (Module 11, Phase 7)
+
+Date: 2026-12-09. Status: Accepted. A new console page and new read tools (L2 in `governance/framework.yaml`), so an amendment, not a new ADR.
+
+Context: people asked where to learn how each tool is used here and which practices to follow. The answers were spread across `CLAUDE.md`, the ADRs, the module documents, and memory of past problems, and a separate wiki (Azure DevOps, Confluence, a docs site) would drift from the repository it describes.
+
+Decision:
+
+- **The console shows the repository's documentation as a wiki** (`/wiki`): `README.md` and `docs/`, a page tree ordered by folders and `.order` files (otherwise by title, numbers by value), rendered pages with a table of contents, search, and links to edit a page and to its history. Nothing is copied: each page is read from the chosen environment's tree when it is asked for, so `main` shows production's documentation and a feature shows its own.
+- **Agents read the same pages** through three read tools: `list_docs`, `read_doc`, and `search_docs` (`platform_mcp/docs.py`). The console reads them only through these tools, as every other page.
+- **Rendering:** `markdown-it-py` (MIT, pinned 4.0.0; already in the image as a dependency of `rich`), CommonMark with tables. Raw HTML in a page is escaped, links between pages, images, and repository paths in code spans are rewritten, and images are served with `Content-Security-Policy: sandbox`.
+- **One guide per tool** in `docs/tools/`, with six fixed sections. Each good practice links to the rule it summarizes; the rule stays where it is enforced. The guides of the services the console checks show the service's health.
+- **Tests keep it from drifting:** every component of `docs/evolution.md` and every gateway route has a guide, every guide has the six sections, and every link, heading link, and repository path in `docs/` resolves. A change to a tool updates its guide (the `documentation` item and the `new_technology` change type of the framework).
+
+Alternatives: a static site (MkDocs) beside the console, which is a second server and a build step, and its search would not reach agents; a wiki outside the repository, which drifts; GitHub's view of the files, which has no tree across folders, no environment, and no tool health.
+
+Consequences: the documentation is versioned and promoted with the code it describes, and is read by people and agents from the same files. A page changes on an environment only after its promotion and that environment's next run, which moves its worktree. Pages use GitHub's Markdown without raw HTML.
+
 ## ADR-024: Environments, Feature Branches, and Actions from the Console
 
 - Status: Accepted (2026-12-07, after the spike of Module 11 phase 6; see "Addendum: Spike Results (Module 11, Phase 6.0)"). Implemented in phases 6.1 to 6.5 (completed 2026-12-08); see the implementation notes below and `docs/architecture/module_11_platform_console.md`
@@ -1400,7 +1418,7 @@ Date: 2026-12-07. Development from the console:
 Date: 2026-12-07. Visual pass:
 
 - **History comes from read tools first.** `get_table_history(table, env)` reads a table's materializations from Dagster, keeps the environment's pipeline runs (runs from before environments count as `main`), and marks those that published (the run also materialized `catalog/publish`, or `catalog/main` before environments), with the contract's freshness. `get_run_status` adds each step's start and end (`step_timings`), and `get_lineage` adds the direct neighbors, one job away (`direct`).
-- **Charts are server-rendered data** (`platform_console/charts.py`, drawn by `templates/_charts.html`): positions are percentages of the plot, so text never scales with the chart and every chart fits a phone. No chart library and no JavaScript framework: lines are one SVG with non-scaling strokes, bars and dots are elements. Every chart has its table view, and hover and keyboard focus show each target's value (`static/js/console.js`, text only).
+- **Charts are server-rendered data** (`platform_console/charts.py`, drawn by `platform_console/templates/_charts.html`): positions are percentages of the plot, so text never scales with the chart and every chart fits a phone. No chart library and no JavaScript framework: lines are one SVG with non-scaling strokes, bars and dots are elements. Every chart has its table view, and hover and keyboard focus show each target's value (`platform_console/static/js/console.js`, text only).
 - **What is charted:** a table's rows at each run (hollow dots for runs that did not publish) and the hours between its publishes against the contract's freshness thresholds, on each data asset page; run durations on the runs page; a run's steps as a timeline by layer; a measure by period on its page, one line per group up to eight. A one-step lineage graph replaces the lists on the data asset page.
 - **Color follows the job, and is validated.** One series takes the accent; groups take eight categorical slots in fixed order, checked for color vision deficiencies against the light and dark surfaces (the dataviz method's validator); steps take their layer's color; thresholds take the state colors and always carry their words.
 - **Pages update while a run runs:** the runs page and a running run's page ask for themselves every 5 seconds (htmx `every 5s` with `hx-select`), and stop once nothing runs.

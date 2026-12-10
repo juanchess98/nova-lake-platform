@@ -12,6 +12,10 @@
 <li class="palette-group" role="presentation">Measures</li>
 {%- for measure in measures %}{% set ns.count = ns.count + 1 %}<li role="presentation"><a role="option" href="/metrics/{{ measure }}"><span class="id">{{ measure }}</span><span class="palette-hint">measure</span></a></li>{% endfor %}
 {%- endif %}
+{%- if documents %}
+<li class="palette-group" role="presentation">Wiki</li>
+{%- for document in documents %}{% set ns.count = ns.count + 1 %}<li role="presentation"><a role="option" href="{{ document.href }}">{{ document.title }}<span class="palette-hint">wiki</span></a></li>{% endfor %}
+{%- endif %}
 {%- if query %}
 <li class="palette-group" role="presentation">Everything</li>
 <li role="presentation"><a role="option" href="/search?q={{ query | urlencode }}"><span>Search for <strong>{{ query }}</strong></span><span class="palette-hint">search page</span></a></li>

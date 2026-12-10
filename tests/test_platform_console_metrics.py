@@ -260,7 +260,7 @@ def client(read=None):
 
 
 def test_the_sidebar_lists_metrics_and_governance():
-    assert [key for key, _name, _href in SECTIONS][-2:] == ["metrics", "governance"]
+    assert [key for key, _name, _href in SECTIONS][-3:] == ["metrics", "governance", "wiki"]  # the wiki is last (phase 7)
     body = client().get("/metrics").text
     assert 'href="/metrics" aria-current="page"' in body and 'href="/governance"' in body
 

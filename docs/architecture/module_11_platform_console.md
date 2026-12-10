@@ -14,7 +14,9 @@ Phase 6 turned the console into a place to work end to end. It added:
 - **editor links** to the file and line that define a detail;
 - **charts**.
 
-Rationale and alternatives: ADR-023 (the gateway and the console) and ADR-024 (environments and actions) in `docs/decisions.md`, with the spike results in their addenda. The phase 6 plan and its results: `module_11_phase_6_environments.md`.
+Phase 7 added a **wiki**: the repository's documentation, read from the chosen environment's tree, with one guide per tool.
+
+Rationale and alternatives: ADR-023 (the gateway and the console, and its amendment for the wiki) and ADR-024 (environments and actions) in `docs/decisions.md`, with the spike results in their addenda. The phase plans and their results: `module_11_phase_6_environments.md` and `module_11_phase_7_wiki.md`.
 
 ```
 Browser ──► Gateway: Caddy 2.11.9 on the host loopback, port 80 (*.novalake.localhost)
@@ -56,6 +58,7 @@ Direct ports stay for scripts, CLIs, Cube's SQL API, the MCP server, and evaluat
 | How a change reaches production | a pull request into `main`, then the next scheduled run | pull requests from a feature to `dev` to `uat` to `main`, with a run in each environment that must pass before the next promotion |
 | What a person can do from the console | (no console) | read any environment, and six confirmed actions recorded in Dagster |
 | From a table, a check, or a measure to its code | search the repository | "Change this" panels: the files and lines that define it, opened in the editor, with the files that change together |
+| How to use a tool here, and its good practices | `CLAUDE.md`, the ADRs, and the module documents, read on GitHub or in an editor | the wiki: the documentation of the chosen environment, one guide per tool with its health, search, and an Edit link |
 | What people and agents see | different tools | the same read tier (`PlatformTools`) |
 
 ## Components
@@ -64,14 +67,15 @@ Direct ports stay for scripts, CLIs, Cube's SQL API, the MCP server, and evaluat
 | --- | --- | --- |
 | Gateway | `infra/gateway/Caddyfile`, service `gateway` (`caddy:2.11.9`) | One name per web interface under `NOVALAKE_GATEWAY_DOMAIN`, bound to `127.0.0.1:80` only. Routes match `core.config.GATEWAY_ROUTES`. A stopped tool gets a page that says how to start it |
 | Console | `platform_console/`, service `console` (`dagster` image, repository mounted read-only) | Starlette application, server-rendered with Jinja2; panels load on their own with htmx (vendored) |
-| Read tier | `platform_console/read_tier.py` | The only access to platform data: the 18 read tools of the MCP server, in process. Anything else (`launch_run`, Nessie writes) raises `NotAReadTool` |
+| Read tier | `platform_console/read_tier.py` | The only access to platform data: the 21 read tools of the MCP server, in process. Anything else (`launch_run`, Nessie writes) raises `NotAReadTool` |
 | Environments | `governance/environments.yaml`, `core/environments.py`, `platform_console/environment.py` | `main`, `uat`, `dev`, and features: each a git branch, a Nessie branch of the same name, a lineage namespace, and a worktree. The page's environment comes from `?env=`, then a cookie, then `main` |
 | Operate tier | `core/actions.py`, `platform_console/operate.py` | The closed list of six actions as data: parameters, validation, the confirmation text, and the run config. The console's only launch: a `novalake_ops` run |
 | Ops code location | `platform_ops/` (`server.py`, `definitions.py`, `operations.py`, `environments.py`) on the host | Carries out each action with git, `gh`, Nessie, Dagster, and Kafka Connect, with the person's own credentials, and records the outcome as run tags |
 | Development | `platform_mcp/sources.py` (`locate_source`), `platform_console/develop.py`, `platform_console/sql.py` | The files and lines that define a table, a check, or a measure, as `vscode://` links into the project checkout or a feature's worktree; one read-only `SELECT` on the chosen environment |
-| Charts | `platform_console/charts.py`, `templates/_charts.html`, `static/js/console.js` | Charts as data, drawn on the server with a table view each; a run's timeline; the one-step lineage graph; tooltips, the command palette, and the theme toggle |
+| Charts | `platform_console/charts.py`, `platform_console/templates/_charts.html`, `platform_console/static/js/console.js` | Charts as data, drawn on the server with a table view each; a run's timeline; the one-step lineage graph; tooltips, the command palette, and the theme toggle |
 | Deep links | `platform_console/links.py` | Every link into Dagster, Marquez, Superset, MinIO, Nessie, Spark, and the editor, built from the gateway names; formats confirmed on the pinned versions |
 | Health | `platform_console/health.py`, `scripts/platform_health` | Each service's health endpoint and each gateway route. JupyterLab without the `lab` profile is reported off, not failed |
+| Wiki | `platform_mcp/docs.py`, `platform_console/wiki.py`, `docs/tools/` | Reads `README.md` and `docs/` from the environment's tree (`list_docs`, `read_doc`, `search_docs`), renders it with `markdown-it-py`, and rewrites its links; one guide per tool |
 | Design system | `platform_console/static/css/novalake.css`, Atkinson Hyperlegible Next and Mono (OFL, vendored) | Tokens and components every page uses, on a light and a dark theme; no page-specific styles |
 
 ## The Console
@@ -109,7 +113,8 @@ Direct ports stay for scripts, CLIs, Cube's SQL API, the MCP server, and evaluat
 | Metrics `/metrics`, `/metrics/<cube>.<measure>` | governed measures by cube; a measure's value as one value, by a dimension, or by period with a chart, and the equivalent `query_metric` call; the dashboard tiles that use it; the Gold columns it reconciles with; where it is defined | Superset dashboards, Gold asset pages, the reconciliation asset, the editor | `list_metrics`, `query_metric`, `locate_source` |
 | Source `/source?target=` | the files and lines that define a table, a check, or a measure, its item type and level, and the files that change with it | the editor, in the project checkout or the feature's worktree | `locate_source` |
 | Governance `/governance` | decision levels with their change types, the boundaries no level allows, and the policy of any path or change type | the change types | `get_change_policy` |
-| Search `/search`, palette (Ctrl+K) | pages, tables, and measures by name or description | asset and measure pages, Dagster, Marquez, Nessie | `list_datasets`, `list_metrics` |
+| Wiki `/wiki`, `/wiki/<path>` | the documentation of the chosen environment (`README.md` and `docs/`), read from its tree: a page tree by folder and `.order`, the rendered page with anchors and its table of contents, links between pages and to repository files, diagrams; full-text search (`/wiki?q=`) | the editor (the project checkout, or the feature's worktree), the file and its history on the repository host | `list_docs`, `read_doc`, `search_docs` |
+| Search `/search`, palette (Ctrl+K) | pages, tables, and measures by name or description, and wiki pages (palette) | asset and measure pages, Dagster, Marquez, Nessie, wiki pages | `list_datasets`, `list_metrics`, `search_docs` |
 
 ### Actions
 
@@ -187,6 +192,7 @@ This is the Definition of Done of phase 6. It needs the ops code location on the
   - Editor links need the host paths that `run_job up` passes (`NOVALAKE_HOST_PROJECT_DIR`, `NOVALAKE_HOST_ENVIRONMENTS_DIR`). They open the project checkout, or a feature's worktree; environment worktrees are never edited.
   - The console summarizes; it never replaces a tool. The full lineage graph, the asset graph, dashboards, and file browsing stay in Marquez, Dagster, Superset, and MinIO.
   - Only the runs pages refresh on their own while a run runs. Other pages read when they load.
+  - The wiki on an environment shows its documentation as of that environment's worktree: a page changes there after its promotion and the environment's next run. Pages with raw HTML show it as text.
   - Headless Edge on Windows does not render narrower than about 500 px, so phone layouts are checked in the browser pane's mobile viewport.
 
 ## How It Was Built
@@ -205,3 +211,7 @@ This is the Definition of Done of phase 6. It needs the ops code location on the
 | 6.3 Development | The read tool `locate_source`, editor links in the project checkout or a feature's worktree, the SQL page |
 | 6.4 Visual pass | `get_table_history`, step timings, and direct lineage in the read tools; charts with table views, a run timeline, a lineage graph, live runs pages, the command palette, the dark theme |
 | 6.5 Framework and docs | Item types `environments`, `console_actions`, and `platform_operations`, change types `environment_change` and `new_console_action`, `CLAUDE.md`, this document, `docs/evolution.md`, diagrams |
+| 7.1 Documentation read tools | `list_docs`, `read_doc`, and `search_docs` over an environment's tree, with path guards and size limits (21 read tools) |
+| 7.2 Wiki pages | `/wiki`: page tree, rendering, rewritten links, images, table of contents, search, Edit and History links, the palette; versioned static files |
+| 7.3 Tool guides | Sixteen guides in `docs/tools/` and their index; the service's health on its guide; tests for coverage, sections, and every reference in `docs/` |
+| 7.4 Framework and docs | ADR-023 amendment, the guide convention in `CLAUDE.md` and the framework, this document, `docs/evolution.md`, the roadmap, the README, diagrams |

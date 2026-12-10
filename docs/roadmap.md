@@ -62,7 +62,7 @@ Status: completed baseline
 - add transformation and data-quality tests that run on a local Spark session against small fixtures
 - add GitHub Actions CI (`pytest`, `ruff`)
 - add a `CLAUDE.md` describing repository conventions, commands, and boundaries for coding agents
-- clean up stale artifacts (`notebooks/Untitled.ipynb`, Module 1 labels in requirements and metadata)
+- clean up stale artifacts (an untitled notebook, `Untitled.ipynb`, Module 1 labels in requirements and metadata)
 
 #### Outcome
 
@@ -225,7 +225,7 @@ Status: completed. Phase 6.0 was the spike (ADR-024 accepted), 6.1 the environme
 
 Outcome: people and agents find how to use each tool, and its good practices, where they work, from documentation that cannot drift from the repository.
 
-Status: planned. See `docs/architecture/module_11_phase_7_wiki.md`.
+Status: completed. Phase 7.1 added the read tools, 7.2 the wiki pages, 7.3 the tool guides, and 7.4 the framework and documentation. See `docs/architecture/module_11_phase_7_wiki.md` and `docs/tools.md`.
 
 ### Module 12 - Streaming Analytics (Optional)
 
