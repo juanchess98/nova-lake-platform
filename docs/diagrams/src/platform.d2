@@ -129,10 +129,10 @@ services: "PLATFORM SERVICES · state, observability, and access for people and 
   grid-columns: 4
   grid-gap: 60
   gateway: "Gateway (Caddy) :80\n*.novalake.localhost\none name per tool" {class: svc; height: 110}
-  console: "NovaLake Console\nany environment · catalog · runs\nfeatures · SQL · metrics · governance\nconfirmed actions" {class: svc; height: 110}
+  console: "NovaLake Console\nany environment · catalog · runs\nfeatures · SQL · metrics · governance\nwiki · confirmed actions" {class: svc; height: 110}
   marquez: "Marquez :3001\nOpenLineage store and UI" {class: svc}
   postgres: "PostgreSQL\nops · nessie · dagster\nmarquez · superset" {class: store}
-  mcp: "NovaLake MCP server :8765\n18 read-only tools\nDagster · Marquez · Nessie\nDuckDB · Kafka · Debezium · Cube" {class: svc; height: 110}
+  mcp: "NovaLake MCP server :8765\n21 read-only tools\nDagster · Marquez · Nessie\nDuckDB · Kafka · Debezium · Cube" {class: svc; height: 110}
   write: "novalake_write MCP (host)\nbranch-write tier\nrun_tests · validate · propose" {class: svc; height: 110}
   workspaces: "Worktrees (host)\nmain · uat · dev · feature/*\nagent/<id> · mounted read-only" {class: store; height: 110}
   marquez -> postgres: {class: meta}

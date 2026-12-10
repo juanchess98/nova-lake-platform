@@ -225,7 +225,7 @@ Status: completed. Phase 6.0 was the spike (ADR-024 accepted), 6.1 the environme
 
 Outcome: people and agents find how to use each tool, and its good practices, where they work, from documentation that cannot drift from the repository.
 
-Status: planned. See `docs/architecture/module_11_phase_7_wiki.md`.
+Status: completed. Phase 7.1 added the read tools, 7.2 the wiki pages, 7.3 the tool guides, and 7.4 the framework and documentation. See `docs/architecture/module_11_phase_7_wiki.md` and `docs/tools.md`.
 
 ### Module 12 - Streaming Analytics (Optional)
 

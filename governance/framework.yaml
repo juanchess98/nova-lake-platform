@@ -314,7 +314,8 @@ item_types:
     paths: ["docs/*", README.md, CLAUDE.md, notebooks/README.md]
     done:
       - Updated in the change that alters what it describes; diagram sources and renders committed together
-    enforced_by: [review]
+      - A change to a tool updates its guide in docs/tools/; every link, heading link, and repository path in docs/ resolves
+    enforced_by: [review, tests/test_tool_guides.py]
 
   - id: developer_tooling
     name: Developer tooling and CI
@@ -461,8 +462,8 @@ changes:
     level: L4
     version_bump: none
     items: [platform_technology]
-    together: [docs/decisions.md, infra/docker-compose.yml, docs/architecture/, docs/evolution.md, docs/diagrams/src/]
-    enforced_by: [review]
+    together: [docs/decisions.md, infra/docker-compose.yml, docs/architecture/, docs/evolution.md, docs/diagrams/src/, docs/tools/]
+    enforced_by: [review, tests/test_tool_guides.py]
 
   - id: new_read_tool
     title: New read tool

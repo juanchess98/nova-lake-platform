@@ -1,6 +1,6 @@
 # Module 11 Phase 7 - Platform Wiki in the Console (Plan)
 
-Status: in progress. Phases 7.1 (read tools), 7.2 (wiki pages), and 7.3 (tool guides) are done. It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
+Status: in progress. Phases 7.1 (read tools), 7.2 (wiki pages), 7.3 (tool guides), and 7.4 (framework and documentation) are done; the Definition of Done runs once the phase is merged into `main`. It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
 
 The platform's documentation lives in `docs/`, as Markdown, next to the code. It is complete but hard to use:
 
@@ -158,6 +158,8 @@ Result (2026-12-09): done. Sixteen guides in `docs/tools/`, the index `docs/tool
 ### Phase 7.4 - Framework and documentation
 
 ADR-023 amendment (the wiki, its read tools, and `markdown-it-py`), `CLAUDE.md` (layout, the wiki and the guides, the convention that a change to a tool updates its guide), the Module 11 architecture document, `docs/evolution.md`, the roadmap, and the README's documentation map pointing to the wiki. Then the Definition of Done.
+
+Result (2026-12-09): done. ADR-023 has the amendment "The Platform Wiki". The framework's `documentation` item asks that a change to a tool update its guide, and `new_technology` lists `docs/tools/` among what changes together; both name `tests/test_tool_guides.py`. `CLAUDE.md`, the Module 11 document, `docs/evolution.md`, the roadmap, and the README's documentation map describe the wiki, and the platform diagram counts 21 read tools and shows the wiki on the console. The Definition of Done needs the guides on `main`, so it runs after this phase's pull request is merged.
 
 ## Definition of Done
 
