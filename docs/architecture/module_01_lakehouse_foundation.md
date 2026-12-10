@@ -1,4 +1,4 @@
-# Module 01 - Lakehouse Foundation
+# Module 1 - Lakehouse Foundation
 
 ## Purpose
 

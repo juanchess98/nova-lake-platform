@@ -54,6 +54,18 @@ def test_the_tree_follows_folders_and_order_files(tree):
     assert all(page.path for page in tree.pages())  # folders without a page are not pages
 
 
+def test_pages_no_order_file_lists_sort_by_title_with_numbers_by_value(tmp_path):
+    for name, title in (("m_10", "Module 10 - Semantic Layer"), ("m_03_5", "Module 3.5 - Agent-Ready Baseline"),
+                        ("m_03_c", "Module 3 - Catalog"), ("m_01", "Module 1 - Foundation"),
+                        ("m_11_p6", "Module 11 Phase 6 - Environments"), ("m_11", "Module 11 - Console"),
+                        ("m_02", "module 2 - Storage")):
+        write(tmp_path, f"docs/{name}.md", f"# {title}\n")
+    assert [page.title for page in DocTree(tmp_path).pages()] == [
+        "Module 1 - Foundation", "module 2 - Storage", "Module 3 - Catalog", "Module 3.5 - Agent-Ready Baseline",
+        "Module 10 - Semantic Layer", "Module 11 - Console", "Module 11 Phase 6 - Environments",
+    ]
+
+
 def test_a_page_is_read_as_markdown_and_an_image_as_base64(tree):
     page = tree.read("docs/tools/dagster.md")
     assert page["kind"] == "page" and page["title"] == "Dagster" and page["text"].startswith("# Dagster")

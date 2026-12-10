@@ -7,6 +7,8 @@ functions (Starlette runs them in its thread pool) because the read tools are sy
 
 import base64
 import binascii
+import functools
+import hashlib
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -62,6 +64,21 @@ SECTIONS = (
 )
 
 
+@functools.lru_cache(maxsize=64)
+def _file_version(path: Path, modified: float) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+
+
+def static_url(name: str) -> str:
+    """A static file's address with its content's version (``/static/css/novalake.css?v=<hash>``): a browser that
+    kept an older copy fetches the new one as soon as the file changes."""
+    path = PACKAGE_DIR / "static" / name
+    try:
+        return f"/static/{name}?v={_file_version(path, path.stat().st_mtime)}"
+    except OSError:
+        return f"/static/{name}"
+
+
 def _lower_first(text: str) -> str:
     """A sentence's start inside another sentence: "The data owner" -> "the data owner" (keeps "CI", "ADR")."""
     return text[:1].lower() + text[1:] if text else text
@@ -92,7 +109,7 @@ def create_app(
     check_services = check_services or health.check_services
     templates = Jinja2Templates(directory=str(PACKAGE_DIR / "templates"))
     templates.env.globals.update(links=links, tools=links.TOOLS, sections=SECTIONS, domain=GATEWAY_DOMAIN,
-                                 poll_seconds=POLL_SECONDS)
+                                 poll_seconds=POLL_SECONDS, static=static_url)
     templates.env.filters["lower_first"] = _lower_first
 
     def branch_names() -> List[str]:

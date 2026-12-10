@@ -3,7 +3,7 @@
 The pages are ``README.md`` (first, "Getting started") and every ``*.md`` under ``docs/``. Their tree follows the
 folders, as in the Azure DevOps project wiki: a folder's pages are the children of the page of the same name
 (``docs/architecture.md`` and ``docs/architecture/``), and an optional ``.order`` file in a folder lists page names,
-one per line, before the pages it does not list (alphabetical). A page's title is its first ``# `` heading.
+one per line, before the pages it does not list (by title, numbers by value: Module 3, 3.5, 10). A page's title is its first ``# `` heading.
 
 Nothing here imports or runs the tree's code, and nothing writes: the tools read files of the tree they are given
 (an environment's worktree, a feature's worktree, or the project checkout), refuse paths outside ``docs/`` and
@@ -104,9 +104,10 @@ def _order(folder: Path) -> List[str]:
     return names
 
 
-def _ordered(names: List[str], listed: List[str]) -> List[str]:
-    first = [name for name in listed if name in names]
-    return first + sorted((name for name in names if name not in first), key=str.lower)
+def natural_key(text: str) -> List[Any]:
+    """Sort text as people read it: numbers by value ("Module 3" < "Module 3.5" < "Module 10"), letters without
+    case."""
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part) for part in re.split(r"(\d+)", text.lower()) if part]
 
 
 class DocTree:
@@ -158,13 +159,15 @@ class DocTree:
     def _folder(self, folder: Path) -> List[Page]:
         pages = {item.stem: item for item in folder.glob(f"*{PAGE_SUFFIX}") if item.is_file()}
         folders = {item.name: item for item in folder.iterdir() if item.is_dir() and any(item.rglob(f"*{PAGE_SUFFIX}"))}
-        result = []
-        for name in _ordered(sorted(set(pages) | set(folders)), _order(folder)):
+        nodes = {}
+        for name in set(pages) | set(folders):
             node = self._page(pages[name]) if name in pages else Page(path=None, title=name)
             if name in folders:
                 node.children = self._folder(folders[name])
-            result.append(node)
-        return result
+            nodes[name] = node
+        listed = [name for name in _order(folder) if name in nodes]
+        rest = sorted((name for name in nodes if name not in listed), key=lambda name: natural_key(nodes[name].title))
+        return [nodes[name] for name in listed + rest]
 
     def tree(self) -> List[Page]:
         """The pages in wiki order: the root pages, then ``docs/``."""
