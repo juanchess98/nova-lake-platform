@@ -1,6 +1,6 @@
 # Module 11 Phase 7 - Platform Wiki in the Console (Plan)
 
-Status: in progress. completed (2026-12-10). Phases 7.1 (read tools), 7.2 (wiki pages), 7.3 (tool guides), and 7.4 (framework and documentation) are done, and the Definition of Done passed (below). It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
+Status: completed (2026-12-10). Phases 7.1 (read tools), 7.2 (wiki pages), 7.3 (tool guides), and 7.4 (framework and documentation) are done, and the Definition of Done passed (below). It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
 
 The platform's documentation lives in `docs/`, as Markdown, next to the code. It is complete but hard to use:
 
