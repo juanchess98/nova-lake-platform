@@ -7,6 +7,9 @@ quarantine), and what the data looks like now (DuckDB, read-only). Business ques
 rates) go through the governed measures of the semantic layer (Cube, Module 10): ``list_metrics`` and
 ``query_metric``.
 
+The platform's documentation (Module 11 phase 7) is read the same way: ``list_docs``, ``read_doc``, and
+``search_docs`` serve the Markdown pages of an environment's tree, which the console shows as a wiki.
+
 ``platform_mcp.server`` registers these methods as MCP tools.
 """
 
@@ -23,7 +26,7 @@ from core.environments import resolve as resolve_environment
 from core.governance import change_policy
 from core.pipeline import JOBS, tables
 from core.semantic import CubeClient
-from platform_mcp import sources
+from platform_mcp import docs, sources
 from platform_mcp.clients import PARTITION_TAG, RAW_NAMESPACE, DagsterClient, MarquezClient
 from platform_mcp.readonly_sql import QueryResult, run_query
 
@@ -166,6 +169,50 @@ class PlatformTools:
         the same pull request, the version bump, what enforces it, and the actions no level allows.
         """
         return change_policy(target)
+
+    # --- The documentation ---------------------------------------------------------------------
+
+    @staticmethod
+    def _doc_tree(env: str) -> Tuple[docs.DocTree, Dict[str, Any]]:
+        """The documentation of an environment: its worktree (main, uat, dev, or a feature), or the project checkout
+        when the worktree is missing, said in the answer."""
+        environment = resolve_environment(env)
+        worktree = environments_dir() / environment.directory
+        if (worktree / docs.DOCS_DIR).is_dir():
+            root, tree = worktree, "worktree"
+        else:
+            root, tree = PROJECT_ROOT, "checkout"
+        source = {
+            "environment": environment.name,
+            "tree": tree,
+            "tree_directory": environment.directory if tree == "worktree" else None,
+            "commit": docs.tree_commit(root, PROJECT_ROOT),
+        }
+        if tree == "checkout":
+            source["note"] = (
+                f"{environment.name} has no worktree here; this is the project checkout's documentation, "
+                "which can differ from the environment's."
+            )
+        return docs.DocTree(root), source
+
+    def list_docs(self, env: str = DEFAULT_BRANCH) -> Dict[str, Any]:
+        """The platform's documentation in one environment, as a wiki: the page tree (README.md first, then the
+        pages under docs/ by folder and .order), each page's path, title, and ## headings. Also which tree was read
+        (the environment's worktree, or the project checkout when it is missing) and its commit."""
+        tree, source = self._doc_tree(env)
+        return {**source, "pages": [page.as_dict() for page in tree.tree()]}
+
+    def read_doc(self, path: str, env: str = DEFAULT_BRANCH) -> Dict[str, Any]:
+        """One documentation page as Markdown (README.md or docs/<...>.md), with its title and ## headings; or one
+        image under docs/ (svg, png, gif, jpg) as base64 with its media type. Paths outside docs/ are refused."""
+        tree, source = self._doc_tree(env)
+        return {**source, **tree.read(path)}
+
+    def search_docs(self, query: str, env: str = DEFAULT_BRANCH, limit: int = docs.SEARCH_LIMIT) -> Dict[str, Any]:
+        """Documentation pages that contain every word of the query, best first (words in the title, then in a
+        heading, then in the text), each with the heading of the matching section and an excerpt."""
+        tree, source = self._doc_tree(env)
+        return {**source, "query": query, "results": tree.search(query, limit)}
 
     def locate_source(self, target: str, env: str = DEFAULT_BRANCH) -> Dict[str, Any]:
         """Where a detail is defined, to change it (ADR-024): the files and lines that own a table

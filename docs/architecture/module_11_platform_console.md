@@ -64,7 +64,7 @@ Direct ports stay for scripts, CLIs, Cube's SQL API, the MCP server, and evaluat
 | --- | --- | --- |
 | Gateway | `infra/gateway/Caddyfile`, service `gateway` (`caddy:2.11.9`) | One name per web interface under `NOVALAKE_GATEWAY_DOMAIN`, bound to `127.0.0.1:80` only. Routes match `core.config.GATEWAY_ROUTES`. A stopped tool gets a page that says how to start it |
 | Console | `platform_console/`, service `console` (`dagster` image, repository mounted read-only) | Starlette application, server-rendered with Jinja2; panels load on their own with htmx (vendored) |
-| Read tier | `platform_console/read_tier.py` | The only access to platform data: the 18 read tools of the MCP server, in process. Anything else (`launch_run`, Nessie writes) raises `NotAReadTool` |
+| Read tier | `platform_console/read_tier.py` | The only access to platform data: the 21 read tools of the MCP server, in process. Anything else (`launch_run`, Nessie writes) raises `NotAReadTool` |
 | Environments | `governance/environments.yaml`, `core/environments.py`, `platform_console/environment.py` | `main`, `uat`, `dev`, and features: each a git branch, a Nessie branch of the same name, a lineage namespace, and a worktree. The page's environment comes from `?env=`, then a cookie, then `main` |
 | Operate tier | `core/actions.py`, `platform_console/operate.py` | The closed list of six actions as data: parameters, validation, the confirmation text, and the run config. The console's only launch: a `novalake_ops` run |
 | Ops code location | `platform_ops/` (`server.py`, `definitions.py`, `operations.py`, `environments.py`) on the host | Carries out each action with git, `gh`, Nessie, Dagster, and Kafka Connect, with the person's own credentials, and records the outcome as run tags |

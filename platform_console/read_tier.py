@@ -30,6 +30,9 @@ READ_TOOLS = frozenset(
         "get_change_policy",
         "list_metrics",
         "query_metric",
+        "list_docs",
+        "read_doc",
+        "search_docs",
     }
 )
 

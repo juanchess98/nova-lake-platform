@@ -59,6 +59,10 @@ reconciled with the Gold data products, and read from main. query_metric with en
 environment's numbers to check a change; never report them as the business's. Do not recompute a KPI with query: an
 aggregate written by hand can count what the measure excludes (for example orders that are not completed).
 
+How to use a tool of the platform, and its good practices: search_docs, then read_doc (the guides are under
+docs/tools/); list_docs gives the whole documentation tree. The documentation is read from the environment's
+tree, so a feature shows its own changes.
+
 Before changing anything (a file, the contract, a check), ask get_change_policy who decides it and what must
 change with it. A change above your level (a contract change, a new technology, a published schema) is
 reported to a human, not made.
@@ -187,6 +191,23 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         environment worktrees are never edited (changes reach them through a pull request)."""
         return platform.locate_source(target, env)
 
+    def list_docs(env: str = "main") -> Dict[str, Any]:
+        """The platform's documentation as a wiki, in one environment (main, uat, dev, feature/<name>): the page
+        tree (README.md, then docs/ by folder), each page's path, title, and ## headings, and the tree and commit
+        read. The tool guides (how to reach each tool, common tasks, good practices, known problems) are under
+        docs/tools/."""
+        return platform.list_docs(env)
+
+    def read_doc(path: str, env: str = "main") -> Dict[str, Any]:
+        """One documentation page as Markdown ("docs/evolution.md", "docs/tools/dagster.md", "README.md"), or one
+        image under docs/ as base64, from the environment's tree. Only README.md and docs/ are served."""
+        return platform.read_doc(path, env)
+
+    def search_docs(query: str, env: str = "main", limit: int = 20) -> Dict[str, Any]:
+        """Search the documentation of an environment: pages with every word of the query, best first, each with
+        the matching section's heading and an excerpt. Then read_doc the page."""
+        return platform.search_docs(query, env, limit)
+
     def list_metrics() -> Dict[str, Any]:
         """The governed business measures (for example orders.revenue, orders.avg_order_value,
         payments.payment_success_rate, shipments.delivery_rate) with description, owner, and version; the
@@ -231,6 +252,9 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         get_ingestion_status,
         get_change_policy,
         locate_source,
+        list_docs,
+        read_doc,
+        search_docs,
         list_metrics,
         query_metric,
     ):

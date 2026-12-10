@@ -1,6 +1,6 @@
 # Module 11 Phase 7 - Platform Wiki in the Console (Plan)
 
-Status: planned. Phase 6 is done; this phase starts after it. It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
+Status: in progress. Phase 7.1 (read tools) is done. It needs no new ADR: it is a new console page and new read tools (L2 in `governance/framework.yaml`), recorded as an amendment to ADR-023 (see Framework below).
 
 The platform's documentation lives in `docs/`, as Markdown, next to the code. It is complete but hard to use:
 
@@ -94,7 +94,7 @@ Three tools in `platform_mcp/tools.py`, in the read tier, each with `env` (defau
 | Tool | Returns |
 | --- | --- |
 | `list_docs(env)` | the page tree: each page's path, title, `##` headings, and order; the tree read (`worktree` or `checkout`) and its commit |
-| `read_doc(path, env)` | one page's Markdown text, its title, and its last commit; or one image under `docs/` (base64, with its media type, up to a size limit) |
+| `read_doc(path, env)` | one page's Markdown text, its title, and its `##` headings, and the tree's commit; or one image under `docs/` (base64, with its media type, up to a size limit) |
 | `search_docs(query, env, limit)` | matching pages, ranked title over heading over text, with the heading and an excerpt of each match |
 
 Guards: a path must resolve inside `docs/` (or be `README.md`), end in `.md` or an image extension, and not leave the tree through `..` or links. Pages and images over a size limit are refused with a message.
@@ -136,6 +136,8 @@ The console reads the documentation only through these tools (`ReadTier`), which
 ### Phase 7.1 - Read tools
 
 `list_docs`, `read_doc`, and `search_docs`, with the tree rule, the path guards, and the size limits. Tests: each tool on a temporary tree (order files, missing worktree, traversal refused, image served, search ranking), and the read-only tool registry.
+
+Result (2026-12-09): done. `platform_mcp/docs.py` reads the tree without importing or running its code, and the three tools are registered in the read tier (21 tools) and in the console's `ReadTier`. A tree's commit is read from git's files, since the containers have no git: a worktree's `.git` file names its git directory with the host's path, found inside a container under the project's `.git/worktrees`. A page's own last commit is left to the History link (7.2), which shows the file's commits on the repository host. Limits: 1 MB per page (`docs/decisions.md` is 125 kB) and 4 MB per image. Tests: `tests/test_platform_docs.py`.
 
 ### Phase 7.2 - Wiki pages
 
