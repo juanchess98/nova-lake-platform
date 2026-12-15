@@ -225,6 +225,7 @@ The console shows this documentation as a wiki, on the environment you choose: h
 - Module 11 formal architecture: `docs/architecture/module_11_platform_console.md`
 - Module 11 phase 6 plan (environments, feature branches, and console actions, ADR-024 accepted): `docs/architecture/module_11_phase_6_environments.md`
 - Module 11 phase 7 plan (the platform wiki and the tool guides): `docs/architecture/module_11_phase_7_wiki.md`
+- Module 12 plan (reliable operations: freshness, schedule, change feed, alerts, backups): `docs/architecture/module_12_reliable_operations.md`
 - Data contract model and versioning rules: `core/contracts.py`
 - Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
@@ -581,6 +582,7 @@ If you want the shortest safe sequence:
 - Module 9: Agent Builder and Operator (branch-write tools, code-fix and data product build evaluations)
 - Module 10: Semantic Layer and BI (dimensional model, Cube, Apache Superset, governed measures for agents)
 - Module 11: Platform Gateway and Console (one address for every tool, a read-only console over the MCP read tier) (current baseline)
-- Module 12: Streaming Analytics (optional)
+- Module 12: Reliable Operations (freshness, schedule, alerts, backups) (planned)
+- Module 13: Streaming Analytics (optional)
 
 Details and rationale: `docs/roadmap.md` and ADR-010 in `docs/decisions.md`.

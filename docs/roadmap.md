@@ -227,7 +227,23 @@ Outcome: people and agents find how to use each tool, and its good practices, wh
 
 Status: completed. Phase 7.1 added the read tools, 7.2 the wiki pages, 7.3 the tool guides, and 7.4 the framework and documentation. See `docs/architecture/module_11_phase_7_wiki.md` and `docs/tools.md`.
 
-### Module 12 - Streaming Analytics (Optional)
+### Module 12 - Reliable Operations
+
+#### Scope
+
+- freshness judged by the contract, through one read tool that the home page, alerts, and agents share
+- a production schedule that runs by default and catches up, services that restart with Docker
+- a change feed that does not retain WAL without limit
+- alerts for production: a failed run, stale data, a stopped feed, an old backup
+- backups of the catalog and the tables, with a tested restore
+
+#### Outcome
+
+The platform stays trustworthy between runs: it refreshes on its own, says when its data is old, asks for help once, and can be recovered.
+
+Status: planned. See `docs/architecture/module_12_reliable_operations.md`.
+
+### Module 13 - Streaming Analytics (Optional)
 
 #### Scope
 
