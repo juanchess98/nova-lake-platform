@@ -107,6 +107,11 @@ switch ($Step) {
         # into the environment only if every blocking check passed. The partition is the environment.
         if ($Environment -notmatch '^[a-z0-9/-]+$') { Write-Error "Invalid environment: $Environment"; exit 1 }
         $tags = '{"dagster/partition":"' + $Environment + '"}'
+        # Windows PowerShell 5.1 (and Legacy argument passing) strips the quotes from a native command's
+        # argument, so dagster would read {dagster/partition:main}: escape them there.
+        if ($PSVersionTable.PSVersion.Major -lt 7 -or $PSNativeCommandArgumentPassing -eq "Legacy") {
+            $tags = $tags.Replace('"', '\"')
+        }
         Invoke-Compose -ComposeArgs @("exec", "dagster-webserver", "dagster", "job", "execute", "-m", "orchestration.definitions", "-j", "novalake_pipeline", "--tags", $tags)
     }
     "backup" {

@@ -399,3 +399,10 @@ def test_the_scripts_start_the_ops_server_with_the_stack():
     for script in ("scripts/run_job.ps1", "scripts/run_job.sh"):
         text = (server.PROJECT_ROOT / script).read_text(encoding="utf-8")
         assert "platform_ops.server start" in text and "platform_ops.server stop" in text, script
+
+
+def test_the_powershell_pipeline_tags_survive_windows_powershell():
+    """PowerShell 5.1 drops the quotes of a native argument: the JSON tags must be escaped there."""
+    text = (server.PROJECT_ROOT / "scripts/run_job.ps1").read_text(encoding="utf-8")
+    assert "$PSVersionTable.PSVersion.Major -lt 7" in text
+    assert """$tags = $tags.Replace('"', '\\"')""" in text
