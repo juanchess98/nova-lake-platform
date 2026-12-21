@@ -22,12 +22,19 @@
   The first run loads every table and publishes them to {{ env.nessie_branch }}.
 </p>
 {%- else %}
-<h1 class="headline">{{ run.headline }}</h1>
+<h1 class="headline headline-{{ run.freshness_state }}">{{ run.headline }}</h1>
 <p class="lede">
   {{ run.detail }}
   <a href="/runs/{{ run.run_id }}">Open the run</a>
   <a href="{{ run.dagster_url }}">In Dagster{{ external() }}</a>
 </p>
+{%- if run.problems %}
+<ul class="health-problems" aria-label="What else needs attention">
+  {%- for problem in run.problems %}
+  <li>{{ state("failed" if problem.severity == "fail" else "warning", "Fails" if problem.severity == "fail" else "Attention") }} {{ problem.message }}</li>
+  {%- endfor %}
+</ul>
+{%- endif %}
 
 {%- set layers = run.layers | list %}
 <ol class="column" aria-label="The last run, layer by layer, from the sources to {{ env.nessie_branch }}">

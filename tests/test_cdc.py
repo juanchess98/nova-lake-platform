@@ -202,6 +202,27 @@ def test_read_plan_resumes_or_rebuilds():
     assert bronze.plan_read({0: 10}, {0: {"earliest": 50, "end": 500}}) == ({0: 50}, False)  # compacted head
 
 
+def test_a_new_topic_rebuilds_even_when_it_grew_past_the_stored_offsets():
+    # ADR-025 spike: after a restore, a new topic of 15,895 events was resumed at offset 15,164 and 64 orders
+    # were skipped without a failed check. The topic's Kafka id tells the topics apart.
+    bronze = pytest.importorskip("ingestion.cdc.bronze")
+    partitions = {0: {"earliest": 0, "end": 15895}}
+    assert bronze.rebuild_reason({0: 15164}, partitions, stored_topic_id="old", topic_id="new") == "topic_recreated"
+    assert bronze.plan_read({0: 15164}, partitions, stored_topic_id="old", topic_id="new") == ({0: 0}, True)
+    assert bronze.plan_read({0: 15164}, partitions, stored_topic_id="same", topic_id="same") == ({0: 15164}, False)
+    # Loaded before ADR-025: no stored id yet, so it resumes (and stores the id); an unreadable id changes nothing.
+    assert bronze.plan_read({0: 15164}, partitions, stored_topic_id=None, topic_id="new") == ({0: 15164}, False)
+    assert bronze.plan_read({0: 15164}, partitions, stored_topic_id="old", topic_id=None) == ({0: 15164}, False)
+
+
+def test_the_connector_sends_a_heartbeat_the_slot_can_confirm():
+    # ADR-025: a logical message every minute, kept out of Kafka; WAL then stays small while ops is quiet.
+    config = cdc.connector_config(["orders"], {"host": "h", "port": "5432", "user": "u", "password": "p", "dbname": "d"})
+    assert config["heartbeat.interval.ms"] == "60000"
+    assert config["heartbeat.action.query"] == "SELECT pg_logical_emit_message(true, 'novalake-heartbeat', '')"
+    assert config["message.prefix.exclude.list"] == "novalake-heartbeat"
+
+
 def test_a_load_older_than_the_delete_retention_rebuilds(monkeypatch):
     # ADR-024: past the retention, the tombstone of a key deleted since may be gone; resuming would keep the row.
     bronze = pytest.importorskip("ingestion.cdc.bronze")
@@ -366,6 +387,25 @@ def test_connector_check_passes_csv_loads_and_warns_on_a_stopped_connector(spark
     monkeypatch.setattr(cdc.ConnectClient, "status", lambda self: cdc.ConnectorStatus("novalake-ops", "PAUSED", [{"id": 0, "state": "PAUSED"}]))
     result = check.run(spark.createDataFrame([("x", "c")], ["order_id", "_cdc_op"]))
     assert not result.passed and result.metadata["state"] == "PAUSED"
+
+
+def test_wal_check_passes_csv_loads_and_warns_past_its_threshold(spark, monkeypatch):
+    from core import quality
+
+    check = quality.replication_slot_wal_in_range()
+    assert check.severity == quality.WARN
+    assert check.run(spark.createDataFrame([("x",)], ["order_id"])).passed  # CSV Bronze
+
+    cdc_df = spark.createDataFrame([("x", "c")], ["order_id", "_cdc_op"])
+    slot = {"slot": cdc.SLOT_NAME, "active": True, "retained_wal_bytes": 40_000, "wal_status": "reserved"}
+    monkeypatch.setattr(cdc, "replication_slot", lambda: slot)
+    assert check.run(cdc_df).passed
+    monkeypatch.setenv(cdc.WAL_WARN_BYTES_ENV_VAR, "1")  # what the evaluation scenario's run tag sets
+    result = check.run(cdc_df)
+    assert not result.passed and result.metadata["retained_wal_bytes"] == 40_000 and result.metadata["warn_above_bytes"] == 1
+    monkeypatch.delenv(cdc.WAL_WARN_BYTES_ENV_VAR)
+    monkeypatch.setattr(cdc, "replication_slot", lambda: {**slot, "wal_status": "lost"})
+    assert not check.run(cdc_df).passed
 
 
 # --- Simulator ---------------------------------------------------------------------------------------

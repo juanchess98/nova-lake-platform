@@ -52,6 +52,8 @@ To diagnose a run: get_run_status first (step errors, failed and warning checks,
 the evidence with describe_dataset, inspect_source_file (CSV runs), get_ingestion_status (CDC runs),
 get_rejections, run_quality_check, get_lineage, and query (DuckDB, one SELECT, on main or the run's branch).
 get_table_history says when a table's row count changed and how long an environment went without a publish.
+Whether an environment's data can be trusted now (its age against the contract, its schedule, the feed):
+get_environment_health.
 
 Business questions (revenue, orders, average order value, payment success, delivery rates): list_metrics,
 then query_metric. They answer with the governed measures of the semantic layer (Cube), defined once,
@@ -126,6 +128,14 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         environment. Also the contract's freshness in hours. Use it to see when row counts changed, or how long
         an environment went without a publish."""
         return platform.get_table_history(table, env, limit)
+
+    def get_environment_health(env: str = "main") -> Dict[str, Any]:
+        """Whether an environment (main, uat, dev, feature/<name>) can be trusted now: the age of its last
+        publish against the contract's freshness (fresh, due, stale, never_published; unscheduled environments
+        run on demand and are never stale), its last pipeline run and whether it published, its schedule, and
+        the change feed (connector, retained WAL). problems lists what needs a person, each fail or warn. Ask it
+        first when someone asks whether the data is current."""
+        return platform.get_environment_health(env)
 
     def get_asset_checks(table: str, run_id: str = "", env: str = "") -> Dict[str, Any]:
         """Check results for one table, such as "silver.orders" or "bronze.products", in a run
@@ -243,6 +253,7 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         get_run_status,
         get_asset_checks,
         get_table_history,
+        get_environment_health,
         list_branches,
         get_lineage,
         query,

@@ -166,6 +166,38 @@ def no_unexpected_columns(columns: Sequence[str]) -> DataCheck:
     )
 
 
+def replication_slot_wal_in_range() -> DataCheck:
+    """WARN when Postgres retains more than half of its WAL limit for the change feed (Module 12, ADR-025).
+
+    Past the limit (``max_slot_wal_keep_size``) Postgres drops the replication slot, and the connector must take a
+    new snapshot. The table stays usable. Tables loaded from CSV files (no ``_cdc_op`` column) pass.
+    """
+
+    def evaluate(df: DataFrame) -> Evaluation:
+        if "_cdc_op" not in df.columns:
+            return True, {"source": "csv"}
+        from core import cdc
+
+        threshold = cdc.wal_warn_bytes()
+        try:
+            slot = cdc.replication_slot()
+        except Exception as error:  # noqa: BLE001 - an unreadable slot is reported, not raised
+            return False, {"error": f"{type(error).__name__}: {str(error)[:200]}", "warn_above_bytes": threshold}
+        if slot is None:
+            return False, {"slot": cdc.SLOT_NAME, "exists": False, "warn_above_bytes": threshold}
+        retained = int(slot.get("retained_wal_bytes") or 0)
+        metadata = {"retained_wal_bytes": retained, "warn_above_bytes": threshold,
+                    "limit_bytes": cdc.WAL_LIMIT_BYTES, "wal_status": slot.get("wal_status"), "active": slot.get("active")}
+        return retained <= threshold and slot.get("wal_status") != "lost", metadata
+
+    return DataCheck(
+        "replication_slot_wal_in_range",
+        "Postgres retains less than half of its WAL limit for the change feed (CDC loads only).",
+        evaluate,
+        WARN,
+    )
+
+
 def cdc_connector_running() -> DataCheck:
     """WARN when the Debezium connector feeding a CDC-loaded table is not running (Module 8, ADR-019).
 

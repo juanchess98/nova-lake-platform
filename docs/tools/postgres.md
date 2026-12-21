@@ -24,7 +24,7 @@ One PostgreSQL 16 holds the operational source and the platform's own state. The
 ## Known problems
 
 - **Host tools reach the wrong Postgres.** A native Postgres on the host holds port 5432, so host processes (the `novalake_ops` server) connect to it. Set `NOVALAKE_POSTGRES_HOST_PORT` (for example 55432) in `.env` and restart the stack.
-- **WAL grows.** A paused Debezium connector keeps the replication slot, which retains WAL. Resume the connector (see [Kafka and Debezium](kafka-debezium.md)).
+- **WAL grows.** A paused or failed Debezium connector stops confirming the replication slot, so Postgres keeps WAL, up to 2 GB (`max_slot_wal_keep_size`). The check `replication_slot_wal_in_range` warns at half. Resume the connector (see [Kafka and Debezium](kafka-debezium.md)); while it runs, its heartbeat keeps the slot moving ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
 
 ## References
 

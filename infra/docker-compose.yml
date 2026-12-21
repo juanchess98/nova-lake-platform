@@ -1,5 +1,8 @@
 services:
+  # ADR-025: long-running services restart with Docker (restart: unless-stopped); `run_job down` still stops
+  # them. One-shot setup services (minio-init, marquez-db-init, cdc-setup) run once per `up`.
   nessie:
+    restart: unless-stopped
     image: ghcr.io/projectnessie/nessie:0.110.1
     container_name: novalake-nessie
     depends_on:
@@ -30,6 +33,7 @@ services:
       - "19120:19120"
 
   postgres:
+    restart: unless-stopped
     image: postgres:16
     container_name: novalake-postgres
     env_file:
@@ -39,7 +43,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in .env}
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required in .env}
     # Module 8 (ADR-019): logical decoding for Debezium (pgoutput). Changing it needs a restart, not a reset.
-    command: ["postgres", "-c", "wal_level=logical", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10"]
+    # ADR-025: at most 2 GB of WAL kept for a replication slot (core/cdc.py WAL_LIMIT_BYTES); past it the slot is
+    # dropped and the connector takes a new snapshot, instead of the disk filling up.
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10",
+              "-c", "max_slot_wal_keep_size=2GB"]
     ports:
       # Module 11 phase 6.2 (ADR-024): configurable, so a host whose port 5432 is taken (a native Postgres) can
       # still reach NovaLake's from the novalake_ops code location.
@@ -54,6 +61,7 @@ services:
       retries: 5
 
   minio:
+    restart: unless-stopped
     image: minio/minio:RELEASE.2025-02-28T09-55-16Z
     container_name: novalake-minio
     env_file:
@@ -69,6 +77,7 @@ services:
       - minio_data:/data
 
   minio-init:
+    restart: "no"
     image: minio/mc:RELEASE.2025-02-21T16-00-46Z
     container_name: novalake-minio-init
     env_file:
@@ -85,6 +94,7 @@ services:
       "
 
   spark-master:
+    restart: unless-stopped
     build:
       context: ..
       dockerfile: infra/spark/Dockerfile
@@ -124,6 +134,7 @@ services:
     working_dir: /opt/novalake
 
   spark-worker:
+    restart: unless-stopped
     image: novalake/spark-iceberg:3.5.10
     container_name: novalake-spark-worker
     env_file:
@@ -158,6 +169,7 @@ services:
   # Module 4: Dagster orchestrates the pipeline as software-defined assets (ADR-012).
   # Runs submit Spark applications in client mode from these containers.
   dagster-webserver: &dagster
+    restart: unless-stopped
     build:
       context: ..
       dockerfile: infra/spark/Dockerfile
@@ -209,6 +221,7 @@ services:
     working_dir: /opt/novalake
 
   dagster-daemon:
+    restart: unless-stopped
     <<: *dagster
     container_name: novalake-dagster-daemon
     entrypoint:
@@ -241,6 +254,7 @@ services:
     restart: "no"
 
   marquez:
+    restart: unless-stopped
     image: marquezproject/marquez:0.51.1
     container_name: novalake-marquez
     env_file:
@@ -262,6 +276,7 @@ services:
       - ./marquez/marquez.yml:/opt/novalake/marquez.yml:ro
 
   marquez-web:
+    restart: unless-stopped
     image: marquezproject/marquez-web:0.51.1
     container_name: novalake-marquez-web
     depends_on:
@@ -277,6 +292,7 @@ services:
   # Module 7 (ADR-018): the platform MCP server. Read-only tools for agents over Dagster, Marquez, Nessie,
   # the contract, and DuckDB. Published on the host loopback only: http://localhost:8765/mcp.
   mcp:
+    restart: unless-stopped
     image: novalake/dagster:1.13.31
     container_name: novalake-mcp
     env_file:
@@ -307,6 +323,7 @@ services:
   # (platform_console). Same image and read-only mount as the mcp service. The browser reaches it through the
   # gateway (http://novalake.localhost); the direct port is for debugging.
   console:
+    restart: unless-stopped
     image: novalake/dagster:1.13.31
     container_name: novalake-console
     env_file:
@@ -336,6 +353,7 @@ services:
   # Module 11 (ADR-023): the gateway. One name per web interface under NOVALAKE_GATEWAY_DOMAIN
   # (novalake.localhost, dagster.novalake.localhost, ...), on the host loopback only.
   gateway:
+    restart: unless-stopped
     image: caddy:2.11.9
     container_name: novalake-gateway
     depends_on:
@@ -352,6 +370,7 @@ services:
   # the Iceberg tables of main through DuckDB, read-only. No pre-aggregations yet, so no Cube Store: the cache
   # and queue live in memory, and each cube's refresh key follows the published state.
   cube:
+    restart: unless-stopped
     build:
       context: ./cube
     image: novalake/cube:1.8.37
@@ -382,6 +401,7 @@ services:
   # SQL API, so every chart uses the governed measures. Its metadata lives in the superset database of the
   # NovaLake Postgres; the reference dashboards are imported from bi/dashboards at every start.
   superset:
+    restart: unless-stopped
     build:
       context: ./superset
     image: novalake/superset:6.1.0
@@ -401,6 +421,7 @@ services:
   # Module 8 (ADR-019): change data capture. Kafka in KRaft mode (no ZooKeeper), Debezium on Kafka Connect
   # reading the ops schema's WAL, one compacted topic per table (novalake.ops.<entity>).
   kafka:
+    restart: unless-stopped
     image: apache/kafka:4.3.2
     container_name: novalake-kafka
     environment:
@@ -429,6 +450,7 @@ services:
       retries: 12
 
   kafka-connect:
+    restart: unless-stopped
     image: quay.io/debezium/connect:3.7.1.Final
     container_name: novalake-kafka-connect
     depends_on:
@@ -471,6 +493,7 @@ services:
     restart: "no"
 
   notebook-lab:
+    restart: unless-stopped
     build:
       context: ..
       dockerfile: infra/spark/Dockerfile

@@ -75,8 +75,16 @@ function Invoke-JobList {
 
 switch ($Step) {
     "build" { Invoke-Compose -ComposeArgs @("build", "spark-master", "dagster-webserver") }
-    "up" { Invoke-Compose -ComposeArgs @("up", "-d", "--build") }
+    "up" {
+        Invoke-Compose -ComposeArgs @("up", "-d", "--build")
+        # ADR-025: the console's actions need the novalake_ops code location on the host. Start it unless something
+        # already serves its port; a failure here leaves the stack running and says why.
+        python -m platform_ops.server start
+        if ($LASTEXITCODE -ne 0) { Write-Warning "Console actions are unavailable until 'python -m platform_ops.server' runs." }
+    }
     "down" {
+        # ADR-025: stops only the novalake_ops server that 'up' started.
+        python -m platform_ops.server stop
         docker compose --env-file .env -f infra/docker-compose.yml --profile lab down --remove-orphans | Out-Null
         Invoke-Compose -ComposeArgs @("down", "--remove-orphans")
     }

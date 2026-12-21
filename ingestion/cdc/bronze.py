@@ -200,18 +200,24 @@ def rebuild_reason(
     loaded_at_ms: Optional[int] = None,
     now_ms: Optional[int] = None,
     retention_ms: Optional[int] = None,
+    stored_topic_id: Optional[str] = None,
+    topic_id: Optional[str] = None,
 ) -> Optional[str]:
     """Why Bronze must be rebuilt from the start of the topic, or None to resume from its offsets.
 
     - nothing was consumed yet;
-    - a stored offset is past the end of its partition (the topic was recreated, for example after Kafka's
-      volume was reset);
+    - the topic is not the one Bronze read (ADR-025): its Kafka id changed, for example after a restore or a lost
+      Kafka volume. A recreated topic that already grew past the stored offsets would otherwise be resumed in the
+      middle. Tables loaded before ADR-025 have no stored id: they keep loading and store it;
+    - a stored offset is past the end of its partition (the topic was recreated);
     - the last load is older than the topic's delete retention (ADR-024): compaction may have removed the
       tombstone of a key deleted since, so resuming would keep the deleted row. Environments other than
       production can go that long without a run.
     """
     if stored is None:
         return "first_load"
+    if stored_topic_id and topic_id and stored_topic_id != topic_id:
+        return "topic_recreated"
     if any(stored.get(p, 0) > offsets["end"] for p, offsets in partitions.items()):
         return "topic_recreated"
     if None not in (loaded_at_ms, now_ms, retention_ms) and now_ms - loaded_at_ms > retention_ms:
@@ -225,10 +231,12 @@ def plan_read(
     loaded_at_ms: Optional[int] = None,
     now_ms: Optional[int] = None,
     retention_ms: Optional[int] = None,
+    stored_topic_id: Optional[str] = None,
+    topic_id: Optional[str] = None,
 ) -> Tuple[Dict[int, int], bool]:
     """Starting offset per partition, and whether Bronze must be rebuilt from the start of the topic
     (``rebuild_reason``)."""
-    if rebuild_reason(stored, partitions, loaded_at_ms, now_ms, retention_ms) is not None:
+    if rebuild_reason(stored, partitions, loaded_at_ms, now_ms, retention_ms, stored_topic_id, topic_id) is not None:
         return {p: offsets["earliest"] for p, offsets in partitions.items()}, True
     return {p: max(stored.get(p, offsets["earliest"]), offsets["earliest"]) for p, offsets in partitions.items()}, False
 
@@ -287,14 +295,16 @@ def ingest_cdc_to_bronze(entity: str) -> None:
                 f"and has not captured ops.{entity} (run the cdc-setup service)."
             )
 
-        stored, loaded_at = None, None
+        stored, loaded_at, stored_topic_id = None, None, None
         if table_exists(job.spark, identifier) and CDC_OP in job.spark.table(identifier).columns:
             stored = cdc.decode_offsets(table_property(job.spark, identifier, cdc.OFFSETS_PROPERTY), topic_name)
             loaded_at = _int_or_none(table_property(job.spark, identifier, cdc.LOADED_AT_PROPERTY))
+            stored_topic_id = table_property(job.spark, identifier, cdc.TOPIC_ID_PROPERTY)
+        topic_id = cdc.topic_ids([topic_name]).get(topic_name)
         now_ms = int(time.time() * 1000)
         retention_ms = cdc.delete_retention_ms()
-        reason = rebuild_reason(stored, offsets, loaded_at, now_ms, retention_ms)
-        start, rebuild = plan_read(stored, offsets, loaded_at, now_ms, retention_ms)
+        reason = rebuild_reason(stored, offsets, loaded_at, now_ms, retention_ms, stored_topic_id, topic_id)
+        start, rebuild = plan_read(stored, offsets, loaded_at, now_ms, retention_ms, stored_topic_id, topic_id)
         end = {p: o["end"] for p, o in offsets.items()}
 
         events = change_events(read_topic(job.spark, topic_name, start, end), entity).cache()
@@ -315,6 +325,8 @@ def ingest_cdc_to_bronze(entity: str) -> None:
             job.spark.sql(merge_statement(identifier, "cdc_batch", dataset.key, columns))
         set_table_property(job.spark, identifier, cdc.OFFSETS_PROPERTY, cdc.encode_offsets(topic_name, end))
         set_table_property(job.spark, identifier, cdc.LOADED_AT_PROPERTY, str(now_ms))
+        if topic_id:
+            set_table_property(job.spark, identifier, cdc.TOPIC_ID_PROPERTY, topic_id)
         events.unpersist()
 
         after = cdc.topic_offsets([topic_name]).get(topic_name, offsets)
@@ -323,6 +335,7 @@ def ingest_cdc_to_bronze(entity: str) -> None:
             "topic": topic_name,
             "mode": "rebuild" if rebuild else "incremental",
             "rebuild_reason": reason,
+            "topic_id": topic_id,
             "offsets_from": {str(p): o for p, o in start.items()},
             "offsets_to": {str(p): o for p, o in end.items()},
             "events": sum(counts.values()),

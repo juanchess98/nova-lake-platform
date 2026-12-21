@@ -88,6 +88,8 @@ WORKSPACE_JOBS = ("novalake_eval",)
 # because they evaluate the platform as it is being developed, and their fault copies live in its evals/.work.
 CHECKOUT_ENV_VAR = "NOVALAKE_CHECKOUT"
 KIND_TAG = "novalake/kind"
+# ADR-025: an evaluation scenario lowers the retained WAL the check compares with (evaluation job only).
+WAL_WARN_TAG = "novalake/wal_warn_bytes"
 PIPELINE_KIND = "pipeline"
 
 
@@ -208,6 +210,7 @@ def build_job_asset(job: JobSpec) -> AssetsDefinition:
             context.run.tags.get(SOURCE_TAG, ""),
             workspace,
             environment,
+            context.run.tags.get(WAL_WARN_TAG, ""),
         )
         root = code_root_for(workspace, environment, context.job_name)
         branch = NessieBranches().ensure(run_branch_name(context.run_id), source=environment.nessie_branch)
@@ -254,6 +257,7 @@ def run_env(
     source: str = "",
     workspace: str = "",
     environment: Optional[Environment] = None,
+    wal_warn_bytes: str = "",
 ) -> Dict[str, str]:
     """Environment for a run's Spark job: read and write the run's branch, never an environment's own branch,
     and report lineage under the Dagster run, in the environment's lineage namespace.
@@ -276,6 +280,10 @@ def run_env(
         if source not in SOURCES:
             raise ValueError(f"Run tag {SOURCE_TAG} must be one of {', '.join(SOURCES)}, not {source!r}")
         env[SOURCE_ENV_VAR] = source
+    if wal_warn_bytes:
+        if job_name not in WORKSPACE_JOBS or not wal_warn_bytes.isdigit():
+            raise ValueError(f"Run tag {WAL_WARN_TAG} takes a number of bytes, on {', '.join(WORKSPACE_JOBS)} only")
+        env[cdc.WAL_WARN_BYTES_ENV_VAR] = wal_warn_bytes
     if workspace and job_name not in WORKSPACE_JOBS:
         raise ValueError(f"Run tag {WORKSPACE_TAG} is only allowed on {', '.join(WORKSPACE_JOBS)}, not {job_name!r}")
     root = code_root_for(workspace, environment, job_name)

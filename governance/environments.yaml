@@ -6,6 +6,9 @@
 # the target environment then rebuilds its data with its own run. Data never moves between environments.
 #
 # Changing this file (an environment, its branches, its schedule) is the environment_change change type (L4).
+#
+# `schedule_starts` (ADR-025): whether the schedule runs as soon as Dagster loads it (running) or waits for a person
+# to start it (stopped, the default). A person's start or stop in Dagster is kept and wins over it.
 format: 1
 
 repository:
@@ -23,6 +26,7 @@ environments:
     nessie_branch: main
     promoted_from: uat
     schedule: "0 6 * * *"
+    schedule_starts: running
     lineage_namespace: novalake
 
   - name: uat

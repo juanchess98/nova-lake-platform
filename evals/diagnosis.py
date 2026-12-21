@@ -21,6 +21,7 @@ ROOT_CAUSES = (
     "invalid_values",
     "broken_references",
     "cdc_connector_down",
+    "wal_retained",
     "none",
 )
 # The dataset of a diagnosis whose cause affects every entity (the CDC feed as a whole).

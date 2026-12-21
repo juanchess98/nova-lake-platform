@@ -37,6 +37,20 @@ LOADED_AT_PROPERTY = "novalake.cdc.loaded_at"
 # Spark date_format pattern of the watermark and of rebuilt_at: formatted and compared in the session time zone.
 WATERMARK_FORMAT = "yyyy-MM-dd HH:mm:ss.SSSSSS"
 REBUILT_AT_PROPERTY = "novalake.cdc.rebuilt_at"
+# Bronze (ADR-025): the Kafka id of the topic its offsets belong to. An offset alone cannot tell a topic recreated
+# from ops (after a restore, or a lost Kafka volume) from the one Bronze read: a new topic that grew past the
+# stored offset would be resumed in the middle, silently skipping events.
+TOPIC_ID_PROPERTY = "novalake.cdc.topic_id"
+
+# ADR-025: a heartbeat the replication slot can confirm. Without it the slot advances only when an ops table
+# changes, while the other databases of the server keep writing WAL. The logical decoding message creates no
+# table, and message.prefix.exclude.list keeps it out of Kafka.
+HEARTBEAT_INTERVAL_MS = 60_000
+HEARTBEAT_PREFIX = "novalake-heartbeat"
+HEARTBEAT_QUERY = f"SELECT pg_logical_emit_message(true, '{HEARTBEAT_PREFIX}', '')"
+# The check of retained WAL compares with this many bytes (the run tag novalake/wal_warn_bytes lowers it for an
+# evaluation scenario: an evaluation cannot make Postgres retain gigabytes).
+WAL_WARN_BYTES_ENV_VAR = "NOVALAKE_CDC_WAL_WARN_BYTES"
 
 # How long Kafka keeps a deleted key's tombstone after compaction (ADR-024 spike addendum: 24 hours by default,
 # shorter than an environment may go without a run).
@@ -96,6 +110,9 @@ def connector_config(entities: Iterable[str], dsn: Optional[Dict[str, str]] = No
         "decimal.handling.mode": "string",
         "time.precision.mode": "adaptive_time_microseconds",
         "tombstones.on.delete": "true",
+        "heartbeat.interval.ms": str(HEARTBEAT_INTERVAL_MS),
+        "heartbeat.action.query": HEARTBEAT_QUERY,
+        "message.prefix.exclude.list": HEARTBEAT_PREFIX,
         "key.converter": "org.apache.kafka.connect.json.JsonConverter",
         "key.converter.schemas.enable": "false",
         "value.converter": "org.apache.kafka.connect.json.JsonConverter",
@@ -266,15 +283,30 @@ def lag(next_offsets: Optional[Dict[int, int]], partitions: Dict[int, Dict[str, 
 # --- Postgres ---------------------------------------------------------------------------------
 
 
+# ADR-025: Postgres keeps at most this much WAL for the slot (max_slot_wal_keep_size); past it the slot is dropped
+# and the connector takes a new snapshot. Health warns at half of it.
+WAL_LIMIT_BYTES = 2 * 1024**3
+WAL_WARN_BYTES = WAL_LIMIT_BYTES // 2
+
+
+def wal_warn_bytes() -> int:
+    configured = os.getenv(WAL_WARN_BYTES_ENV_VAR, "").strip()
+    return int(configured) if configured else WAL_WARN_BYTES
+
+
 def replication_slot(dsn: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """The Debezium replication slot: active, and how much WAL Postgres retains for it (source-side lag)."""
+    """The Debezium replication slot: whether it is active, how much WAL Postgres keeps on disk for it (from its
+    restart position: what ``max_slot_wal_keep_size`` limits), how much of that the connector has not confirmed
+    yet, and Postgres's ``wal_status`` (``lost`` means the slot passed the limit and needs a new snapshot)."""
     import psycopg2
 
     with psycopg2.connect(dsn or postgres_dsn(), connect_timeout=10) as connection, connection.cursor() as cursor:
         cursor.execute(
             """
             SELECT slot_name, active, confirmed_flush_lsn::text,
-                   pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn)::bigint
+                   pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)::bigint,
+                   pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn)::bigint,
+                   wal_status
             FROM pg_replication_slots WHERE slot_name = %s
             """,
             (SLOT_NAME,),
@@ -282,7 +314,25 @@ def replication_slot(dsn: Optional[str] = None) -> Optional[Dict[str, Any]]:
         row = cursor.fetchone()
     if row is None:
         return None
-    return {"slot": row[0], "active": row[1], "confirmed_flush_lsn": row[2], "retained_wal_bytes": row[3]}
+    return {"slot": row[0], "active": row[1], "confirmed_flush_lsn": row[2], "retained_wal_bytes": row[3],
+            "unconfirmed_wal_bytes": row[4], "wal_status": row[5]}
+
+
+def topic_ids(topics: Iterable[str], bootstrap: str = KAFKA_BOOTSTRAP_SERVERS) -> Dict[str, str]:
+    """Kafka's id of each topic that exists (a topic deleted and created again gets a new one)."""
+    from kafka import KafkaAdminClient
+    from kafka.errors import KafkaError
+
+    try:
+        admin = KafkaAdminClient(bootstrap_servers=bootstrap, request_timeout_ms=15000)
+    except KafkaError as error:
+        raise CdcError(f"Kafka at {bootstrap} is unreachable: {error}") from error
+    try:
+        described = admin.describe_topics(list(topics))
+    finally:
+        admin.close()
+    return {item["topic"] if "topic" in item else item["name"]: str(item["topic_id"])
+            for item in described if not item.get("error_code") and item.get("topic_id")}
 
 
 # --- Table properties on a Nessie reference (no Spark) -----------------------------------------

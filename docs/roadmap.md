@@ -235,6 +235,8 @@ Status: completed. Phase 7.1 added the read tools, 7.2 the wiki pages, 7.3 the t
 - a production schedule that runs by default and catches up, services that restart with Docker
 - a change feed that does not retain WAL without limit
 - alerts for production: a failed run, stale data, a stopped feed, an old backup
+- incidents that explain themselves: cause, evidence, and recommended action of a failed run, without a model
+- data comparison between two branches or two moments, before a promotion
 - backups of the catalog and the tables, with a tested restore
 
 #### Outcome
@@ -242,6 +244,10 @@ Status: completed. Phase 7.1 added the read tools, 7.2 the wiki pages, 7.3 the t
 The platform stays trustworthy between runs: it refreshes on its own, says when its data is old, asks for help once, and can be recovered.
 
 Status: planned. See `docs/architecture/module_12_reliable_operations.md`.
+
+### Candidate After Module 12 - Customer and Product History
+
+`dim_customer` and `dim_product` keep only the current value, so a customer who becomes VIP moves past sales to VIP. History (a slowly changing dimension of type 2) would report each sale with the segment the customer had then. It changes the contract, the model's keys, and the measures (L4, with an ADR). History starts when it is built: the compacted topics do not keep every old version.
 
 ### Module 13 - Streaming Analytics (Optional)
 

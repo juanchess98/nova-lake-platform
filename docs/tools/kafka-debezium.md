@@ -21,12 +21,16 @@ Debezium, on Kafka Connect, captures every change of the `ops` schema in Postgre
 
 - Offsets and watermarks live only in table properties on the run's branch, never in consumer groups or checkpoints ([ADR-019](../decisions.md#adr-019-change-data-capture-from-the-operational-postgres-debezium-kafka-incremental-merge)).
 - Each environment owns its offsets: a run never reads another environment's progress ([ADR-024](../decisions.md#adr-024-environments-feature-branches-and-actions-from-the-console)).
+- Keep the connector's heartbeat: without it the slot advances only when an `ops` table changes, and Postgres keeps the WAL the other databases write meanwhile ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
 - An evaluation that pauses the connector resumes it at the end; after an interrupted one, resume it yourself ([`CLAUDE.md`](../../CLAUDE.md), boundaries).
 
 ## Known problems
 
 - **The connector is paused.** An evaluation was interrupted. Resume it (above); `cdc-setup` also resumes it when the stack starts.
 - **Bronze rebuilt from the topic.** The last load was older than the tombstone retention (`NOVALAKE_CDC_DELETE_RETENTION_DAYS`, 30 days), so deletes could have been compacted away; Bronze rebuilds, and Silver rebuilds in full.
+- **Bronze rebuilt with the reason `topic_recreated`.** The topic is not the one Bronze read: its Kafka id changed (after a restore, or a lost Kafka volume), or a stored offset is past its end. Rebuilding is what keeps Bronze from skipping events ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
+- **The connector's task stays `UNASSIGNED` after Kafka returns.** Seen once after a Kafka outage with changes pending; restarting Kafka Connect (`docker restart novalake-kafka-connect`) brought it back without losing changes. The home page reports a stopped task.
+- **The slot was dropped (`wal_status` lost).** Postgres keeps at most 2 GB of WAL for the slot; past it, after a long stop of the connector, the slot is dropped. Run `cdc-setup` (`run_job up`) so the connector takes a new snapshot; Bronze merges by key, so no row is duplicated.
 - **Lag keeps growing.** No pipeline run has read the topics since the changes. Run the pipeline on the environment.
 
 ## References
