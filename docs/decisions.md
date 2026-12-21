@@ -1423,3 +1423,63 @@ Date: 2026-12-07. Visual pass:
 - **Color follows the job, and is validated.** One series takes the accent; groups take eight categorical slots in fixed order, checked for color vision deficiencies against the light and dark surfaces (the dataviz method's validator); steps take their layer's color; thresholds take the state colors and always carry their words.
 - **Pages update while a run runs:** the runs page and a running run's page ask for themselves every 5 seconds (htmx `every 5s` with `hx-select`), and stop once nothing runs.
 - **A command palette** (Ctrl+K, or the button in the top bar) finds pages, tables, and measures, and **a dark theme** gives every color token its own step; the toggle wins over the system setting and is remembered in the browser.
+
+## ADR-025: Reliable Operations: Health by the Contract, a Self-Starting Platform, and a Feed That Survives Restores
+
+- Status: Accepted (2026-12-21, after the spike of Module 12; see "Addendum: Spike Results (Module 12, Phase 12.0)")
+- Date: 2026-12-21
+- Amends ADR-019 (the connector sends a heartbeat; Bronze stores the identity of the topic it read) and ADR-024 (the schedule of `main` runs by default).
+
+### Context
+
+Modules 1 to 11 made each run trustworthy. Nothing kept the platform trustworthy between runs. A review on 2026-12-14 found:
+
+- the home page said "main is up to date, published 4 days ago" while the contract fails freshness after 50 hours;
+- the production schedule existed and was stopped, so nothing refreshed without a person;
+- no service restarted with Docker, and the actions server is a process started by hand;
+- the replication slot retained 375 MB of WAL with no event waiting, without a limit;
+- there was no backup of the catalog, and the spike then showed that a restore can lose rows silently (below).
+
+The plan is `docs/architecture/module_12_reliable_operations.md`.
+
+### Decision
+
+- **Health is one answer, judged by the contract.** A read tool, `get_environment_health(env)`, says whether an environment can be trusted now: the age of its last publish against the contract's freshness, its last run, its schedule, and the change feed. The home page, the alerts, and agents read it, so they cannot disagree. Only environments with a schedule can be stale.
+- **The platform starts and refreshes on its own.** The schedule of `main` runs by default, declared in `governance/environments.yaml`. Long-running services restart with Docker (`restart: unless-stopped`). After a stop, Dagster launches one run for the missed refresh, not one per missed day.
+- **The connector sends a heartbeat that the slot can confirm.** Every minute, Debezium runs `SELECT pg_logical_emit_message(true, 'novalake-heartbeat', '')` in `novalake_ops`. That is a logical decoding message: it creates no table, and `message.prefix.exclude.list` keeps it out of Kafka. Postgres keeps at most 2 GB of WAL for the slot (`max_slot_wal_keep_size`), and a `WARN` check reports when the slot retains more than half of it.
+- **Bronze knows which topic its offsets belong to.** Next to its offsets, Bronze stores the Kafka topic id (`novalake.cdc.topic_ids`) and rebuilds from the start of the topic when the id differs. A table that has offsets but no stored id takes the current id without a rebuild, because it was loaded from that topic.
+
+### Alternatives Considered
+
+- **`lsn.flush.mode=connector_and_driver`**, the connector's documented mode for low-activity databases. Measured: the slot stays one transaction behind and never advances while `ops` is quiet.
+- **A heartbeat interval without an action query.** Measured: it releases the WAL retained once, then stalls again.
+- **A heartbeat table in `ops`.** It works, but it adds a table to the operational source and to the publication, outside the contract.
+- **Resetting Bronze's offsets when restoring.** It depends on a person remembering it, and it does not cover a Kafka volume lost without a restore.
+- **Prometheus and Grafana for health and alerts.** More services on one machine. The read tools, Dagster, and the console already hold the facts.
+
+### Consequences
+
+- Positive:
+  - The platform says the truth about the age of its data, in one place.
+  - WAL stays small while the source is quiet, and its growth is bounded and reported.
+  - A restore, or a lost Kafka volume, rebuilds Bronze instead of skipping events.
+- Negative:
+  - The stack takes memory as soon as Docker starts. `run_job down` remains the way to free it.
+  - Past the WAL limit Postgres drops the slot, and the connector takes a new snapshot. Bronze merges by key, so no rows are duplicated.
+  - The heartbeat stops with the connector, so a stopped connector lets WAL grow again until the limit. The feed's alert covers it.
+
+### Addendum: Spike Results (Module 12, Phase 12.0)
+
+Measured on 2026-12-15 on the running stack, and in an isolated copy restored from a backup (a Docker network with no published ports).
+
+| Question | Result |
+| --- | --- |
+| Does `lsn.flush.mode=connector_and_driver` release WAL? | No. The confirmed position moved from `0/1436B5E8` to `0/148F1D88` and stopped, 375 MB retained |
+| A heartbeat interval alone? | The backlog was released once (368 MB to 54 kB), then the confirmed position stayed at `0/2BBD2A20` for four minutes |
+| An interval with a logical message, excluded from Kafka? | Released, and the confirmed position kept advancing every half minute; retained WAL stayed between 13 and 63 kB with no new topic events |
+| Are changes lost? | No. Changes made with Kafka stopped, and three kills of Kafka Connect during writes, left `ops` and Kafka identical for all six tables |
+| Does the connector recover by itself when Kafka returns? | Not always. After one outage with pending changes its task stayed `UNASSIGNED` for more than 2 minutes; after a 90-second outage it recovered. A restart of Kafka Connect recovered it without loss |
+| Does a missed refresh run once? | Yes, with default settings: in an isolated Dagster instance, a schedule that missed three times while the daemon was off launched one run at its start (`no partition set, so not trying to catch up`) |
+| Can a backup be restored? | Yes. A dump of each Postgres database and a copy of the MinIO volume took 12 seconds with the stack running (250 MB). Restored in 31 seconds, all 31 tables had the same row counts and `gold.daily_revenue` the same total |
+| Does Bronze survive new topics? | No. With new topics created from the restored `ops`, the orders job resumed at its stored offset 15,164 of 15,895 events: Bronze had 15,831 orders instead of 15,895, and every check passed. Without the stored offsets it rebuilt all 15,895 |
+| Is the topic id available? | Yes: Kafka assigns one per topic, and `kafka-python` 3.0 returns it from `describe_topics` (`ef12c6b2-…` live, `e6bc0695-…` in the restored copy) |
