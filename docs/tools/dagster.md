@@ -38,7 +38,7 @@ Two code locations:
 ## Known problems
 
 - **Dagster runs old code on `main`.** The worktree of `main` moved (`python -m platform_ops.environments sync main`) but the code location was not reloaded. Reload it in Dagster, or let the console's run action on `main` move the worktree and reload it.
-- **`novalake_ops` shows as unavailable.** The ops server is not running on the host: after a restart of the machine Docker brings the stack back, but not this host process. Run `python -m platform_ops.server start`: it starts the server and reloads the location in Dagster. Its output is in `.dagster_ops/server.log`.
+- **`novalake_ops` shows as unavailable.** The ops server is not running on the host: after a restart of the machine Docker brings the stack back, but not this host process. Run `python -m platform_ops.server start`: it starts the server and reloads the location in Dagster. Its output goes to server.log in the checkout's .dagster_ops folder, which the server creates and git ignores.
 - **A pipeline run waits in the queue.** One pipeline run at a time (`novalake/kind=pipeline`, limit 1, in `orchestration/dagster.yaml`). It starts when the running one ends.
 - **The ops server cannot reach Postgres.** A native Postgres on the host holds port 5432. Publish NovaLake's on another port with `NOVALAKE_POSTGRES_HOST_PORT` in `.env`.
 
