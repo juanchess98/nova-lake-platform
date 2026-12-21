@@ -27,7 +27,7 @@ from core.environments import resolve as resolve_environment
 from core.governance import change_policy
 from core.pipeline import JOBS, tables
 from core.semantic import CubeClient
-from platform_mcp import diagnosis, docs, health, sources
+from platform_mcp import compare, diagnosis, docs, health, sources
 from platform_mcp.clients import PARTITION_TAG, RAW_NAMESPACE, DagsterClient, MarquezClient
 from platform_mcp.readonly_sql import QueryResult, run_query
 
@@ -154,6 +154,7 @@ class PlatformTools:
         contract: Optional[Contract] = None,
         cdc_probe: Optional[cdc.CdcProbe] = None,
         cube: Optional[CubeClient] = None,
+        connect_refs: Optional[Callable[[Dict[str, str]], Any]] = None,
     ) -> None:
         self.dagster = dagster or DagsterClient()
         self.marquez = marquez or MarquezClient()
@@ -162,6 +163,7 @@ class PlatformTools:
         self.contract = contract or load_contract()
         self.cdc = cdc_probe or cdc.CdcProbe()
         self.cube = cube or CubeClient(timeout_seconds=120)
+        self._connect_refs = connect_refs
 
     # --- What should exist -------------------------------------------------------------------
 
@@ -543,6 +545,72 @@ class PlatformTools:
             incident["downstream"] = downstream_tables(incident["dataset"])
         return {"environment": environment.name, "runs_read": len(runs),
                 "open": [i for i in found if i["open"]], "closed": [i for i in found if not i["open"]]}
+
+    def _side(self, name: str) -> Dict[str, str]:
+        """A side of a comparison: an environment (its branch), a branch, ``<branch>@<hash>``, or ``<branch>~<n>``,
+        the branch n commits back (``main~1``: main before its latest publish)."""
+        name = name.strip()
+        if name in self._environment_names():
+            return {"name": name, "ref": resolve_environment(name).nessie_branch}
+        branch, tilde, back = name.partition("~")
+        if tilde:
+            if not back.isdigit():
+                raise ValueError(f"{name!r}: write <branch>~<number of commits back>, such as main~1")
+            history = self.nessie.history(branch, int(back) + 1)
+            if len(history) <= int(back):
+                raise ValueError(f"{branch} has only {len(history)} commits")
+            return {"name": name, "ref": f"{branch}@{history[int(back)]['hash']}", "commit_time": history[int(back)]["time"]}
+        return {"name": name, "ref": name}
+
+    def _consumed_offsets(self, ref: str) -> Dict[str, Optional[Dict[str, int]]]:
+        consumed: Dict[str, Optional[Dict[str, int]]] = {}
+        for entity in self.contract.entities:
+            try:
+                properties = self.cdc.properties("bronze", entity, ref)
+            except cdc.CdcError:
+                consumed[entity] = None
+                continue
+            offsets = cdc.decode_offsets(properties.get(cdc.OFFSETS_PROPERTY), cdc.topic(entity))
+            consumed[entity] = {str(p): o for p, o in offsets.items()} if offsets is not None else None
+        return consumed
+
+    def compare_data(self, table: str = "", base: str = DEFAULT_BRANCH, other: str = "dev") -> Dict[str, Any]:
+        """What changes in the data between two sides (Module 12): environments (main, dev), branches, a past
+        commit (``main@<hash>``, or ``main~1`` for main before its latest publish).
+
+        Without ``table``: every Gold data product and model table, each same or different, with its row counts.
+        With ``table`` (``gold.daily_revenue``): the columns added, removed, and retyped; the rows added, removed,
+        and changed, matched by the contract's key; how many rows changed per column; the totals of numeric
+        columns on both sides; and a sample of changed rows with old and new values. Technical columns (``_``) are
+        left out. ``feed`` says first whether the sides loaded different change events: then a difference can
+        come from new data, not from code."""
+        sides = {compare.BASE: self._side(base), compare.OTHER: self._side(other)}
+        if table:
+            identifier = _identifier(table)
+            layer, name = identifier.split(".")[1:]
+            targets = [(layer, name, self.contract.dataset(name).key)]
+        else:
+            targets = [*(("gold", d.name, d.key) for d in self.contract.data_products.values()),
+                       *(("model", d.name, d.key) for d in self.contract.model.values())]
+        from core.duck import connect_refs
+
+        connection = (self._connect_refs or connect_refs)({alias: side["ref"] for alias, side in sides.items()})
+        try:
+            tables = [compare.compare_table(connection, layer, name, key, compare.SAMPLE_ROWS if table else 0)
+                      for layer, name, key in targets]
+        finally:
+            connection.close()
+        feed = compare.feed_difference(self._consumed_offsets(sides[compare.BASE]["ref"]),
+                                       self._consumed_offsets(sides[compare.OTHER]["ref"]))
+        return {
+            "base": sides[compare.BASE],
+            "other": sides[compare.OTHER],
+            "feed": {"same": not feed, "entities": feed,
+                     "note": "" if not feed else "The sides loaded different change events: a difference may come "
+                                                 "from new data, not from code."},
+            "tables": tables,
+            "different": [t["table"] for t in tables if not t["same"]],
+        }
 
     def get_table_history(self, table: str, env: str = DEFAULT_BRANCH, limit: int = 30) -> Dict[str, Any]:
         """A table's history in one environment, newest first: each pipeline run that wrote it, when, its row

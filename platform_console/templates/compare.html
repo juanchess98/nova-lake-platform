@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% from "_macros.html" import state %}
+{% block content %}
+<div class="ops">
+  <h1 class="page-title">Compare data</h1>
+  <p class="lede">
+    What a change does to the data: every Gold and model table on two sides, then one table row by row, matched by
+    the contract's key. A side is an environment, a branch, <code>branch@hash</code>, or <code>branch~1</code> (the
+    branch one commit back, before its latest publish).
+  </p>
+
+  <form class="compare-form" action="/compare" method="get">
+    <label>Base <input name="base" value="{{ request_.base }}" list="compare-sides" required></label>
+    <label>Other <input name="other" value="{{ request_.other }}" list="compare-sides" required></label>
+    <label>Table <input name="table" value="{{ request_.table }}" placeholder="every table" list="compare-tables"></label>
+    <datalist id="compare-sides">{% for name in sides %}<option value="{{ name }}">{% endfor %}</datalist>
+    <datalist id="compare-tables">{% for name in tables %}<option value="{{ name }}">{% endfor %}</datalist>
+    <button type="submit">Compare</button>
+  </form>
+
+  {%- if request_.error %}
+  <div class="note note-failed" role="alert"><p><strong>This comparison cannot run.</strong> {{ request_.error }}</p></div>
+  {%- elif error %}
+  <div class="note note-failed" role="alert"><p><strong>The comparison failed.</strong> {{ error }}</p></div>
+  {%- elif found %}
+  {%- if not found.feed.same %}
+  <div class="note note-warning" role="status">
+    <p><strong>The sides loaded different change events.</strong> A difference may come from new data, not from code:
+    {% for entity in found.feed.entities %}<span class="id">{{ entity.entity }}</span>{% if not loop.last %}, {% endif %}{% endfor %}.</p>
+  </div>
+  {%- endif %}
+
+  <div class="sample-scroll compare-scroll">
+  <table class="checks compare-summary">
+    <caption>From <span class="id">{{ found.base.name }}</span> ({{ found.base.ref[:24] }}) to <span class="id">{{ found.other.name }}</span> ({{ found.other.ref[:24] }})</caption>
+    <thead>
+      <tr><th scope="col">Table</th><th scope="col">State</th><th scope="col" class="num">Rows</th><th scope="col" class="num">Added</th><th scope="col" class="num">Removed</th><th scope="col" class="num">Changed</th><th scope="col">Columns</th></tr>
+    </thead>
+    <tbody>
+      {%- for row in rows %}
+      <tr>
+        <td><a class="id" href="/compare?base={{ request_.base | urlencode }}&other={{ request_.other | urlencode }}&table={{ row.table }}">{{ row.table }}</a></td>
+        <td>{% if row.missing %}{{ state("warning", "Missing in " ~ (found.base.name if row.missing == "base" else found.other.name)) }}{% elif row.same %}{{ state("ok", "Same") }}{% else %}{{ state("warning", "Different") }}{% endif %}</td>
+        <td class="num">{% if row.rows_base is not none %}{{ row.rows_base }} → {{ row.rows_other }}{% endif %}</td>
+        <td class="num">{{ row.added }}</td>
+        <td class="num">{{ row.removed }}</td>
+        <td class="num">{{ row.changed }}</td>
+        <td class="id">{{ row.columns | join(", ") }}</td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  {%- if detail %}
+  <section class="compare-detail" aria-labelledby="detail-heading">
+    <h2 id="detail-heading">{{ detail.table }}</h2>
+    {%- if detail.changed_by_column %}
+    <p class="panel-note">Changed rows per column:
+      {% for column, count in detail.changed_by_column.items() %}<span class="id">{{ column }}</span> {{ count }}{% if not loop.last %}, {% endif %}{% endfor %}.</p>
+    {%- endif %}
+    {%- if detail.totals %}
+    <table class="checks">
+      <caption>Totals of the numeric columns</caption>
+      <thead><tr><th scope="col">Column</th><th scope="col" class="num">{{ found.base.name }}</th><th scope="col" class="num">{{ found.other.name }}</th><th scope="col" class="num">Difference</th></tr></thead>
+      <tbody>
+        {%- for column, total in detail.totals.items() %}
+        <tr><td class="id">{{ column }}</td><td class="num">{{ total.base }}</td><td class="num">{{ total.other }}</td><td class="num">{{ total.difference }}</td></tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+    {%- endif %}
+    {%- if detail.changed_sample %}
+    <table class="checks">
+      <caption>Changed rows (the first {{ detail.changed_sample | length }})</caption>
+      <thead><tr><th scope="col">Key</th><th scope="col">Column</th><th scope="col" class="num">{{ found.base.name }}</th><th scope="col" class="num">{{ found.other.name }}</th></tr></thead>
+      <tbody>
+        {%- for entry in detail.changed_sample %}
+        {%- for column, values in entry.changes.items() %}
+        <tr>
+          <td class="id">{% if loop.first %}{{ entry.key.values() | join(", ") }}{% endif %}</td>
+          <td class="id">{{ column }}</td><td class="num">{{ values.base }}</td><td class="num">{{ values.other }}</td>
+        </tr>
+        {%- endfor %}
+        {%- endfor %}
+      </tbody>
+    </table>
+    {%- elif detail.same %}
+    <p class="empty">The rows are the same on both sides.</p>
+    {%- endif %}
+  </section>
+  {%- endif %}
+  {%- endif %}
+</div>
+{% endblock %}

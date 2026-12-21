@@ -144,6 +144,15 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         checks, the evidence, the tables downstream, and the recommended action."""
         return platform.diagnose_run(run_id)
 
+    def compare_data(table: str = "", base: str = "main", other: str = "dev") -> Dict[str, Any]:
+        """What changes in the data between two sides: environments (main, uat, dev, feature/<name>), branches,
+        or a past commit (main@<hash>, or main~1 for main before its latest publish). Without table: every Gold
+        data product and model table, same or different. With table (such as "gold.daily_revenue"): columns
+        added or removed, rows added, removed, and changed by the contract's key, totals of numeric columns, and
+        a sample of changed rows. feed says whether the sides loaded different change events (new data, not
+        code). Use it to review what a feature or a promotion does to the data."""
+        return platform.compare_data(table, base, other)
+
     def list_incidents(env: str = "main") -> Dict[str, Any]:
         """An environment's incidents: open ones, then closed ones with how long they lasted. An incident spans
         the pipeline runs that did not publish, from the first one to the next successful run; failures in a row
@@ -269,6 +278,7 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         get_environment_health,
         diagnose_run,
         list_incidents,
+        compare_data,
         list_branches,
         get_lineage,
         query,

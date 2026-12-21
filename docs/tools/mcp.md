@@ -17,6 +17,7 @@ Agents use the platform through two MCP servers, each a permission tier:
 ## Common tasks
 
 - Ask whether an environment's data can be trusted now: `get_environment_health` (its age against the contract, its schedule, the change feed; [ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
+- Compare the data of two sides: `compare_data` (environments, branches, `main@<hash>`, or `main~1`; rows matched by the contract's key). Read its `feed` first: sides that loaded different change events differ by data, not only by code.
 - Get the platform's own diagnosis of a run: `diagnose_run` (cause, dataset, evidence, tables downstream, what to do; `unknown` when the rules do not recognize it). An environment's incidents: `list_incidents`. Evaluations hide both from the agent they measure.
 - Diagnose a run as an agent would: `get_run_status`, then `describe_dataset`, `get_rejections`, `get_lineage`, and `query` on the run's branch.
 - Ask who decides a change: `get_change_policy` with a path or a change id.

@@ -22,6 +22,7 @@ READ_TOOLS = frozenset(
         "get_environment_health",
         "diagnose_run",
         "list_incidents",
+        "compare_data",
         "list_branches",
         "get_lineage",
         "query",

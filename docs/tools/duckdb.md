@@ -12,6 +12,7 @@ DuckDB is the second engine: fast, read-only queries over the same Iceberg table
 
 ## Common tasks
 
+- Compare two branches in one query: `core.duck.connect_refs({"base": "main", "other": "dev"})` attaches the catalog once per side (read-only); the read tool `compare_data` uses it.
 - Compare an environment with production: run the same query with `-Ref dev` and without.
 - Diagnose a failed run: query its kept branch, `-Ref run-<id>`.
 - Look at rejected rows: `SELECT * FROM novalake.quarantine.orders` with `_rejection_reasons`, or the read tool `get_rejections`.

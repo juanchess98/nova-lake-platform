@@ -13,7 +13,7 @@ Command line (inside a NovaLake container)::
 import argparse
 import os
 import sys
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 from core.config import (
     ICEBERG_CATALOG,
@@ -33,8 +33,9 @@ def _literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def setup_statements(ref: str = "") -> List[str]:
-    """SQL that gives a DuckDB connection MinIO access and attaches the catalog at ``ref`` (read-only)."""
+def setup_statements(ref: str = "", alias: str = ICEBERG_CATALOG) -> List[str]:
+    """SQL that gives a DuckDB connection MinIO access and attaches the catalog at ``ref`` (read-only), as
+    ``alias`` (the catalog's own name by default, so table names match Spark's)."""
     endpoint = catalog_uri(ref)
     return [
         "CREATE OR REPLACE SECRET novalake_minio ("
@@ -42,7 +43,7 @@ def setup_statements(ref: str = "") -> List[str]:
         f"ENDPOINT {_literal(s3_endpoint_authority())}, URL_STYLE 'path', "
         f"USE_SSL {str(s3_ssl_enabled()).lower()}, REGION {_literal(S3_REGION)})",
         # Nessie does not vend MinIO credentials (no STS locally), so DuckDB uses the secret above.
-        f"ATTACH {_literal(ICEBERG_CATALOG)} AS {ICEBERG_CATALOG} ("
+        f"ATTACH {_literal(ICEBERG_CATALOG)} AS {alias} ("
         f"TYPE iceberg, ENDPOINT {_literal(endpoint)}, AUTHORIZATION_TYPE 'none', "
         "ACCESS_DELEGATION_MODE 'none', READ_ONLY)",
     ]
@@ -50,6 +51,12 @@ def setup_statements(ref: str = "") -> List[str]:
 
 def connect(ref: str = "") -> Any:
     """Open an in-memory DuckDB connection with the NovaLake catalog attached at ``ref`` (default: current ref)."""
+    return connect_refs({ICEBERG_CATALOG: ref})
+
+
+def connect_refs(refs: Dict[str, str]) -> Any:
+    """One connection with the catalog attached once per ``{alias: ref}`` (Module 12: compare two branches, or a
+    branch and a past commit ``main@<hash>``, in one query)."""
     import duckdb
 
     config = {}
@@ -59,8 +66,10 @@ def connect(ref: str = "") -> Any:
     connection = duckdb.connect(config=config)
     for extension in EXTENSIONS:
         connection.load_extension(extension)
-    for statement in setup_statements(ref):
-        connection.execute(statement)
+    for index, (alias, ref) in enumerate(refs.items()):
+        statements = setup_statements(ref, alias)
+        for statement in statements if index == 0 else statements[1:]:  # one MinIO secret
+            connection.execute(statement)
     return connection
 
 

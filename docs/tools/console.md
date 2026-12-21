@@ -16,6 +16,7 @@ Environments are defined in `governance/environments.yaml`: each pairs a git bra
 ## Common tasks
 
 - Look at an environment: choose it in the top bar; every page then reads it and says so.
+- See what a change does to the data: **Compare** (`/compare`) shows every Gold and model table on two sides, then one table row by row. It opens from a feature ("What changes in the data") and from a table's history, and a promotion's confirmation shows its summary.
 - Find out why runs did not publish: **Incidents** (`/incidents`). Each incident gives its cause in one sentence, what to do, the evidence, the tables it blocks, and links to where the failing check is defined and to the tool's guide. A cause the rules do not recognize says so.
 - See whether the data is current: the home page's headline judges the last publish against the contract's freshness, and lists what else needs attention, such as a stopped schedule ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
 - Take a change to production: create a feature, change its code from an asset's **Change this table** link, run its pipeline, then open promotion pull requests into `dev`, `uat`, and `main`, running each environment after its merge ([Module 11 demo](../architecture/module_11_platform_console.md#from-a-feature-to-production)).

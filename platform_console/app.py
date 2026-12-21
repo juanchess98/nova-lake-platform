@@ -25,9 +25,11 @@ from starlette.templating import Jinja2Templates
 from core import actions
 from core.config import DEFAULT_BRANCH, GATEWAY_DOMAIN
 from core.environments import Environment, load_environments
+from core.environments import resolve as resolve_environment
 from platform_console import (
     catalog,
     charts,
+    compare,
     develop,
     environment,
     features,
@@ -58,6 +60,7 @@ SECTIONS = (
     ("incidents", "Incidents", "/incidents"),
     ("features", "Features", "/features"),
     ("branches", "Branches", "/branches"),
+    ("compare", "Compare", "/compare"),
     ("ingestion", "Ingestion", "/ingestion"),
     ("sql", "SQL", "/sql"),
     ("metrics", "Metrics", "/metrics"),
@@ -269,6 +272,23 @@ def create_app(
             running=any(row.state == "running" for row in rows),
         )
 
+    def compare_page(request: Request) -> Response:
+        """Two sides' data (Module 12): ``compare_data`` on every Gold and model table, then one table in detail."""
+        env = current_environment(request)
+        default_other = env.name if env.name != "main" else "dev"
+        wanted = compare.parse(dict(request.query_params), default_other)
+        crumbs = [("Compare", None)]
+        context: Dict[str, Any] = {"request_": wanted, "sides": branch_names(), "tables": [], "env": env}
+        if not wanted.error and request.query_params:
+            try:
+                found = read.compare_data(base=wanted.base, other=wanted.other)
+                context.update(found=found, rows=compare.rows(found), tables=[t["table"] for t in found["tables"]])
+                if wanted.table:
+                    context["detail"] = read.compare_data(table=wanted.table, base=wanted.base, other=wanted.other)["tables"][0]
+            except Exception as error:  # noqa: BLE001 - an unknown side or table, or a service down
+                context["error"] = _service_error(error)
+        return page(request, "compare.html", "compare", crumbs, **context)
+
     def incidents_page(request: Request) -> Response:
         """The chosen environment's incidents (Module 12): ``list_incidents``, open ones first."""
         env = current_environment(request)
@@ -340,8 +360,19 @@ def create_app(
         except ValueError as error:
             return page(request, "action.html", "", crumbs, action=action, params=params,
                         error=str(error) if any(params.values()) or not action.params else "")
+        data_change = None
+        if action_id == "open_promotion":
+            # Module 12: what the promotion does to the data, before the button. It informs, never blocks.
+            try:
+                target = actions.promotion_target(resolve_environment(params["source"]))
+                found = read.compare_data(base=target.name, other=params["source"])
+                data_change = {"summary": compare.summary(found), "feed_same": found["feed"]["same"],
+                               "href": f"/compare?base={quote(target.name)}&other={quote(params['source'])}"}
+            except Exception as error:  # noqa: BLE001
+                data_change = {"summary": f"The data could not be compared: {_service_error(error)}", "feed_same": True,
+                               "href": ""}
         return page(request, "action.html", "", crumbs, action=action, params=params, confirm=confirm,
-                    unavailable=operator.unavailable_reason())
+                    unavailable=operator.unavailable_reason(), data_change=data_change)
 
     async def request_action(request: Request) -> Response:
         """The confirmation's button: request the action as a novalake_ops run, then show its result page."""
@@ -739,6 +770,7 @@ def create_app(
             Route("/runs", runs_page),
             Route("/runs/{run_id}", run_page),
             Route("/incidents", incidents_page),
+            Route("/compare", compare_page),
             Route("/features", features_page),
             Route("/actions/{action}", action_page, methods=["GET"]),
             Route("/actions/{action}", request_action, methods=["POST"]),

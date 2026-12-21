@@ -78,6 +78,13 @@ class NessieBranches:
         reference = self._request("GET", f"/trees/{self._ref(name)}")["reference"]
         return Branch(reference["name"], reference["hash"])
 
+    def history(self, name: str, limit: int = 20) -> List[Dict[str, Any]]:
+        """A branch's newest commits, newest first: hash, time, and message (Module 12: a past publish of main is
+        ``main@<hash>``)."""
+        entries = self._request("GET", f"/trees/{self._ref(name)}/history?max-records={int(limit)}")["logEntries"]
+        return [{"hash": e["commitMeta"]["hash"], "time": e["commitMeta"].get("commitTime"),
+                 "message": e["commitMeta"].get("message", "")} for e in entries]
+
     def list(self) -> List[Branch]:
         references = self._request("GET", "/trees")["references"]
         return [Branch(ref["name"], ref["hash"]) for ref in references if ref["type"] == "BRANCH"]
