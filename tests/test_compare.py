@@ -53,6 +53,16 @@ def test_equal_tables_are_the_same():
     assert found["same"] and found["rows_changed"] == 0 and found["changed_sample"] == []
 
 
+
+def test_equal_float_totals_differ_by_zero():
+    """Seen in a feature: two equal sums of a DOUBLE column gave a difference of 0E-13."""
+    table = "CREATE TABLE T(order_date DATE, currency VARCHAR, rate DOUBLE)"
+    rows = "VALUES ('2026-12-01','USD',0.1), ('2026-12-02','USD',0.2), ('2026-12-03','USD',3574.5935000000277)"
+    found = compare.compare_table(
+        sides(f"{table}; INSERT INTO base.gold.daily_revenue {rows}", f"{table}; INSERT INTO other.gold.daily_revenue {rows}"),
+        "gold", "daily_revenue", KEY)
+    assert found["totals"]["rate"]["difference"] == "0"
+
 def test_a_table_missing_on_one_side():
     found = compare.compare_table(sides(BASE_ROWS, ""), "gold", "daily_revenue", KEY)
     assert found == {"table": "gold.daily_revenue", "exists": {"base": True, "other": False}, "same": False}

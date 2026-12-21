@@ -54,6 +54,17 @@ def test_a_failure_the_rules_do_not_know_is_unknown_with_its_evidence():
     assert diagnosis.diagnose({"status": "SUCCESS"})["cause"] == "none"
 
 
+
+def test_a_built_table_off_contract_points_at_its_job_not_a_source():
+    """Seen in a feature: a Gold builder that dropped a column. Bronze keeps the source's wording."""
+    gold = diagnosis.diagnose({"status": "FAILURE",
+                               "failed_checks": [failing("gold/payment_success_rate", "matches_contract_schema")]})
+    assert (gold["cause"], gold["dataset"]) == ("missing_columns", "payment_success_rate")
+    assert "job that builds payment_success_rate" in gold["summary"] and "fix the job" in gold["recommended_action"]
+    bronze = diagnosis.diagnose({"status": "FAILURE",
+                                 "failed_checks": [failing("bronze/orders", "has_contract_columns")]})
+    assert "source of orders" in bronze["summary"] and "fix the source" in bronze["recommended_action"]
+
 def test_rejections_are_read_only_when_quarantine_is_the_only_evidence():
     quarantine = failing("quarantine/payments", "no_rejected_rows", "WARN")
     assert diagnosis.rejections_needed({"warning_checks": [quarantine]}) == ["payments"]

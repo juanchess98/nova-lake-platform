@@ -58,6 +58,14 @@ ACTIONS = {
 }
 
 
+# A table a job builds (Silver, Gold, the model) whose schema differs from the contract: the job is the cause.
+BUILT_EXPLANATION = "The job that builds {dataset} writes a schema that differs from the contract."
+BUILT_ACTION = (
+    "Compare what the job of {dataset} writes (its script in core/pipeline.py) with metadata/datasets.yaml: "
+    "fix the job, or change the contract (L3, with its owner)."
+)
+
+
 def check_id(check: Mapping[str, Any]) -> str:
     return f"{check['asset']}:{check['check']}"
 
@@ -94,6 +102,7 @@ def diagnose(status: Mapping[str, Any], rejections: Optional[Mapping[str, Mappin
     failed: List[Dict[str, Any]] = list(status.get("failed_checks", []))
     warnings: List[Dict[str, Any]] = list(status.get("warning_checks", []))
     cause, dataset, evidence = "none", "", []
+    built = False  # the failed table is written by a job from other tables, not loaded from a source
 
     if failed:
         first = failed[0]
@@ -103,6 +112,7 @@ def diagnose(status: Mapping[str, Any], rejections: Optional[Mapping[str, Mappin
             cause = "empty_source_file"
         elif first["check"] in ("has_contract_columns", "matches_contract_schema"):
             cause = "missing_columns"
+            built = layer != "bronze"
         else:
             cause = UNKNOWN
         evidence.append(f"{check_id(first)} failed: {json.dumps(first.get('metadata', {}))[:300]}")
@@ -160,8 +170,8 @@ def diagnose(status: Mapping[str, Any], rejections: Optional[Mapping[str, Mappin
         "dataset": dataset,
         "checks": [check_id(c) for c in failed + warnings],
         "evidence": evidence,
-        "summary": EXPLANATIONS[cause].format(dataset=named),
-        "recommended_action": ACTIONS[cause].format(dataset=named),
+        "summary": (BUILT_EXPLANATION if built else EXPLANATIONS[cause]).format(dataset=named),
+        "recommended_action": (BUILT_ACTION if built else ACTIONS[cause]).format(dataset=named),
     }
 
 

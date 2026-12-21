@@ -114,6 +114,8 @@ def compare_table(connection: Any, layer: str, table: str, key: Sequence[str], s
             if old is not None or new is not None:
                 # Decimal on both sides, even when a column changed from DECIMAL to DOUBLE.
                 difference = Decimal(str(new or 0)) - Decimal(str(old or 0))
+                if difference == 0:
+                    difference = Decimal(0)  # 0, not 0E-13 from two equal floats
             totals[column] = {BASE: _value(old), OTHER: _value(new), "difference": _value(difference)}
     result["totals"] = totals
     result["same"] = not (result["columns_added"] or result["columns_removed"] or result["columns_retyped"]

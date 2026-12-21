@@ -1,6 +1,6 @@
 # Module 12 - Reliable Operations
 
-Status: built (2026-12-21) in two deliveries; Definition of Done items 1, 2, 3, 4, and 7 finish after the merge of delivery 2 (see its status below). Planned 2026-12-14, revised on 2026-12-18 with the measurements of the spike (phase 12.0) and two features: incidents that explain themselves, and data comparison. The spike is done and ADR-025 is accepted.
+Status: built (2026-12-21) in two deliveries. Definition of Done: items 2 to 6 are done; item 1 waits for a Docker restart and item 7 for seven days (see its status below). Planned 2026-12-14, revised on 2026-12-18 with the measurements of the spike (phase 12.0) and two features: incidents that explain themselves, and data comparison. The spike is done and ADR-025 is accepted.
 
 Modules 1 to 11 made each pipeline run trustworthy: the contract, blocking checks, write-audit-publish, environments. Nothing yet makes the platform trustworthy **between** runs. A review on 2026-12-14 found it stopped, and after starting it:
 
@@ -198,14 +198,16 @@ No contract, schema, or measure changes.
 - **Alerts that people ignore.** Mitigation: only production, only four events, once per incident.
 - **A backup that cannot be restored.** Mitigation: verification is part of the module, and an unverified backup is reported as such.
 
-### Status of the Definition of Done (2026-12-21)
+### Status of the Definition of Done (2026-12-21, after the merge of delivery 2)
 
 | Item | Status |
 | --- | --- |
-| 1. Docker restart | Restart policies are set on every long-running service, and `run_job up` started the `novalake_ops` server. A Docker restart is still to do after the merge. The missed refresh running once was measured in the spike |
-| 2. One answer on stale data | The home page and `get_environment_health` agree: `main` stale, published 11 days ago. The alert sensor loads from `main`'s worktree, so it can be checked only after the merge |
-| 3. Incidents and alerts | The incidents page diagnoses `main`'s only failure, a Nessie merge error, as unknown, with its evidence. A broken feature check and pausing the connector need pipeline runs after the merge |
-| 4. Comparison | Against `run-9aa246f7`, the comparison shows the 43 changed days of the spike, with both sides on the same events. A changed builder in a feature is still to do |
-| 5. WAL while `ops` is quiet | Done: 56 kB retained after more than an hour with the heartbeat (the limit of this item is 50 MB) |
-| 6. Backup and verification | Done: 9 s backup (248 MB), 26 s verification, 13 tables with the manifest's row counts. The daily job ran once from Dagster |
-| 7. Seven days unattended | Starts with the merge: the schedule is running and the first refresh is at 06:00 UTC |
+| 1. Docker restart | Pending, with your approval: it stops every service. Every long-running service has a restart policy, `run_job up` started the `novalake_ops` server, and the spike measured that a missed refresh runs once |
+| 2. One answer on stale data | Done, on the real case. `main` was 275 hours old (limit 50): the home page, `get_environment_health`, and the sensor's first tick all said `stale`. After a refresh the health is trusted with no problems |
+| 3. Incidents and alerts | Done. A feature whose Gold builder dropped `pending_count` got an incident: `missing_columns` on `payment_success_rate`, from `matches_contract_schema`, with its action, and no alert. The run that published closed it. Pausing the connector sent one alert (`feed_stopped`; `stale` was not repeated) and resuming it one recovery. Found: the first run of that feature, created from `dev`, failed in `bronze_customers`, see below |
+| 4. Comparison | Done. With `attempted_amount` counting paid payments only, `compare_data` between `main` and the feature found 1 of 13 tables different: 2,722 of 4,858 rows, only `attempted_amount`, total -9,057,647.73. A DuckDB query on `main`'s Silver predicted all three numbers. The promotion page showed its summary against `dev` |
+| 5. WAL while `ops` is quiet | Done. 56 kB retained after more than an hour. `simulate` made 164 changes, and all 164 events reached the topics: orders 41, payments 42 (a delete is two events), shipments 25, order items 53, customers 3 |
+| 6. Backup and verification | Done. 9 s backup (248 MB), 26 s verification, 13 tables with the manifest's row counts. The daily job ran once from Dagster |
+| 7. Seven days unattended | Started on 2026-12-21: the schedule runs every day at 06:00 UTC |
+
+Found while checking item 3: Dagster loads its definitions from `main`'s worktree and runs each environment's code. `dev` and `uat` were 18 and 17 commits behind `main`, so their code did not report the new `replication_slot_wal_in_range` check, and Dagster stopped `bronze_customers` ("did not yield … expected outputs"). The same holds for any feature created from `dev`. The diagnosis said `unknown`, which was right, with the error as its evidence. Environment branches must keep up with `main` when platform code merges into `main` directly.
