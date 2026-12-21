@@ -1,0 +1,13 @@
+{%- from "_macros.html" import run_state -%}
+{%- from "_charts.html" import chart -%}
+{%- if not rows %}
+<p class="panel-note">No pipeline run of <span class="id">{{ env.name }}</span> yet.</p>
+{%- elif durations %}
+{{ chart(durations) }}
+{%- else %}
+{#- The chart needs two runs: with one, say what it did. #}
+{%- set row = rows[0] %}
+<p class="panel-note">One pipeline run of <span class="id">{{ env.name }}</span> so far:
+  <a class="id" href="/runs/{{ row.run_id }}">{{ row.short_id }}</a>, {{ run_state(row.state, row.status) }},
+  started {{ row.started_ago }}{% if row.took %}, took {{ row.took }}{% endif %}.</p>
+{%- endif %}

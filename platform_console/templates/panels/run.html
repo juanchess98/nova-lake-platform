@@ -15,84 +15,97 @@
   {%- else %}{{ state("idle", "Not run") }}{% endif -%}
 {%- endmacro -%}
 
+{#- One stop of the flow: the layer, how much this run wrote, and its state. -#}
+{%- macro stop(key, name, role, layer) -%}
+<div class="stop stop-{{ key }} stop-is-{{ layer.state }}">
+  <span class="tile icon-{{ key }}" aria-hidden="true"></span>
+  <h3 class="stop-name">{{ name }} <span class="stop-role">{{ role }}</span></h3>
+  <p class="stop-fact">{{ layer_fact(layer) }}</p>
+  <p class="stop-state">{{ layer_state(layer) }}</p>
+</div>
+{%- endmacro -%}
+
 {%- if not run %}
-<h1 class="headline">No pipeline run yet.</h1>
-<p class="lede">
-  Start one with <code>run_job pipeline</code>, or from <a href="{{ links.tool('dagster') }}">Dagster{{ external() }}</a>.
-  The first run loads every table and publishes them to {{ env.nessie_branch }}.
-</p>
+<section class="hero">
+  <h1 class="headline">No pipeline run yet.</h1>
+  <p class="lede">
+    Start one with <code>run_job pipeline</code>, or from <a href="{{ links.tool('dagster') }}">Dagster{{ external() }}</a>.
+    The first run loads every table and publishes them to {{ env.nessie_branch }}.
+  </p>
+</section>
 {%- else %}
-<h1 class="headline headline-{{ run.freshness_state }}">{{ run.headline }}</h1>
-<p class="lede">
-  {{ run.detail }}
-  <a href="/runs/{{ run.run_id }}">Open the run</a>
-  {%- if not run.running and not run.published %}<a href="/incidents">The incident</a>{% endif %}
-  <a href="{{ run.dagster_url }}">In Dagster{{ external() }}</a>
-</p>
-{%- if run.problems %}
-<ul class="health-problems" aria-label="What else needs attention">
-  {%- for problem in run.problems %}
-  <li>{{ state("failed" if problem.severity == "fail" else "warning", "Fails" if problem.severity == "fail" else "Attention") }} {{ problem.message }}</li>
-  {%- endfor %}
-</ul>
-{%- endif %}
-
-{%- set layers = run.layers | list %}
-<ol class="column" aria-label="The last run, layer by layer, from the sources to {{ env.nessie_branch }}">
-  <li class="stratum stratum-sources">
-    <div class="stratum-name"><a href="/ingestion">Sources</a> <span class="stratum-role">Postgres changes through Debezium</span></div>
-    <div class="stratum-fact">
-      {%- if sources.connector_state == "RUNNING" %}
-        Connector running{% if sources.lag_events is not none %}, {{ sources.lag_events }} {{ "event" if sources.lag_events == 1 else "events" }} waiting for the next run{% endif %}
-      {%- else %}
-        Connector {{ sources.connector_state | lower }}{% if sources.error %}: {{ sources.error }}{% endif %}
-      {%- endif %}
-    </div>
-    <div class="stratum-state">
-      {%- if sources.state == "failed" %}{{ state("failed", "Not capturing") }}
-      {%- elif sources.state == "warning" %}{{ state("warning", "Behind") }}
-      {%- else %}{{ state("ok", "Up to date") }}{% endif -%}
-    </div>
-  </li>
-
-  {%- for layer in layers if layer.key in ("bronze", "silver") %}
-  <li class="stratum stratum-{{ layer.key }}">
-    <div class="stratum-name">{{ layer.name }} <span class="stratum-role">{{ layer.role }}</span></div>
-    <div class="stratum-fact">{{ layer_fact(layer) }}</div>
-    <div class="stratum-state">{{ layer_state(layer) }}</div>
-  </li>
-  {%- endfor %}
-
-  <li class="stratum-pair">
-    {%- for layer in layers if layer.key in ("gold", "model") %}
-    <div class="stratum stratum-{{ layer.key }}">
-      <div class="stratum-name">{{ layer.name }} <span class="stratum-role">{{ layer.role }}</span></div>
-      <div class="stratum-fact">{{ layer_fact(layer) }}</div>
-      <div class="stratum-state">{{ layer_state(layer) }}</div>
-    </div>
+{%- set by_key = {} %}
+{%- for layer in run.layers %}{% set _ = by_key.update({layer.key: layer}) %}{% endfor %}
+{%- set held = not run.published and not run.running %}
+<section class="hero">
+  <h1 class="headline headline-{{ run.freshness_state }}">{{ run.headline }}</h1>
+  <p class="lede">
+    {{ run.detail }}
+  </p>
+  {%- if run.problems %}
+  <ul class="health-problems" aria-label="What else needs attention">
+    {%- for problem in run.problems %}
+    <li>{{ state("failed" if problem.severity == "fail" else "warning", "Fails" if problem.severity == "fail" else "Attention") }} {{ problem.message }}</li>
     {%- endfor %}
-  </li>
+  </ul>
+  {%- endif %}
+  <p class="actions">
+    {%- if held %}<a class="button" href="/incidents">Open the incident</a>
+    <a class="button button-quiet" href="/runs/{{ run.run_id }}">Open the run</a>
+    {%- else %}<a class="button" href="/runs/{{ run.run_id }}">Open the run</a>{% endif %}
+    <a class="button button-quiet" href="{{ run.dagster_url }}">In Dagster{{ external() }}</a>
+  </p>
 
-  <li class="stratum stratum-main {% if not run.published %}stratum-main-held{% endif %}">
-    <div class="stratum-name">{{ env.nessie_branch }} <span class="stratum-role">{% if env.is_production %}What dashboards, agents, and DuckDB read{% else %}What the environment {{ env.name }} publishes{% endif %}</span></div>
-    <div class="stratum-fact">
-      {%- if run.running %}Waiting for the run to finish
-      {%- elif run.published %}Published by this run{% if run.reconciled %}, measures match Gold{% elif run.reconciled is false %}, measures do not match Gold{% endif %}
-      {%- else %}Unchanged: this run kept its own branch{% endif %}
-      <a href="{{ links.nessie_commits(env.nessie_branch) }}">Commits{{ external() }}</a>
-    </div>
-    <div class="stratum-state">
-      {%- if run.running %}{{ state("idle", "Running") }}
-      {%- elif run.published and run.reconciled is false %}{{ state("warning", "Published") }}
-      {%- elif run.published %}{{ state("ok", "Published") }}
-      {%- else %}{{ state("failed", "Not published") }}{% endif -%}
-    </div>
-  </li>
-</ol>
+  {#- The flow: where data enters to where readers see it. A pipe is broken after the first layer that failed. -#}
+  {%- set ns = namespace(broken=false) %}
+  <ol class="flow" aria-label="The last run, layer by layer, from the sources to {{ env.nessie_branch }}">
+    <li>
+      <div class="stop stop-sources stop-is-{{ sources.state }}">
+        <span class="tile icon-sources" aria-hidden="true"></span>
+        <h3 class="stop-name"><a href="/ingestion">Sources</a> <span class="stop-role">Postgres through Debezium</span></h3>
+        <p class="stop-fact">
+          {%- if sources.connector_state == "RUNNING" %}
+            {%- if sources.lag_events %}{{ "{:,}".format(sources.lag_events) }} {{ "event" if sources.lag_events == 1 else "events" }} waiting{% else %}Connector running{% endif %}
+          {%- else %}Connector {{ sources.connector_state | lower }}{% if sources.error %}: {{ sources.error }}{% endif %}
+          {%- endif %}</p>
+        <p class="stop-state">
+          {%- if sources.state == "failed" %}{{ state("failed", "Not capturing") }}
+          {%- elif sources.state == "warning" %}{{ state("warning", "Behind") }}
+          {%- else %}{{ state("ok", "Up to date") }}{% endif -%}
+        </p>
+      </div>
+    </li>
+    <li>{{ stop("bronze", "Bronze", by_key.bronze.role, by_key.bronze) }}</li>
+    {%- if by_key.bronze.state == "failed" %}{% set ns.broken = true %}{% endif %}
+    <li{% if ns.broken %} class="flow-broken"{% endif %}>{{ stop("silver", "Silver", by_key.silver.role, by_key.silver) }}</li>
+    {%- if by_key.silver.state == "failed" %}{% set ns.broken = true %}{% endif %}
+    <li class="flow-pair{% if ns.broken %} flow-broken{% endif %}">
+      {{ stop("gold", "Gold", by_key.gold.role, by_key.gold) }}
+      {{ stop("model", "Model", by_key.model.role, by_key.model) }}
+    </li>
+    <li{% if held %} class="flow-broken"{% endif %}>
+      <div class="stop stop-main {% if held %}stop-held{% elif run.published %}stop-published{% endif %}">
+        <span class="tile icon-publish" aria-hidden="true"></span>
+        <h3 class="stop-name"><span class="id">{{ env.nessie_branch }}</span> <span class="stop-role">{% if env.is_production %}What dashboards and agents read{% else %}What {{ env.name }} publishes{% endif %}</span></h3>
+        <p class="stop-fact">
+          {%- if run.running %}Waiting for the run to finish
+          {%- elif run.published %}Published by this run{% if run.reconciled %}, measures match Gold{% elif run.reconciled is false %}, measures do not match Gold{% endif %}
+          {%- else %}Unchanged: this run kept its own branch{% endif %}</p>
+        <p class="stop-state">
+          {%- if run.running %}{{ state("idle", "Running") }}
+          {%- elif run.published and run.reconciled is false %}{{ state("warning", "Published") }}
+          {%- elif run.published %}{{ state("ok", "Published") }}
+          {%- else %}{{ state("failed", "Not published") }}{% endif -%}
+          <a class="stop-link" href="{{ links.nessie_commits(env.nessie_branch) }}">Commits{{ external() }}</a>
+        </p>
+      </div>
+    </li>
+  </ol>
+</section>
 
 {%- set attention = run.failed_checks + run.warning_checks %}
 {%- if attention %}
-<section class="attention" aria-labelledby="attention-heading">
+<section class="panel attention" aria-labelledby="attention-heading">
   <h2 id="attention-heading">Checks that need attention</h2>
   <table class="checks">
     <thead>
@@ -116,7 +129,7 @@
 {%- endif %}
 
 {%- if run.step_failures %}
-<section class="attention" aria-labelledby="errors-heading">
+<section class="panel attention" aria-labelledby="errors-heading">
   <h2 id="errors-heading">Steps that failed</h2>
   <ul class="errors">
     {%- for failure in run.step_failures %}

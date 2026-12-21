@@ -8,8 +8,10 @@
   <link rel="icon" href="{{ static('img/mark.svg') }}" type="image/svg+xml">
   <script>
     // The chosen theme, before the first paint (the toggle in the top bar sets it; otherwise the system's).
+    document.documentElement.dataset.scripts = "";
     try { const theme = localStorage.getItem("novalake-theme"); if (theme) document.documentElement.dataset.theme = theme; } catch (error) {}
   </script>
+  <link rel="stylesheet" href="{{ static('css/icons.css') }}">
   <link rel="stylesheet" href="{{ static('css/novalake.css') }}">
   <script src="{{ static('js/htmx.min.js') }}" defer></script>
   <script src="{{ static('js/console.js') }}" defer></script>
@@ -27,25 +29,30 @@
         <span>NovaLake</span>
       </a>
 
-      <ul class="rail-list">
-        {%- for key, name, href in sections %}
-        <li><a href="{{ href }}" {% if key == section %}aria-current="page"{% endif %}>{{ name }}</a></li>
-        {%- endfor %}
-      </ul>
+      <a class="button rail-action" href="/actions/run_pipeline?env={{ env.name | urlencode }}">Run the pipeline</a>
 
+      {%- for title, items in section_groups %}
+      <div class="rail-group">
+        {%- if title %}<h2 class="rail-heading" id="rail-{{ title | lower }}">{{ title }}</h2>{% endif %}
+        <ul class="rail-list"{% if title %} aria-labelledby="rail-{{ title | lower }}"{% endif %}>
+          {%- for key, name, href in items %}
+          <li class="icon-{{ key }}"><a href="{{ href }}" {% if key == section %}aria-current="page"{% endif %}>{{ name }}</a></li>
+          {%- endfor %}
+        </ul>
+      </div>
+      {%- endfor %}
+
+      <div class="rail-group rail-group-tools">
       <h2 class="rail-heading" id="tools-heading">Tools</h2>
       <ul class="rail-list rail-tools" aria-labelledby="tools-heading">
         {%- for route, name, role in tools %}
         <li>
-          <a href="{{ links.tool(route) }}">
-            <span class="tool-name">{{ name }}{{ external() }}</span>
-            <span class="tool-role">{{ role }}</span>
-          </a>
+          <a href="{{ links.tool(route) }}" title="{{ role }}">{{ name }}{{ external() }}</a>
         </li>
         {%- endfor %}
       </ul>
+      </div>
 
-      <p class="rail-foot">Reads through the read tools; actions run in Dagster. Served at <span class="id">{{ domain }}</span></p>
     </nav>
 
     <div class="workspace">
@@ -65,7 +72,8 @@
           </ol>
         </nav>
         <form class="env-switch" action="/env" method="get" id="env-form">
-          <label for="env-select">Environment</label>
+          {%- if env.is_production %}{{ state("ok", "Production") }}{% endif %}
+          <label for="env-select"{% if env.is_production %} class="visually-hidden"{% endif %}>Environment</label>
           <select id="env-select" name="env">
             {%- for option in env_options %}
             <option value="{{ option.name }}" {% if option.selected %}selected{% endif %}>{{ option.name }}{% if option.production %} (production){% endif %}</option>
@@ -92,15 +100,15 @@
         </div>
       </header>
 
-      {%- if env.is_production %}
-      <p class="env-band env-production">{{ state("ok", "Production") }} <span>Showing <span class="id">{{ env.nessie_branch }}</span>, the published data.</span></p>
-      {%- else %}
+      <div class="surface">
+      {%- if not env.is_production %}
       <p class="env-band env-preview" role="status">{{ state("warning", "Not production") }} <span>Showing the environment <span class="id">{{ env.name }}</span>: its runs, its data on the Nessie branch <span class="id">{{ env.nessie_branch }}</span>, and its lineage. Its numbers are previews, not the business's figures.</span></p>
       {%- endif %}
 
-      <main id="main" tabindex="-1">
+      <main id="main" tabindex="-1" class="icon-{{ section }}">
         {% block content %}{% endblock %}
       </main>
+      </div>
     </div>
   </div>
   <dialog class="palette" id="palette" aria-label="Go to a page, table, or measure">

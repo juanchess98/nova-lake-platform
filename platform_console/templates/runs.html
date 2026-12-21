@@ -9,7 +9,7 @@
     evaluation runs test faults and agent changes and never publish; actions are the changes people confirmed in this console.
     <a href="{{ links.dagster_runs() }}">Every run in Dagster{{ external() }}</a>
   </p>
-  <p class="check-links"><a href="/actions/run_pipeline?env={{ env.name | urlencode }}">Run the pipeline on {{ env.name }}</a></p>
+  <p class="actions"><a class="button button-quiet" href="/actions/run_pipeline?env={{ env.name | urlencode }}">Run the pipeline on {{ env.name }}</a></p>
 
   <nav class="chip-links" aria-label="Filter runs by job">
     {%- for key, label in jobs %}

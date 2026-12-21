@@ -10,6 +10,7 @@ import binascii
 import functools
 import hashlib
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlparse
@@ -49,6 +50,7 @@ from platform_console.read_tier import ReadTier
 PACKAGE_DIR = Path(__file__).resolve().parent
 SEARCH_RESULT_LIMIT = 25
 PALETTE_LIMIT = 8
+RECENT_RUNS = 14  # pipeline runs the home page charts
 POLL_SECONDS = 5  # how often a page that shows a running run asks for its new state
 Crumb = Tuple[str, Optional[str]]
 
@@ -67,6 +69,20 @@ SECTIONS = (
     ("governance", "Governance", "/governance"),
     ("wiki", "Wiki", "/wiki"),
 )
+
+# How the sidebar groups the sections: by what a person comes to do. Every section is in exactly one group.
+SECTION_GROUPS = (
+    ("", ("home",)),
+    ("Data", ("catalog", "metrics", "sql")),
+    ("Operations", ("runs", "incidents", "ingestion")),
+    ("Changes", ("features", "branches", "compare")),
+    ("Reference", ("governance", "wiki")),
+)
+
+
+def grouped_sections() -> List[Tuple[str, List[Tuple[str, str, str]]]]:
+    by_key = {section[0]: section for section in SECTIONS}
+    return [(title, [by_key[key] for key in keys]) for title, keys in SECTION_GROUPS]
 
 
 @functools.lru_cache(maxsize=64)
@@ -113,7 +129,7 @@ def create_app(
     operator = operator or operate.OperateTier()
     check_services = check_services or health.check_services
     templates = Jinja2Templates(directory=str(PACKAGE_DIR / "templates"))
-    templates.env.globals.update(links=links, tools=links.TOOLS, sections=SECTIONS, domain=GATEWAY_DOMAIN,
+    templates.env.globals.update(links=links, tools=links.TOOLS, section_groups=grouped_sections(), domain=GATEWAY_DOMAIN,
                                  poll_seconds=POLL_SECONDS, static=static_url)
     templates.env.filters["lower_first"] = _lower_first
 
@@ -216,7 +232,8 @@ def create_app(
         return page(
             request, "catalog.html", "catalog", crumbs,
             query=query, layer=layer, layers=catalog.LAYERS, groups=catalog.by_layer(shown), total=len(everything),
-            shown=len(shown), run=home.summarize_run(run, branch=env.nessie_branch) if run else None, run_error=run_error,
+            shown=len(shown), counts=Counter(entry.layer for entry in everything),
+            run=home.summarize_run(run, branch=env.nessie_branch) if run else None, run_error=run_error,
             env=env,
         )
 
@@ -246,6 +263,14 @@ def create_app(
             layer_name=catalog.LAYER_NAMES.get(asset.layer, asset.layer), ref=ref, env=env,
         )
 
+    def run_durations(runs: List[Dict[str, Any]], rows: List[operations.RunRow]) -> Optional[charts.Chart]:
+        timed = [
+            {**run, "mark": "failed" if row.state == "failed" else "", "outcome": row.status.lower().replace("_", " "),
+             "label": f"{row.job_label} run {row.short_id}"}
+            for run, row in zip(runs, rows)
+        ]
+        return charts.run_durations(timed, time.time())
+
     def runs_page(request: Request) -> Response:
         job = request.query_params.get("job", "")
         if job not in dict(operations.JOBS):
@@ -261,14 +286,9 @@ def create_app(
                 request, "runs.html", "runs", crumbs, error=_service_error(error), job=job, jobs=operations.JOBS, env=env
             )
         rows = operations.run_rows(runs)
-        timed = [
-            {**run, "mark": "failed" if row.state == "failed" else "", "outcome": row.status.lower().replace("_", " "),
-             "label": f"{row.job_label} run {row.short_id}"}
-            for run, row in zip(runs, rows)
-        ]
         return page(
             request, "runs.html", "runs", crumbs, rows=rows, job=job, jobs=operations.JOBS, env=env,
-            durations=charts.run_durations(timed, time.time()),
+            durations=run_durations(runs, rows),
             running=any(row.state == "running" for row in rows),
         )
 
@@ -623,6 +643,16 @@ def create_app(
             return panel_error(request, "The MCP read tools", error)
         return panel(request, "panels/source.html", **context)
 
+    def recent_runs_panel(request: Request) -> Response:
+        """The home page's newest pipeline runs of the environment: how long each took and which failed."""
+        env = current_environment(request)
+        try:
+            runs = read.list_runs(limit=RECENT_RUNS, job=home.PIPELINE_JOB, env=env.name)["runs"]
+        except Exception as error:  # noqa: BLE001
+            return panel_error(request, "Dagster", error)
+        rows = operations.run_rows(runs)
+        return panel(request, "panels/recent_runs.html", rows=rows, durations=run_durations(runs, rows), env=env)
+
     def services_panel(request: Request) -> Response:
         try:
             statuses = check_services()
@@ -787,6 +817,7 @@ def create_app(
             Route("/wiki-files/{path:path}", wiki_file),
             Route("/panels/services", services_panel),
             Route("/panels/run", run_panel),
+            Route("/panels/recent-runs", recent_runs_panel),
             Route("/panels/source", source_panel),
             Route("/panels/palette", palette_panel),
             Route("/panels/wiki/service/{key}", wiki_service_panel),

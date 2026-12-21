@@ -250,6 +250,13 @@ def client(read=None):
     return TestClient(create_app(read=read or FakeRead(), check_services=lambda: []))
 
 
+def test_the_sidebar_groups_every_section_once():
+    from platform_console.app import SECTION_GROUPS
+
+    grouped = [key for _title, keys in SECTION_GROUPS for key in keys]
+    assert sorted(grouped) == sorted(key for key, _name, _href in SECTIONS)
+
+
 def test_the_sidebar_lists_the_new_sections():
     assert [key for key, _name, _href in SECTIONS][:6] == ["home", "catalog", "runs", "incidents", "features", "branches"]
     body = client().get("/runs").text
@@ -272,6 +279,39 @@ def test_runs_page_lists_runs_with_links_and_filters_by_job():
 def test_runs_page_says_when_dagster_is_down():
     body = client(FakeRead(fail={"list_runs"})).get("/runs").text
     assert "Dagster did not answer." in body and "list_runs unreachable" in body
+
+
+def test_the_home_page_loads_the_recent_runs_panel():
+    assert 'hx-get="/panels/recent-runs"' in client().get("/").text
+
+
+def test_recent_runs_chart_the_environments_pipeline_runs_and_mark_the_failed_one():
+    read = FakeRead()
+    body = client(read).get("/panels/recent-runs", params={"env": "dev"}).text
+    assert ("list_runs", 14, home.PIPELINE_JOB) in read.asked and read.envs[-1] == "dev"
+    assert "How long each run took" in body
+    assert f'href="/runs/{PUBLISHED}"' in body and f'href="/runs/{KEPT}"' in body
+    assert f"/runs/{FAILED}" not in body  # an evaluation run is not a pipeline run
+    assert "Pipeline run a1b2c3d4" in body and "state-failed" in body
+    assert "Show as a table" in body
+
+
+def test_recent_runs_say_when_the_environment_has_none():
+    body = client(FakeRead(runs=[])).get("/panels/recent-runs", params={"env": "dev"}).text
+    assert "No pipeline run of" in body and ">dev<" in body
+    assert "How long each run took" not in body
+
+
+def test_recent_runs_with_one_run_say_what_it_did():
+    body = client(FakeRead(runs=[RUNS[1]])).get("/panels/recent-runs").text
+    assert "One pipeline run of" in body and f'href="/runs/{KEPT}"' in body and "Failed" in body
+    assert "How long each run took" not in body
+
+
+def test_recent_runs_say_when_dagster_is_down():
+    response = client(FakeRead(fail={"list_runs"})).get("/panels/recent-runs")
+    assert response.status_code == 200  # the other home panels still load
+    assert "Dagster did not answer." in response.text and "list_runs unreachable" in response.text
 
 
 def test_a_failed_run_page_shows_errors_checks_steps_tables_and_branch():
