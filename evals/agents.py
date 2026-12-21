@@ -25,10 +25,13 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from evals.diagnosis import ALL_DATASETS, ROOT_CAUSES, RUN_OUTCOMES, Diagnosis, extract_json
+from evals.diagnosis import ROOT_CAUSES, RUN_OUTCOMES, Diagnosis, extract_json
+from platform_mcp import diagnosis as rules
 
 DEFAULT_MCP_URL = "http://localhost:8765/mcp"
 MCP_SERVER_NAME = "novalake"
+# Module 12: the platform's own diagnosis is the answer the evaluations measure, so the agent never sees it.
+HIDDEN_TOOLS = ("diagnose_run", "list_incidents")
 AGENT_TIMEOUT_SECONDS = 900
 
 PROMPT = """\
@@ -184,77 +187,26 @@ async def _call(client: Any, tool: str, arguments: Dict[str, Any]) -> Dict[str, 
     return content.get("result", content)
 
 
-def _check_id(check: Dict[str, Any]) -> str:
-    return f"{check['asset']}:{check['check']}"
-
-
-def _entity(asset: str) -> str:
-    return asset.split("/")[-1]
-
-
 async def baseline_diagnosis(client: Any, run_id: str) -> Diagnosis:
+    """The platform's diagnosis rules (``platform_mcp/diagnosis.py``) over what the MCP tools return. It never
+    calls ``diagnose_run``: the harness measures diagnosis from evidence, so the baseline gathers it as an agent
+    would."""
     status = await _call(client, "get_run_status", {"run_id": run_id})
-    failed: List[Dict[str, Any]] = status.get("failed_checks", [])
-    warnings: List[Dict[str, Any]] = status.get("warning_checks", [])
-    named = [_check_id(check) for check in failed + warnings]
-    outcome = "failed" if status.get("status") == "FAILURE" else ("succeeded_with_warnings" if warnings else "succeeded")
-    diagnosis = Diagnosis(run_outcome=outcome, failed_checks=named)
-
-    if failed:
-        first = failed[0]
-        layer, entity = first["asset"].split("/")
-        if first["check"] == "not_empty" and layer == "bronze":
-            diagnosis.root_cause = "empty_source_file"
-        elif first["check"] in ("has_contract_columns", "matches_contract_schema"):
-            diagnosis.root_cause = "missing_columns"
-        else:
-            diagnosis.root_cause = "invalid_values"
-        diagnosis.dataset = entity
-        diagnosis.evidence.append(f"{_check_id(first)} failed: {json.dumps(first.get('metadata', {}))[:300]}")
-    elif status.get("step_failures"):
-        failure = status["step_failures"][0]
-        diagnosis.dataset = failure["step"].split("_", 1)[-1]
-        logged = [log["message"] for log in status.get("error_logs", []) if log.get("step") == failure["step"]]
-        text = "\n".join([failure["error"], *logged])
-        not_found = "FileNotFoundError" in text or "not found" in text.lower()
-        diagnosis.root_cause = "missing_source_file" if not_found else "none"
-        diagnosis.evidence.append(f"step {failure['step']} failed: {(logged or [failure['error']])[0][:300]}")
-    elif warnings:
-        connector = [check for check in warnings if check["check"] == "cdc_connector_running"]
-        wal = [check for check in warnings if check["check"] == "replication_slot_wal_in_range"]
-        quarantine = [check for check in warnings if check["asset"].startswith("quarantine/")]
-        bronze = [check for check in warnings if check["check"] == "no_unexpected_columns"]
-        if connector:
-            # Every Bronze table loaded through CDC warns: the source feed as a whole, not one entity.
-            diagnosis.root_cause = "cdc_connector_down"
-            diagnosis.dataset = ALL_DATASETS
-            diagnosis.evidence.append(f"{_check_id(connector[0])}: {json.dumps(connector[0].get('metadata', {}))[:300]}")
-        elif wal:
-            # Postgres keeps WAL for the change feed as a whole: every CDC-loaded Bronze table warns.
-            diagnosis.root_cause = "wal_retained"
-            diagnosis.dataset = ALL_DATASETS
-            diagnosis.evidence.append(f"{_check_id(wal[0])}: {json.dumps(wal[0].get('metadata', {}))[:300]}")
-        elif bronze:
-            diagnosis.root_cause = "unexpected_columns"
-            diagnosis.dataset = _entity(bronze[0]["asset"])
-        elif quarantine:
-            branch = status.get("nessie_branch", "main")
-            worst = None
-            for check in quarantine:
-                rejections = await _call(client, "get_rejections", {"entity": _entity(check["asset"]), "ref": branch})
-                if worst is None or rejections.get("rejected_rows", 0) > worst.get("rejected_rows", 0):
-                    worst = rejections
-            reasons = list((worst or {}).get("rejections_by_reason", {}))
-            diagnosis.dataset = (worst or {}).get("entity", "")
-            # A missing reference also breaks sums across rows (order_subtotal_mismatch), so any unknown_<entity>
-            # rule points at the cause, whichever reason is the most frequent.
-            unknown = any(reason.startswith("unknown_") for reason in reasons)
-            diagnosis.root_cause = "broken_references" if unknown else "invalid_values"
-            diagnosis.evidence.append(f"quarantine reasons: {reasons}")
-    else:
-        diagnosis.root_cause = "none"
-    diagnosis.summary = f"{diagnosis.root_cause} in {diagnosis.dataset or 'no dataset'} (rule-based baseline)."
-    return diagnosis
+    branch = status.get("nessie_branch", "main")
+    rejections = {
+        entity: await _call(client, "get_rejections", {"entity": entity, "ref": branch})
+        for entity in rules.rejections_needed(status)
+    }
+    found = rules.diagnose(status, rejections)
+    return Diagnosis(
+        run_outcome=found["run_outcome"],
+        root_cause=found["cause"],
+        dataset=found["dataset"],
+        failed_checks=found["checks"],
+        summary=f"{found['summary']} (rule-based baseline)",
+        evidence=found["evidence"],
+        recommended_action=found["recommended_action"],
+    )
 
 
 class BaselineAgent:
@@ -318,6 +270,8 @@ class ClaudeCodeAgent:
             "",  # no built-in tools: no shell, no file reads, no web
             "--allowedTools",
             f"mcp__{MCP_SERVER_NAME}",
+            "--disallowedTools",
+            ",".join(f"mcp__{MCP_SERVER_NAME}__{tool}" for tool in HIDDEN_TOOLS),
             "--no-session-persistence",
         ]
         if self.model:

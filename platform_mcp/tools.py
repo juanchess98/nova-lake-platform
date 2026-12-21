@@ -27,12 +27,13 @@ from core.environments import resolve as resolve_environment
 from core.governance import change_policy
 from core.pipeline import JOBS, tables
 from core.semantic import CubeClient
-from platform_mcp import docs, health, sources
+from platform_mcp import compare, diagnosis, docs, health, sources
 from platform_mcp.clients import PARTITION_TAG, RAW_NAMESPACE, DagsterClient, MarquezClient
 from platform_mcp.readonly_sql import QueryResult, run_query
 
 RAW_DIR_TAG = "novalake/raw_dir"
 PIPELINE_JOB = "novalake_pipeline"
+BACKUP_JOB = "novalake_backup"  # platform_ops.backup.BACKUP_JOB, in the host's novalake_ops location
 EVAL_JOB_NAME = "novalake_eval"
 WORKSPACE_TAG = "novalake/workspace"
 AGENT_BRANCH_PREFIX = "agent/"
@@ -47,6 +48,8 @@ HISTORY_LIMIT = 60
 HISTORY_SCAN = 200
 # The assets a run materializes only when it merged into its environment (before environments: catalog/main).
 PUBLISH_ASSETS = ("catalog/publish", "catalog/main")
+# list_incidents (Module 12): how many of an environment's newest pipeline runs it groups into incidents.
+INCIDENT_RUN_SCAN = 30
 SOURCE_SAMPLE_ROWS = 3
 REJECTION_SAMPLES = 5
 # query_metric (Module 10): Cube's time granularities and filter operators, and the largest answer it returns.
@@ -99,6 +102,28 @@ def _number(value: Any) -> Any:
     return int(number) if number.is_integer() and "." not in value else number
 
 
+def downstream_tables(dataset: str) -> List[str]:
+    """The tables built from an entity's Bronze table, from the pipeline registry ("all": every table built from
+    a source)."""
+    if not dataset:
+        return []
+    reached = {f"bronze.{name}" for name in ([dataset] if dataset != diagnosis.ALL_DATASETS else _entity_names())}
+    changed = True
+    while changed:
+        changed = False
+        for job in JOBS:
+            if reached.intersection(job.reads):
+                for table in job.writes:
+                    if table.key not in reached:
+                        reached.add(table.key)
+                        changed = True
+    return sorted(key for key in reached if not key.startswith("bronze."))
+
+
+def _entity_names() -> List[str]:
+    return list(load_contract().entities)
+
+
 def _run_environment(run: Dict[str, Any]) -> str:
     """A run's environment: its partition (ADR-024). Runs from before environments ran on main. A console action
     (job novalake_ops) runs on no environment's data: it reports the platform."""
@@ -130,6 +155,7 @@ class PlatformTools:
         contract: Optional[Contract] = None,
         cdc_probe: Optional[cdc.CdcProbe] = None,
         cube: Optional[CubeClient] = None,
+        connect_refs: Optional[Callable[[Dict[str, str]], Any]] = None,
     ) -> None:
         self.dagster = dagster or DagsterClient()
         self.marquez = marquez or MarquezClient()
@@ -138,6 +164,7 @@ class PlatformTools:
         self.contract = contract or load_contract()
         self.cdc = cdc_probe or cdc.CdcProbe()
         self.cube = cube or CubeClient(timeout_seconds=120)
+        self._connect_refs = connect_refs
 
     # --- What should exist -------------------------------------------------------------------
 
@@ -395,6 +422,14 @@ class PlatformTools:
             slot = self.cdc.slot() or {"slot": cdc.SLOT_NAME, "exists": False}
         except Exception as error:  # noqa: BLE001
             slot = {"error": f"{type(error).__name__}: {error}"}
+        backup: Optional[Dict[str, Any]] = None
+        if environment.is_production:
+            try:
+                done = [run for run in self.dagster.runs(limit=10, job=BACKUP_JOB) if run["status"] == "SUCCESS"]
+                backup = {"time": done[0]["end_time"], "run_id": done[0]["run_id"],
+                          "verified": done[0].get("tags", {}).get("novalake/backup_verified") == "true"} if done else {}
+            except Exception as error:  # noqa: BLE001
+                backup = {"error": str(error)[:200]}
         return health.assess(health.Facts(
             environment=environment.name,
             production=environment.is_production,
@@ -408,6 +443,7 @@ class PlatformTools:
             connector=connector,
             slot=slot,
             errors=errors,
+            backup=backup,
         ))
 
     def _last_publish(self, environment: str) -> Optional[Dict[str, Any]]:
@@ -481,6 +517,109 @@ class PlatformTools:
                 {"asset": item["asset"], "metadata": _scalar_metadata(item["metadata"])}
                 for item in run["materializations"]
             ],
+        }
+
+    def diagnose_run(self, run_id: str) -> Dict[str, Any]:
+        """The cause of a run, from its evidence (Module 12): the platform's rules (``platform_mcp/diagnosis.py``,
+        the evaluations' baseline) over ``get_run_status`` and, when quarantine is the only evidence,
+        ``get_rejections``. With the tables downstream of the dataset where it started. A cause the rules do not
+        recognize is ``unknown`` (``known`` false), with the evidence: never a guess."""
+        status = self.get_run_status(run_id)
+        environment = resolve_environment(status["environment"]) if status["environment"] in self._environment_names() else None
+        ref = status["nessie_branch"] if status["nessie_branch_exists"] else (environment.nessie_branch if environment else DEFAULT_BRANCH)
+        rejections: Dict[str, Dict[str, Any]] = {}
+        for entity in diagnosis.rejections_needed(status):
+            try:
+                rejections[entity] = self.get_rejections(entity, ref)
+            except Exception as error:  # noqa: BLE001 - the diagnosis says what it could not read
+                rejections[entity] = {"entity": entity, "error": str(error)[:200]}
+        found = diagnosis.diagnose(status, rejections)
+        found["downstream"] = downstream_tables(found["dataset"])
+        found["end_time"] = status.get("end_time")
+        return found
+
+    def _environment_names(self) -> List[str]:
+        return [environment.name for environment in load_environments().environments]
+
+    def list_incidents(self, env: str = DEFAULT_BRANCH) -> Dict[str, Any]:
+        """An environment's incidents, newest first (Module 12). An incident opens with the first pipeline run
+        that did not publish and closes with the next successful one; failed runs in a row with the same cause are
+        one incident. Each has its cause (``diagnose_run``), the runs it spans, when it started and ended, and
+        whether it is still open. Derived from the newest pipeline runs, not stored."""
+        environment = resolve_environment(env)
+        runs = list(reversed(self._runs(INCIDENT_RUN_SCAN, PIPELINE_JOB, environment.name)))
+        diagnoses = {run["run_id"]: self.diagnose_run(run["run_id"])
+                     for run in runs if run["status"] in ("FAILURE", "CANCELED")}
+        found = diagnosis.incidents(runs, diagnoses)
+        for incident in found:
+            incident["downstream"] = downstream_tables(incident["dataset"])
+        return {"environment": environment.name, "runs_read": len(runs),
+                "open": [i for i in found if i["open"]], "closed": [i for i in found if not i["open"]]}
+
+    def _side(self, name: str) -> Dict[str, str]:
+        """A side of a comparison: an environment (its branch), a branch, ``<branch>@<hash>``, or ``<branch>~<n>``,
+        the branch n commits back (``main~1``: main before its latest publish)."""
+        name = name.strip()
+        if name in self._environment_names():
+            return {"name": name, "ref": resolve_environment(name).nessie_branch}
+        branch, tilde, back = name.partition("~")
+        if tilde:
+            if not back.isdigit():
+                raise ValueError(f"{name!r}: write <branch>~<number of commits back>, such as main~1")
+            history = self.nessie.history(branch, int(back) + 1)
+            if len(history) <= int(back):
+                raise ValueError(f"{branch} has only {len(history)} commits")
+            return {"name": name, "ref": f"{branch}@{history[int(back)]['hash']}", "commit_time": history[int(back)]["time"]}
+        return {"name": name, "ref": name}
+
+    def _consumed_offsets(self, ref: str) -> Dict[str, Optional[Dict[str, int]]]:
+        consumed: Dict[str, Optional[Dict[str, int]]] = {}
+        for entity in self.contract.entities:
+            try:
+                properties = self.cdc.properties("bronze", entity, ref)
+            except cdc.CdcError:
+                consumed[entity] = None
+                continue
+            offsets = cdc.decode_offsets(properties.get(cdc.OFFSETS_PROPERTY), cdc.topic(entity))
+            consumed[entity] = {str(p): o for p, o in offsets.items()} if offsets is not None else None
+        return consumed
+
+    def compare_data(self, table: str = "", base: str = DEFAULT_BRANCH, other: str = "dev") -> Dict[str, Any]:
+        """What changes in the data between two sides (Module 12): environments (main, dev), branches, a past
+        commit (``main@<hash>``, or ``main~1`` for main before its latest publish).
+
+        Without ``table``: every Gold data product and model table, each same or different, with its row counts.
+        With ``table`` (``gold.daily_revenue``): the columns added, removed, and retyped; the rows added, removed,
+        and changed, matched by the contract's key; how many rows changed per column; the totals of numeric
+        columns on both sides; and a sample of changed rows with old and new values. Technical columns (``_``) are
+        left out. ``feed`` says first whether the sides loaded different change events: then a difference can
+        come from new data, not from code."""
+        sides = {compare.BASE: self._side(base), compare.OTHER: self._side(other)}
+        if table:
+            identifier = _identifier(table)
+            layer, name = identifier.split(".")[1:]
+            targets = [(layer, name, self.contract.dataset(name).key)]
+        else:
+            targets = [*(("gold", d.name, d.key) for d in self.contract.data_products.values()),
+                       *(("model", d.name, d.key) for d in self.contract.model.values())]
+        from core.duck import connect_refs
+
+        connection = (self._connect_refs or connect_refs)({alias: side["ref"] for alias, side in sides.items()})
+        try:
+            tables = [compare.compare_table(connection, layer, name, key, compare.SAMPLE_ROWS if table else 0)
+                      for layer, name, key in targets]
+        finally:
+            connection.close()
+        feed = compare.feed_difference(self._consumed_offsets(sides[compare.BASE]["ref"]),
+                                       self._consumed_offsets(sides[compare.OTHER]["ref"]))
+        return {
+            "base": sides[compare.BASE],
+            "other": sides[compare.OTHER],
+            "feed": {"same": not feed, "entities": feed,
+                     "note": "" if not feed else "The sides loaded different change events: a difference may come "
+                                                 "from new data, not from code."},
+            "tables": tables,
+            "different": [t["table"] for t in tables if not t["same"]],
         }
 
     def get_table_history(self, table: str, env: str = DEFAULT_BRANCH, limit: int = 30) -> Dict[str, Any]:

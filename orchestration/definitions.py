@@ -21,6 +21,7 @@ from dagster import (
 )
 
 from core.environments import PRODUCTION_SCHEDULE_NAME, Environment, load_environments
+from orchestration.alerts import build_sensor
 from orchestration.assets import (
     KIND_TAG,
     PIPELINE_KIND,
@@ -92,6 +93,7 @@ defs = Definitions(
     assets=[*raw_source_specs(), *job_assets(), publish_environment, semantic_reconciliation],
     jobs=[novalake_pipeline, novalake_eval],
     schedules=environment_schedules(),
+    sensors=[build_sensor()],  # Module 12: alerts on main's health
     resources={"pipes_subprocess_client": PipesSubprocessClient()},
     # Each step is one Spark application; cap parallel applications to what the local cluster can run.
     executor=multiprocess_executor.configured(

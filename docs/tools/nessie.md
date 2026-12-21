@@ -13,6 +13,7 @@ Project Nessie is the Iceberg catalog, served as Iceberg REST, with branches lik
 
 ## Common tasks
 
+- Read the data as it was: `main@<hash>` is a ref like any branch (DuckDB, `compare_data`); `main~1` in `compare_data` and the console's Compare page is main one commit back, before its latest publish.
 - List branches: `.\scripts\run_job.ps1 branches`, or the console's Branches page.
 - See what a kept run branch changed: `python -m core.catalog diff run-<id>` in a container, or the branch's tables in the console.
 - Query a run branch to diagnose a failure: `.\scripts\duck_query.ps1 -Query "SELECT ..." -Ref run-<id>`.

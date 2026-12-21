@@ -60,6 +60,7 @@
     {%- if row.kind != "agent" %}
     <a href="{{ row.show_url }}">Show this {{ "feature" if row.kind == "feature" else "environment" }}</a>
     <a href="/actions/run_pipeline?env={{ row.name | urlencode }}">Run the pipeline</a>
+    {%- if row.name != "main" %}<a href="/compare?base=main&other={{ row.name | urlencode }}">What changes in the data</a>{% endif %}
     {%- if row.promotion and row.promotion.ready %}<a href="/actions/open_promotion?source={{ row.name | urlencode }}">Open the promotion</a>{% endif %}
     {%- if row.promotion and row.promotion.pulls_url %}<a href="{{ row.promotion.pulls_url }}">Its pull requests{{ external() }}</a>{% endif %}
     {%- if row.kind == "feature" %}<a class="link-danger" href="/actions/delete_feature?name={{ row.name | urlencode }}">Delete</a>{% endif %}

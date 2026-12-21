@@ -16,6 +16,10 @@
     {%- if action.irreversible %}
     <p class="action-irreversible">{{ state("failed", "Cannot be undone") }} <span>Deleted data is not recoverable.</span></p>
     {%- endif %}
+    {%- if data_change %}
+    <p class="action-data">{{ data_change.summary }}{% if not data_change.feed_same %} The two sides loaded different change events, so part of it may be new data.{% endif %}
+      {% if data_change.href %}<a href="{{ data_change.href }}">What changes in the data</a>{% endif %}</p>
+    {%- endif %}
     <p class="panel-note">The action runs in Dagster as a <span class="id">novalake_ops</span> run, which records who asked, what, and the result. The console changes nothing itself.</p>
   </section>
 

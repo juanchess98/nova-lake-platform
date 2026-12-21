@@ -43,7 +43,7 @@ GOLD_JOBS=(
 )
 
 usage() {
-  echo "Usage: ./scripts/run_job.sh {build|up|down|reset|test|pipeline [environment]|simulate|branches|bronze|silver|gold|all}"
+  echo "Usage: ./scripts/run_job.sh {build|up|down|reset|test|pipeline [environment]|simulate|branches|bronze|silver|gold|all|backup|verify-backup [name]|restore-backup [name] --yes|list-backups}"
 }
 
 # Module 11 (ADR-024): the environment a pipeline run refreshes (main, uat, dev, or feature/<name>).
@@ -101,6 +101,21 @@ case "$1" in
     # into the environment only if every blocking check passed. The partition is the environment.
     run_compose exec dagster-webserver dagster job execute -m orchestration.definitions -j novalake_pipeline \
       --tags "{\"dagster/partition\":\"${ENVIRONMENT}\"}"
+    ;;
+  backup)
+    # Module 12 (ADR-025): dump Postgres, then copy the object store, to NOVALAKE_BACKUP_DIR (~/novalake-backups).
+    "${PYTHON:-python3}" -m platform_ops.backup create
+    ;;
+  verify-backup)
+    # Restores into temporary containers and compares row counts with the manifest; the platform is untouched.
+    "${PYTHON:-python3}" -m platform_ops.backup verify "${2:-}"
+    ;;
+  restore-backup)
+    # Destructive: replaces the Postgres, MinIO, and Kafka volumes. Needs --yes: run_job.sh restore-backup <name> --yes
+    "${PYTHON:-python3}" -m platform_ops.backup restore "${2:-latest}" ${3:-}
+    ;;
+  list-backups)
+    "${PYTHON:-python3}" -m platform_ops.backup list
     ;;
   simulate)
     # Module 8: apply simulated activity to the operational Postgres; the next pipeline run merges it.

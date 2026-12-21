@@ -26,6 +26,7 @@
 <p class="lede">
   {{ run.detail }}
   <a href="/runs/{{ run.run_id }}">Open the run</a>
+  {%- if not run.running and not run.published %}<a href="/incidents">The incident</a>{% endif %}
   <a href="{{ run.dagster_url }}">In Dagster{{ external() }}</a>
 </p>
 {%- if run.problems %}

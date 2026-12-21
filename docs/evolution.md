@@ -4,7 +4,7 @@ This document tells the story of the platform: what it looks like today, how it 
 
 It is a living document. Every module updates it (see "Keeping This Document Current").
 
-## Current Platform (Module 11)
+## Current Platform (Module 12)
 
 ### Components
 
@@ -19,7 +19,8 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 | Specification | Semantic model (`semantic/model`) | Governed measures (description, owner, version), joins from the contract relationships, and flat views for BI | 10 |
 | Specification | Environments (`governance/environments.yaml`) | `main`, `uat`, `dev`, and features: each a git branch (code, in its own worktree) paired with a Nessie branch (data), a lineage namespace, and a promotion order | 11 |
 | Orchestration | Dagster | Asset graph, checks, run history, freshness, schedules; every asset and check partitioned by environment | 4 (environments in 11) |
-| Orchestration | `novalake_ops` code location (host) | Carries out the console's confirmed actions with git, `gh`, Nessie, Dagster, and Kafka Connect: features and their worktrees, pipeline runs, promotion pull requests; each recorded as a run | 11 |
+| Orchestration | `novalake_ops` code location (host) | Carries out the console's confirmed actions with git, `gh`, Nessie, Dagster, and Kafka Connect: features and their worktrees, pipeline runs, promotion pull requests; each recorded as a run. Runs the daily backup (`novalake_backup`): dumps, copies, verifies in temporary containers, keeps seven | 11 (backups in 12) |
+| Operations | Health, incidents, and alerts | `get_environment_health` judges each environment by the contract's freshness; `diagnose_run` and `list_incidents` explain failed runs with the evaluations' rules; the sensor `novalake_alerts` reports each problem of `main` once, to a webhook if one is set | 12 |
 | Compute | Spark 3.5 | Batch transformations, including the dimensional model (`novalake.model`: facts and dimensions); the only writer | 1 (model in 10) |
 | Compute | DuckDB | Interactive, read-only queries on any branch | 5 |
 | Table format | Apache Iceberg | ACID tables, snapshots, schema evolution | 1 |
@@ -32,7 +33,7 @@ Source: `docs/diagrams/src/platform.d2` (D2). Regenerate with `.\scripts\render_
 | BI | Apache Superset | Three reference dashboards on Cube's views, kept in `bi/dashboards` and imported at every start | 10 |
 | Access for people | Gateway (Caddy) | One name per web interface under `novalake.localhost` (Dagster, Marquez, Superset, MinIO, Nessie, Spark, JupyterLab), on the host loopback | 11 |
 | Access for people | NovaLake Console | Pages over the MCP read tier, on the environment chosen in the top bar: home, catalog and a page per data asset with its history and lineage graph, runs with a timeline, features, branches, ingestion, SQL, measures with a query form and chart, governance, and a wiki of the environment's documentation; each links into the tool that owns the detail, and into the editor at the line that defines it. Six confirmed actions run as `novalake_ops` runs | 11 |
-| Agent access | NovaLake MCP server | Twenty-one read-only tools over the contract, environments, runs and table history, checks, lineage, branches, quarantine, DuckDB, the CDC feed, the change policy, where a detail is defined (`locate_source`), the governed measures (`list_metrics`, `query_metric`), and the documentation (`list_docs`, `read_doc`, `search_docs`) | 7 (CDC in 8, policy with ADR-021, measures in 10, environments, sources, history, and documentation in 11) |
+| Agent access | NovaLake MCP server | Twenty-five read-only tools over the contract, environments, runs and table history, checks, lineage, branches, quarantine, DuckDB, the CDC feed, the change policy, where a detail is defined (`locate_source`), the governed measures (`list_metrics`, `query_metric`), and the documentation (`list_docs`, `read_doc`, `search_docs`) | 7 (CDC in 8, policy with ADR-021, measures in 10, environments, sources, history, and documentation in 11) |
 | Agent access | Branch-write MCP server (`novalake_write`) and agent workspaces | Agents change code in their own git worktree on `agent/<id>`; tools run its tests, validate it with a pipeline run that never publishes, and commit a validated proposal | 9 |
 | Agent access | Agent evaluations (`evals/`) | Scored diagnoses of injected faults (raw files or the live CDC feed), code fixes of injected bugs, data product builds from the contract, escalations, and business questions answered with governed measures | 7 (fixes and builds in 9, questions in 10) |
 | Engineering | pytest, ruff, GitHub Actions, `CLAUDE.md` | Self-verification for humans and coding agents | 3.5 |
@@ -68,10 +69,11 @@ flowchart LR
 10. People read the measures in Superset dashboards, and agents answer business questions with `query_metric`: both through Cube, both from `main`, so they see the same numbers.
 11. People follow all of it in the console at http://novalake.localhost, on the environment they choose: the run and whether it published, the failed check and its rejected rows on the run's branch, the CDC feed, and the measures. Each page reads through the same tools agents use and links into the tool that owns the detail.
 12. A change reaches production through environments: a person creates a feature from `dev`, changes its code in the feature's worktree, runs it on the feature's own data, and opens a promotion pull request into `dev`, then `uat`, then `main`. Each action is a confirmed `novalake_ops` run. Each environment rebuilds its data with its own run after the merge, and a promotion opens only when the source's latest run passed at the promoted commit.
+13. Between runs the platform watches itself: the production refresh runs at 06:00 UTC without a person, `novalake_alerts` reads `main`'s health every five minutes and reports a run that did not publish, stale data, or a stopped feed once, and `novalake_backup` backs up and verifies the data at 08:00 UTC.
 
 ## Evolution at a Glance
 
-![The platform growing from Module 1 to Module 11. Green components arrived in the module shown.](diagrams/evolution.gif)
+![The platform growing from Module 1 to Module 12. Green components arrived in the module shown.](diagrams/evolution.gif)
 
 | Module | Question it answered | Added | Value | What it made possible |
 | --- | --- | --- | --- | --- |
@@ -87,6 +89,7 @@ flowchart LR
 | 9. Agent Builder & Operator | Can an agent change the platform safely: fix a failure, build a data product? | Agent workspaces (git worktrees), the branch-write MCP server, workspace runs that never publish, validated proposals, code-fix and product build evaluations | Agents go from diagnosis to a validated change; every proposal names the run that validated it; humans still merge | Agent-built products on the streaming feed (Module 13); measuring agents on changes, not only answers |
 | 10. Semantic Layer and BI | Do people and agents get the same number for the same business question? | Dimensional model (`novalake.model`), Cube with governed measures, reconciliation with Gold, Superset dashboards, `list_metrics` and `query_metric`, business question evaluations | Measures defined once, versioned, and owned; dashboards and agents read the same numbers, and those numbers match Gold after every publish | New questions answered by combining existing measures and dimensions, without a new job |
 | 11. Platform Gateway and Console | Can people find and follow what spans the platform's services, the way agents do through MCP, and take a change from a feature to production in one place? | Caddy gateway with one name per tool, the NovaLake Console (Starlette, Jinja2, htmx) over the MCP read tier, a design system with charts and a dark theme; environments (`dev`, `uat`, `main`) and features pairing git and Nessie branches; six confirmed actions run by the `novalake_ops` code location; editor links and a SQL page | No ports to remember; from the home page to a failed check, its run, its lineage, its rejected rows, and the line that builds it in a few clicks; a change runs on its own data in each environment before production, and every action is a recorded run | Pages for new capabilities (streaming lag, agent proposals) that reuse the read tier and the design system; agent workspaces promoted like any feature |
+| 12. Reliable Operations | Can the platform run without a person, and say when it cannot be trusted? | Health judged by the contract, the schedule on by default, restart policies, a WAL heartbeat and limit, topic ids in Bronze, `diagnose_run` and incidents, alerts, `compare_data`, verified backups | The data refreshes on its own; old data, a failed run, or a stopped feed is said once, with its cause; a change's effect on the data is visible before promotion; the data can be recovered | Near-real-time products (Module 13) on a platform that already runs unattended |
 
 ## The Story, Module by Module
 
@@ -214,35 +217,49 @@ flowchart LR
 - **Phase 6.5, framework and documentation (ADR-024):** the item types `environments` (L4), `console_actions` (L4), and `platform_operations` (L2), and the change types `environment_change` and `new_console_action` (L4) in the operating framework; `CLAUDE.md` describes environments, features, and promotion; the module document, this page, and the diagrams show the environments, the `novalake_ops` location, and the actions. Value: who decides a new environment or a new action is written down and enforced by tests, like every other change.
 - **Phase 7, the platform wiki (ADR-023 amendment):** the console shows `README.md` and `docs/` as a wiki, read from the chosen environment's tree, with a page tree, a table of contents, search, and Edit and History links; agents read the same pages with `list_docs`, `read_doc`, and `search_docs`. One guide per tool in `docs/tools/` says what it is here, how to reach it, the common tasks, the good practices (each linked to the rule it summarizes), and the problems seen on this platform, with the service's health. Why no wiki engine: the pages are the repository's own files, so they are versioned and promoted with the code, and tests check that every tool has a guide and every reference resolves. Value: people and agents learn how each tool is used here, and its practices, where they work, from documentation that cannot drift from the repository.
 
+### Module 12: Reliable Operations
+
+![Module 12: Reliable Operations: the platform after this module, with the components it extended in green](diagrams/evolution/m12.svg)
+
+- **Problem:** the platform ran only when someone ran it. The home page said "main is up to date" over data 11 days old, the production schedule was stopped, the replication slot kept WAL while `ops` was quiet (375 MB in the spike), and a restore with new Kafka topics lost 64 orders while every check passed. A failed run said which check failed, not why, and nothing showed what a change did to the data.
+- **Added:** `get_environment_health`, which judges freshness by the contract; the production schedule on by default and restart policies; a heartbeat the slot can confirm, a 2 GB WAL limit with its check and evaluation scenario, and Bronze's Kafka topic ids; `diagnose_run` and `list_incidents`, which run the evaluations' baseline rules as platform code, with an Incidents page; the `novalake_alerts` sensor; `compare_data` and a Compare page; and backups verified in temporary containers, daily.
+- **Why these tools:** none is new. Health and incidents reuse Dagster, the contract, and the evaluations' rules, so the console, the alerts, and agents share one answer; comparison is DuckDB attaching two refs; backups use `pg_dump`, `tar`, and Docker; alerts are a Dagster sensor and an optional webhook. The spike (ADR-025) replaced the planned WAL fix, which did not work, with the heartbeat, and found the silent loss the topic id now prevents.
+- **Value:** the data refreshes on its own and says when it is old against its contract. A failure names its cause and what to do, once; a promotion shows what it does to the data; and the data can be recovered from a backup checked to hold the same rows.
+- **Made possible:** near-real-time products (Module 13) on a platform that already runs unattended, and an agent asked to fix an incident from the cause the platform gives.
+
 ## Capability Growth
 
-| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Object storage | | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST | REST | REST | REST | REST | REST |
-| Rejected rows kept with reasons | | | | yes | yes | yes | yes | yes | yes | yes | yes | yes |
-| Automated tests and CI | | | | yes | yes | yes | yes + contract versions | yes + agent evaluations | yes + feed faults | yes + fix and build evaluations | yes + business questions | yes + business questions |
-| Orchestrated asset graph and run history | | | | | yes | yes | yes | yes + job errors | yes + ingestion metadata | yes + workspace runs | yes + reconciliation | yes + reconciliation |
-| Blocking quality checks | | | | | yes | yes | yes + schema | yes + schema | yes + schema | yes + schema | yes + schema | yes + schema |
-| Validated publication (WAP) | | | | | | yes | yes | yes | yes + offsets | yes + offsets | yes + offsets | yes + offsets |
-| Second query engine | | | | | | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB |
-| Enforced, versioned contract | | | | | | | yes | yes | yes | yes | yes | yes |
-| Ownership and freshness | | | | | | | yes | yes | yes | yes | yes | yes |
-| Open lineage | | | | | | | yes | yes | yes | yes | yes | yes |
-| Agent tools (read tier) | | | | | | | | yes | yes + ingestion | yes + ingestion | yes + governed measures | yes + environments, sources, history |
-| Measured agent diagnoses | | | | | | | | yes | yes | yes | yes | yes |
-| Change data capture, incremental Bronze and Silver | | | | | | | | | yes | yes | yes | yes |
-| Agent tools (branch-write tier), validated proposals | | | | | | | | | | yes | yes | yes |
-| Measured agent code fixes and data product builds | | | | | | | | | | yes | yes | yes |
-| Dimensional model (facts and dimensions) | | | | | | | | | | | yes | yes |
-| Governed measures, reconciled with Gold | | | | | | | | | | | yes | yes |
-| Reference BI dashboards | | | | | | | | | | | yes | yes |
-| Measured agent answers to business questions | | | | | | | | | | | yes | yes |
-| One address for every tool (gateway) | | | | | | | | | | | | yes |
-| Console for people over the read tier | | | | | | | | | | | | yes + charts |
-| Environments and features, each with its own code and data | | | | | | | | | | | | yes |
-| Confirmed actions recorded as runs (operate tier) | | | | | | | | | | | | yes |
+| Capability | 1 | 2 | 3 | 3.5 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| End-to-end medallion pipeline | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Object storage | | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Dedicated, versioned catalog | | | yes | persistent | persistent | REST | REST | REST | REST | REST | REST | REST | REST |
+| Rejected rows kept with reasons | | | | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Automated tests and CI | | | | yes | yes | yes | yes + contract versions | yes + agent evaluations | yes + feed faults | yes + fix and build evaluations | yes + business questions | yes + business questions | yes + business questions |
+| Orchestrated asset graph and run history | | | | | yes | yes | yes | yes + job errors | yes + ingestion metadata | yes + workspace runs | yes + reconciliation | yes + reconciliation | yes + reconciliation |
+| Blocking quality checks | | | | | yes | yes | yes + schema | yes + schema | yes + schema | yes + schema | yes + schema | yes + schema | yes + schema |
+| Validated publication (WAP) | | | | | | yes | yes | yes | yes + offsets | yes + offsets | yes + offsets | yes + offsets | yes + offsets |
+| Second query engine | | | | | | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB | DuckDB |
+| Enforced, versioned contract | | | | | | | yes | yes | yes | yes | yes | yes | yes |
+| Ownership and freshness | | | | | | | yes | yes | yes | yes | yes | yes | yes |
+| Open lineage | | | | | | | yes | yes | yes | yes | yes | yes | yes |
+| Agent tools (read tier) | | | | | | | | yes | yes + ingestion | yes + ingestion | yes + governed measures | yes + environments, sources, history | yes + health, diagnosis, comparison |
+| Measured agent diagnoses | | | | | | | | yes | yes | yes | yes | yes | yes |
+| Change data capture, incremental Bronze and Silver | | | | | | | | | yes | yes | yes | yes | yes |
+| Agent tools (branch-write tier), validated proposals | | | | | | | | | | yes | yes | yes | yes |
+| Measured agent code fixes and data product builds | | | | | | | | | | yes | yes | yes | yes |
+| Dimensional model (facts and dimensions) | | | | | | | | | | | yes | yes | yes |
+| Governed measures, reconciled with Gold | | | | | | | | | | | yes | yes | yes |
+| Reference BI dashboards | | | | | | | | | | | yes | yes | yes |
+| Measured agent answers to business questions | | | | | | | | | | | yes | yes | yes |
+| One address for every tool (gateway) | | | | | | | | | | | | yes | yes |
+| Console for people over the read tier | | | | | | | | | | | | yes + charts | yes + charts |
+| Environments and features, each with its own code and data | | | | | | | | | | | | yes | yes |
+| Confirmed actions recorded as runs (operate tier) | | | | | | | | | | | | yes | yes |
+| Health judged by the contract, a refresh without a person | | | | | | | | | | | | | yes |
+| Incidents with their cause, and alerts | | | | | | | | | | | | | yes |
+| Data comparison between environments and moments | | | | | | | | | | | | | yes |
+| Verified backups | | | | | | | | | | | | | yes |
 
 ## Principles Behind Every Addition
 
@@ -255,8 +272,8 @@ flowchart LR
 
 | Module | Builds on | Adds |
 | --- | --- | --- |
-| 12. Reliable operations | Orchestration (4), contract (6), CDC feed (8), console (11) | Freshness judged by the contract, a refresh that runs on its own, alerts, and tested backups |
-| 13. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9), semantic layer (10), console (11) | Near-real-time Gold products and measures, which agents can build and validate like batch ones, with their lag on the console |
+| 13. Streaming analytics (optional) | CDC feed (8), agent workspaces and build evaluations (9), semantic layer (10), console (11), reliable operations (12) | Near-real-time Gold products and measures, which agents can build and validate like batch ones, with their lag on the console |
+| Candidate: customer and product history | Dimensional model (10), contract (6) | A slowly changing dimension (type 2), so a sale reports the segment its customer had then |
 | Later: new products end to end | Branch-write tier (9) | Products new to the platform validated in a workspace: today a workspace run executes only the products the project declares (ADR-020) |
 
 ## Keeping This Document Current

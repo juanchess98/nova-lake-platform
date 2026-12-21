@@ -9,8 +9,9 @@ import pytest
 from core.config import RAW_DATA_DIR
 from core.contracts import load_contract
 from evals.agents import ClaudeCodeAgent, baseline_diagnosis, build_prompt
-from evals.diagnosis import ALL_DATASETS, ROOT_CAUSES, Diagnosis, Expected, extract_json, load_scenarios, score
+from evals.diagnosis import ROOT_CAUSES, Diagnosis, Expected, extract_json, load_scenarios, score
 from evals.faults import Fault, feed_faults, prepare_raw_dir
+from platform_mcp.diagnosis import ALL_DATASETS
 
 
 def read(path):
@@ -148,7 +149,7 @@ def test_scenarios_reference_the_contract_and_registry():
     checks = {f"{t.layer}/{t.name}:{c.name}" for t in tables() for c in t.checks}
     scenarios = load_scenarios()
     assert len({s.id for s in scenarios}) == len(scenarios) >= 6
-    assert {s.expected.root_cause for s in scenarios} >= set(ROOT_CAUSES) - {"none"}
+    assert {s.expected.root_cause for s in scenarios} >= set(ROOT_CAUSES) - {"none", "unknown"}  # unknown: no fault is designed to be unrecognized
     for scenario in scenarios:
         assert scenario.expected.dataset in contract.entities or (scenario.source == "cdc" and scenario.expected.dataset == ALL_DATASETS)
         for fault in scenario.faults:

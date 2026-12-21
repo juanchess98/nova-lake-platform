@@ -1,6 +1,6 @@
-# Module 12 - Reliable Operations (Plan)
+# Module 12 - Reliable Operations
 
-Status: planned (2026-12-14), revised on 2026-12-18 with the measurements of the spike (phase 12.0) and two features: incidents that explain themselves, and data comparison. The spike is done and ADR-025 is accepted.
+Status: built (2026-12-21) in two deliveries; Definition of Done items 1, 2, 3, 4, and 7 finish after the merge of delivery 2 (see its status below). Planned 2026-12-14, revised on 2026-12-18 with the measurements of the spike (phase 12.0) and two features: incidents that explain themselves, and data comparison. The spike is done and ADR-025 is accepted.
 
 Modules 1 to 11 made each pipeline run trustworthy: the contract, blocking checks, write-audit-publish, environments. Nothing yet makes the platform trustworthy **between** runs. A review on 2026-12-14 found it stopped, and after starting it:
 
@@ -147,13 +147,13 @@ Two deliveries, each with its own pull request, so the fixes do not wait for the
 
 ### Delivery 2: the platform explains itself
 
-**Phase 12.4 - Incidents and alerts (feature 1).** `diagnose_run`, the incidents page, the sensors, and the optional webhook. Tests: every scenario of `evals/scenarios.yaml` gets its expected cause from the tool; an unknown failure is reported as unknown; repeated failures are one incident; one message per incident and one on recovery; a webhook that fails does not fail the sensor; the harness hides the tool.
+**Phase 12.4 - Incidents and alerts (feature 1).** Done (2026-12-21). On `main` the history has one incident, a publish that failed on a Nessie merge (HTTP 404): the rules call it unknown and show the error, where the baseline's old rule read "not found" as a missing source file. The backup alert arrives with phase 12.6. `diagnose_run`, the incidents page, the sensors, and the optional webhook. Tests: every scenario of `evals/scenarios.yaml` gets its expected cause from the tool; an unknown failure is reported as unknown; repeated failures are one incident; one message per incident and one on recovery; a webhook that fails does not fail the sensor; the harness hides the tool.
 
-**Phase 12.5 - Data comparison (feature 2).** `compare_data`, the page, and its entry points on features, tables, and promotions. Tests: added, removed, and changed rows; a changed column; equal tables; a table missing on one side; sides that processed different events.
+**Phase 12.5 - Data comparison (feature 2).** Done (2026-12-21). Every Gold and model table between `main` and `dev` compares in 1.1 seconds; against `run-9aa246f7` the page shows the 43 changed days of the spike, and both sides consumed the same events, so the difference is code. A past publish is `<branch>~<n>`, read from Nessie's history. `compare_data`, the page, and its entry points on features, tables, and promotions. Tests: added, removed, and changed rows; a changed column; equal tables; a table missing on one side; sides that processed different events.
 
-**Phase 12.6 - Backup and restore.** The commands, the daily job, retention, verification, and the backup's age in `get_environment_health`. Tests: the manifest, retention that never deletes the last verified backup, the refusal during a run, and a damaged backup that fails verification.
+**Phase 12.6 - Backup and restore.** Done (2026-12-21). A backup takes 9 seconds (248 MB) and its verification 26: 13 tables restored with the manifest's row counts. The daily job ran once from Dagster, and `get_environment_health` reads its age. The backup is a job of the host's location because the containers cannot see the backup folder. A restore was tested with fakes only: it replaces the platform's volumes, so a live test waits for the owner's go-ahead. The commands, the daily job, retention, verification, and the backup's age in `get_environment_health`. Tests: the manifest, retention that never deletes the last verified backup, the refusal during a run, and a damaged backup that fails verification.
 
-**Phase 12.7 - Framework and documentation.** The guides of Dagster, PostgreSQL, Kafka and Debezium, MinIO, MCP, evaluations, and the console; `CLAUDE.md`; the framework's item types; `docs/evolution.md`; the roadmap and the README; the diagrams. Then the Definition of Done.
+**Phase 12.7 - Framework and documentation.** Done (2026-12-21). The framework needed no new item or change type: the new files match existing patterns (`tests/test_governance.py`). The Module 12 diagram adds no node: D2 0.10.1 cannot expand Module 1's diagram with one more, so alerts, backups, and the new tools are labels of existing components. The guides of Dagster, PostgreSQL, Kafka and Debezium, MinIO, MCP, evaluations, and the console; `CLAUDE.md`; the framework's item types; `docs/evolution.md`; the roadmap and the README; the diagrams. Then the Definition of Done.
 
 ## Framework
 
@@ -197,3 +197,15 @@ No contract, schema, or measure changes.
 - **More memory from the start of Docker.** The running stack used about 3.6 GB of the 15.4 GB available when idle. `run_job down` remains the way to free it.
 - **Alerts that people ignore.** Mitigation: only production, only four events, once per incident.
 - **A backup that cannot be restored.** Mitigation: verification is part of the module, and an unverified backup is reported as such.
+
+### Status of the Definition of Done (2026-12-21)
+
+| Item | Status |
+| --- | --- |
+| 1. Docker restart | Restart policies are set on every long-running service, and `run_job up` started the `novalake_ops` server. A Docker restart is still to do after the merge. The missed refresh running once was measured in the spike |
+| 2. One answer on stale data | The home page and `get_environment_health` agree: `main` stale, published 11 days ago. The alert sensor loads from `main`'s worktree, so it can be checked only after the merge |
+| 3. Incidents and alerts | The incidents page diagnoses `main`'s only failure, a Nessie merge error, as unknown, with its evidence. A broken feature check and pausing the connector need pipeline runs after the merge |
+| 4. Comparison | Against `run-9aa246f7`, the comparison shows the 43 changed days of the spike, with both sides on the same events. A changed builder in a feature is still to do |
+| 5. WAL while `ops` is quiet | Done: 56 kB retained after more than an hour with the heartbeat (the limit of this item is 50 MB) |
+| 6. Backup and verification | Done: 9 s backup (248 MB), 26 s verification, 13 tables with the manifest's row counts. The daily job ran once from Dagster |
+| 7. Seven days unattended | Starts with the merge: the schedule is running and the first refresh is at 06:00 UTC |

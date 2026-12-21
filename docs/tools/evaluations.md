@@ -20,6 +20,7 @@ Each diagnosis, fix, or build scenario runs the pipeline in the `novalake_eval` 
 
 - Check a new scenario with the deterministic agent: `-Agent baseline` (diagnosis, questions) or `-Agent oracle` (fixes, builds).
 - Keep a scenario's workspace and branch to inspect them: `-Keep`.
+- The baseline agent calls the platform's diagnosis rules (`platform_mcp/diagnosis.py`), so a new scenario's cause is a rule there first. The Claude agent cannot call `diagnose_run` or `list_incidents`: they would give it the answer.
 
 ## Good practices
 

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import external, state %}
+{% block content %}
+<div class="ops">
+  <h1 class="page-title">Incidents</h1>
+  <p class="lede">
+    An incident opens with the first run of {{ env.name }} that did not publish and closes with its next successful
+    run. Failures in a row with the same cause are one incident. The cause comes from the platform's diagnosis rules,
+    the same ones the agent evaluations measure.
+  </p>
+
+  {%- if error %}
+  <div class="note note-failed" role="alert"><p><strong>Dagster did not answer.</strong> {{ error }}</p></div>
+  {%- elif not rows %}
+  <p class="empty">No incident in the last {{ runs_read }} pipeline runs of {{ env.name }}.</p>
+  {%- else %}
+  <ul class="incident-list">
+    {%- for incident in rows %}
+    <li class="incident {% if incident.open %}incident-open{% endif %}" id="{{ incident.id }}">
+      <div class="incident-head">
+        {%- if incident.open %}{{ state("failed", "Open") }}{% else %}{{ state("ok", "Closed") }}{% endif %}
+        <h2>{{ incident.summary }}</h2>
+      </div>
+      <p class="incident-facts">
+        Started {{ incident.started }} ago{% if incident.lasted %}, lasted {{ incident.lasted }}{% endif %}.
+        {{ incident.runs | length }} {{ "run" if incident.runs | length == 1 else "runs" }} did not publish.
+      </p>
+      <p class="incident-action"><strong>What to do:</strong> {{ incident.action }}</p>
+      {%- if incident.evidence %}
+      <ul class="errors" aria-label="Evidence">
+        {%- for line in incident.evidence %}<li><span class="error-line">{{ line }}</span></li>{%- endfor %}
+      </ul>
+      {%- endif %}
+      {%- if incident.downstream %}
+      <p class="panel-note">Blocks {{ incident.downstream | length }} {{ "table" if incident.downstream | length == 1 else "tables" }}:
+        {% for table in incident.downstream %}<a class="id" href="/datasets/{{ table }}">{{ table }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+      </p>
+      {%- endif %}
+      <p class="check-links">
+        <a href="/runs/{{ incident.runs[-1] }}">The latest run</a>
+        {%- for href, target in incident.sources %}<a href="{{ href }}">Where <span class="id">{{ target }}</span> is defined</a>{% endfor %}
+        <a href="{{ incident.guide[0] }}">The {{ incident.guide[1] }} guide</a>
+      </p>
+    </li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+</div>
+{% endblock %}

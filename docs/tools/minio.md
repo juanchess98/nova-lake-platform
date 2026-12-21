@@ -12,11 +12,13 @@ MinIO is the S3-compatible object storage of the lakehouse: the table files (dat
 
 ## Common tasks
 
+- Back up the bucket with the catalog: `run_job backup` copies the volume after dumping Postgres, so every file the catalog points to is in the copy ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
 - Look at a table's files: open its asset page in the console and follow the MinIO link.
 - Check the bucket exists after a first start: `minio-init` creates it; the console's home page shows MinIO's health.
 
 ## Good practices
 
+- Keep backups outside the project: `NOVALAKE_BACKUP_DIR` defaults to `~/novalake-backups`, because the project folder is synchronized and the backups hold customer emails ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
 - Never write or delete table files by hand: Iceberg tracks every file, and Spark jobs are the only writers ([`CLAUDE.md`](../../CLAUDE.md), conventions).
 - Keep credentials in `.env`, never in code or commits; the defaults of `.env.example` are local-only ([`CLAUDE.md`](../../CLAUDE.md), boundaries).
 - Ask before `run_job reset`: it deletes the MinIO volume with every table ([`CLAUDE.md`](../../CLAUDE.md), boundaries).
