@@ -76,6 +76,7 @@ def _bronze(entity: str) -> TableSpec:
             quality.has_columns(dataset.column_names),
             quality.no_unexpected_columns(dataset.column_names),
             quality.cdc_connector_running(),
+            quality.replication_slot_wal_in_range(),
         ),
     )
 

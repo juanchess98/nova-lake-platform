@@ -46,13 +46,18 @@ EVAL_JOB = "novalake_eval"
 EVAL_TAG = "novalake/eval"
 RAW_DIR_TAG = "novalake/raw_dir"
 SOURCE_TAG = "novalake/source"
+WAL_WARN_TAG = "novalake/wal_warn_bytes"
 RUN_TIMEOUT_SECONDS = 1800
 
 
 def run_tags(scenario: Scenario, token: str) -> Dict[str, str]:
     """Tags of a scenario's run: injected CSV files (raw_dir forces the CSV source), or the CDC feed."""
     if scenario.source == "cdc":
-        return {SOURCE_TAG: "cdc", EVAL_TAG: token}
+        tags = {SOURCE_TAG: "cdc", EVAL_TAG: token}
+        for fault in scenario.faults:
+            if fault.kind == "lower_wal_warning":
+                tags[WAL_WARN_TAG] = str(int(fault.params["bytes"]))
+        return tags
     raw_dir = (WORK_DIR / token / "raw").relative_to(PROJECT_ROOT).as_posix()
     return {RAW_DIR_TAG: raw_dir, SOURCE_TAG: "csv", EVAL_TAG: token}
 

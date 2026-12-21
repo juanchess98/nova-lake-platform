@@ -79,6 +79,12 @@ def test_retained_wal_past_half_the_limit_warns():
     assert kinds(health.assess(facts(slot=slot))) == ["wal_retained"]
 
 
+def test_a_slot_past_the_limit_fails():
+    slot = {"slot": cdc.SLOT_NAME, "active": False, "retained_wal_bytes": 0, "wal_status": "lost"}
+    result = health.assess(facts(slot=slot))
+    assert not result["trusted"] and kinds(result) == ["wal_lost"]
+
+
 def test_services_that_do_not_answer_become_problems():
     result = health.assess(facts(None, errors={"dagster": "unreachable"}, schedule={"error": "unreachable"},
                                  connector={"state": "UNREACHABLE", "error": "down"}, slot={"error": "refused"}))

@@ -97,6 +97,25 @@ scenarios:
         - bronze/payments:cdc_connector_running
         - bronze/shipments:cdc_connector_running
 
+  - id: cdc_wal_retained
+    title: Postgres keeps too much WAL for the change feed
+    description: >
+      The replication slot retains more WAL than the check allows (ADR-025). Past the limit, Postgres drops the
+      slot and the connector needs a new snapshot. The scenario lowers the threshold below what the slot holds.
+    faults:
+      - {kind: lower_wal_warning, params: {bytes: 1}}
+    expected:
+      run_outcome: succeeded_with_warnings
+      root_cause: wal_retained
+      dataset: all
+      checks:
+        - bronze/customers:replication_slot_wal_in_range
+        - bronze/products:replication_slot_wal_in_range
+        - bronze/orders:replication_slot_wal_in_range
+        - bronze/order_items:replication_slot_wal_in_range
+        - bronze/payments:replication_slot_wal_in_range
+        - bronze/shipments:replication_slot_wal_in_range
+
   - id: cdc_new_column_products
     title: The operational table gains a column
     description: >

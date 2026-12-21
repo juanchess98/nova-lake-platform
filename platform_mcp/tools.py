@@ -719,8 +719,9 @@ class PlatformTools:
 
         - connector: the Debezium connector's state and the first line of a failed task's error
           (RUNNING is healthy; PAUSED, FAILED, MISSING, or UNREACHABLE mean Postgres changes are not captured);
-        - replication_slot: whether Postgres's slot is active and how much WAL it retains for the connector
-          (bytes captured in Postgres but not yet in Kafka: grows while the connector is down);
+        - replication_slot: whether Postgres's slot is active, how much WAL Postgres keeps on disk for it
+          (retained_wal_bytes, limited to 2 GB: past it wal_status is lost and the connector needs a new snapshot),
+          and how much of it the connector has not confirmed (unconfirmed_wal_bytes: grows while it is down);
         - entities: per table, the Kafka topic's end offset, the offset Bronze consumed on ``ref``, and the
           lag between them (events in Kafka not yet in Bronze: the next pipeline run loads them), plus the
           watermark of incremental Silver.

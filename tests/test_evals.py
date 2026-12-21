@@ -269,6 +269,26 @@ def test_baseline_reads_a_stopped_change_feed():
 
 
 
+
+def test_baseline_reads_wal_kept_for_the_feed():
+    warnings = [check(f"bronze/{entity}", "replication_slot_wal_in_range", "WARN") for entity in ("orders", "payments")]
+    diagnosis = diagnose({"status": "SUCCESS", "warning_checks": warnings})
+    assert (diagnosis.root_cause, diagnosis.dataset) == ("wal_retained", "all")
+
+
+def test_the_wal_scenario_lowers_the_threshold_on_the_evaluation_run_only():
+    from evals.diagnosis import load_scenarios
+    from evals.run import WAL_WARN_TAG, run_tags
+
+    scenario = next(s for s in load_scenarios() if s.id == "cdc_wal_retained")
+    assert scenario.source == "cdc" and run_tags(scenario, "t")[WAL_WARN_TAG] == "1"
+    from orchestration.assets import run_env
+
+    assert run_env("1a2b3c4d-0000", "novalake_eval", wal_warn_bytes="1")["NOVALAKE_CDC_WAL_WARN_BYTES"] == "1"
+    with pytest.raises(ValueError, match="wal_warn_bytes"):
+        run_env("1a2b3c4d-0000", "novalake_pipeline", wal_warn_bytes="1")
+
+
 # --- MCP endpoint and preflight -------------------------------------------------------------------
 
 

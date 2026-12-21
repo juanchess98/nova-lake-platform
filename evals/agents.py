@@ -221,6 +221,7 @@ async def baseline_diagnosis(client: Any, run_id: str) -> Diagnosis:
         diagnosis.evidence.append(f"step {failure['step']} failed: {(logged or [failure['error']])[0][:300]}")
     elif warnings:
         connector = [check for check in warnings if check["check"] == "cdc_connector_running"]
+        wal = [check for check in warnings if check["check"] == "replication_slot_wal_in_range"]
         quarantine = [check for check in warnings if check["asset"].startswith("quarantine/")]
         bronze = [check for check in warnings if check["check"] == "no_unexpected_columns"]
         if connector:
@@ -228,6 +229,11 @@ async def baseline_diagnosis(client: Any, run_id: str) -> Diagnosis:
             diagnosis.root_cause = "cdc_connector_down"
             diagnosis.dataset = ALL_DATASETS
             diagnosis.evidence.append(f"{_check_id(connector[0])}: {json.dumps(connector[0].get('metadata', {}))[:300]}")
+        elif wal:
+            # Postgres keeps WAL for the change feed as a whole: every CDC-loaded Bronze table warns.
+            diagnosis.root_cause = "wal_retained"
+            diagnosis.dataset = ALL_DATASETS
+            diagnosis.evidence.append(f"{_check_id(wal[0])}: {json.dumps(wal[0].get('metadata', {}))[:300]}")
         elif bronze:
             diagnosis.root_cause = "unexpected_columns"
             diagnosis.dataset = _entity(bronze[0]["asset"])

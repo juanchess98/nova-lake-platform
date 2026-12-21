@@ -43,7 +43,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in .env}
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required in .env}
     # Module 8 (ADR-019): logical decoding for Debezium (pgoutput). Changing it needs a restart, not a reset.
-    command: ["postgres", "-c", "wal_level=logical", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10"]
+    # ADR-025: at most 2 GB of WAL kept for a replication slot (core/cdc.py WAL_LIMIT_BYTES); past it the slot is
+    # dropped and the connector takes a new snapshot, instead of the disk filling up.
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_wal_senders=10", "-c", "max_replication_slots=10",
+              "-c", "max_slot_wal_keep_size=2GB"]
     ports:
       # Module 11 phase 6.2 (ADR-024): configurable, so a host whose port 5432 is taken (a native Postgres) can
       # still reach NovaLake's from the novalake_ops code location.

@@ -48,7 +48,7 @@
       {%- else %}
       <p class="feed-state">{% if feed.slot.active %}{{ state("ok", "Active") }}{% else %}{{ state("warning", "Inactive") }}{% endif %} <span class="id">{{ feed.slot.slot }}</span></p>
       <dl class="main-facts">
-        <div><dt>WAL retained for the connector</dt><dd>{{ feed.retained_wal }}</dd></div>
+        <div><dt>WAL Postgres keeps for the feed</dt><dd>{{ feed.retained_wal }}{% if feed.slot.wal_status == "lost" %} {{ state("failed", "Past the limit: needs a new snapshot") }}{% endif %}</dd></div>
         <div><dt>Confirmed up to</dt><dd class="id">{{ feed.slot.confirmed_flush_lsn }}</dd></div>
       </dl>
       {%- endif %}

@@ -10,7 +10,11 @@ while the fault is applied to the live feed, and the harness undoes it when the 
 - ``pause_connector`` pauses the Debezium connector, so Postgres changes stop reaching Kafka;
 - ``add_source_column`` adds a column to an ``ops`` table and sets it on some rows, so their change events
   carry a column the contract does not know (schema drift). The undo drops the column and touches the same
-  rows again: their newer events, without the column, are what the next published run merges.
+  rows again: their newer events, without the column, are what the next published run merges;
+- ``lower_wal_warning`` (ADR-025) lowers the retained WAL that the check ``replication_slot_wal_in_range``
+  compares with, to ``params.bytes``, through the run tag ``novalake/wal_warn_bytes`` (evaluation job only). An
+  evaluation cannot make Postgres retain gigabytes; with the threshold below what the slot really retains, the
+  check sees what a slot near its limit looks like.
 """
 
 import csv
@@ -26,7 +30,7 @@ from typing import Any, Dict, Iterator, List, Sequence, Tuple
 from core.config import RAW_DATA_DIR
 
 FILE_FAULTS = ("drop_column", "add_column", "delete_file", "truncate_file", "set_values")
-FEED_FAULTS = ("pause_connector", "add_source_column")
+FEED_FAULTS = ("pause_connector", "add_source_column", "lower_wal_warning")
 ENTITY_FAULTS = FILE_FAULTS + ("add_source_column",)
 FAULT_KINDS = FILE_FAULTS + FEED_FAULTS
 
@@ -34,7 +38,7 @@ FAULT_KINDS = FILE_FAULTS + FEED_FAULTS
 @dataclass(frozen=True)
 class Fault:
     kind: str
-    entity: str = ""  # every fault except pause_connector, which affects every entity
+    entity: str = ""  # every fault except pause_connector and lower_wal_warning, which affect every entity
     params: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:

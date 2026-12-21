@@ -95,6 +95,9 @@ def assess(facts: Facts) -> Dict[str, Any]:
     slot = facts.slot or {}
     if "error" in slot:
         problem("feed_unknown", WARN, f"The replication slot could not be read: {slot['error']}")
+    elif slot.get("wal_status") == "lost":
+        problem("wal_lost", FAIL, "Postgres dropped the change feed's WAL past its limit: the connector needs a "
+                                  "new snapshot (see the Kafka and Debezium guide).")
     elif slot and (slot.get("retained_wal_bytes") or 0) > cdc.WAL_WARN_BYTES:
         problem("wal_retained", WARN, f"Postgres retains {slot['retained_wal_bytes'] // 1024**2} MB of WAL for the "
                                       f"change feed, past half of its {cdc.WAL_LIMIT_BYTES // 1024**3} GB limit.")
