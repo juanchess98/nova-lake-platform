@@ -24,6 +24,7 @@ JupyterLab is an optional notebook lab on the same Python and Spark as the worke
 ## Known problems
 
 - **The lab route answers nothing.** The `lab` profile is not running; start it with `run_lab`.
+- **The lab does not come back after a restart of Docker.** Its container was created before Module 12 added restart policies, and `run_job up` does not recreate the `lab` profile. Start it once with `run_lab`, which recreates it with the policy (`docker inspect novalake-notebook-lab` shows `unless-stopped`).
 
 ## References
 
