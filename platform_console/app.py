@@ -605,7 +605,11 @@ def create_app(
             sources = home.summarize_sources(read.get_ingestion_status(env.nessie_branch))
         except Exception as error:  # noqa: BLE001 - the run still shows without the feed
             sources = home.Sources("UNREACHABLE", None, _service_error(error))
-        summary = home.summarize_run(status, branch=env.nessie_branch) if status else None
+        try:
+            env_health = read.get_environment_health(env.name)
+        except Exception:  # noqa: BLE001 - without it the page says when the data was published, not that it is current
+            env_health = None
+        summary = home.summarize_run(status, branch=env.nessie_branch, health=env_health) if status else None
         return panel(request, "panels/run.html", run=summary, sources=sources, env=env)
 
     def asset_panel(

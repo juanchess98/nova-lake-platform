@@ -5,6 +5,7 @@ Nothing here needs a running service or Spark: pages run with fake read tools an
 
 import ast
 import re
+import time
 
 import pytest
 
@@ -197,10 +198,17 @@ def test_ago_uses_whole_units():
     assert home.ago(-5) == "0 seconds"
 
 
+def env_health(freshness="fresh", age_seconds=300, problems=(), fail_after=50.0):
+    """``get_environment_health`` as the home page reads it (Module 12, ADR-025)."""
+    return {"freshness": freshness, "last_publish": {"time": NOW - age_seconds, "run_id": RUN_ID},
+            "freshness_hours": {"warn_after": 26.0, "fail_after": fail_after}, "problems": list(problems)}
+
+
 def test_a_published_run_says_main_is_up_to_date():
-    summary = home.summarize_run(run_status(), now=NOW)
+    summary = home.summarize_run(run_status(), now=NOW, health=env_health())
     assert summary.published and summary.reconciled is True
     assert summary.headline == "main is up to date, published 5 minutes ago."
+    assert summary.freshness_state == "ok"
     layers = {layer.key: layer for layer in summary.layers}
     assert [layers[k].tables_written for k in ("bronze", "silver", "gold", "model")] == [1, 1, 1, 0]
     assert layers["gold"].state == "ok" and layers["model"].state == "idle"
@@ -342,6 +350,12 @@ class FakeRead:
         self._maybe_fail("get_ingestion_status")
         return self.ingestion
 
+    def get_environment_health(self, env="main"):
+        self._maybe_fail("get_environment_health")
+        problems = [{"kind": "schedule_stopped", "severity": "warn", "message": "The scheduled refresh is stopped."}]
+        return {"freshness": "fresh", "last_publish": {"time": time.time() - 600, "run_id": RUN_ID},
+                "freshness_hours": {"warn_after": 26.0, "fail_after": 50.0}, "problems": problems}
+
     def list_datasets(self):
         self._maybe_fail("list_datasets")
         return DATASETS
@@ -395,6 +409,16 @@ def test_run_panel_lists_failed_checks_with_their_links():
 def test_run_panel_without_runs_says_how_to_start_one():
     body = client(FakeRead(runs=[])).get("/panels/run").text
     assert "No pipeline run yet." in body
+
+
+def test_run_panel_lists_what_else_needs_attention():
+    body = client().get("/panels/run").text
+    assert "The scheduled refresh is stopped." in body and 'class="health-problems"' in body
+
+
+def test_run_panel_without_health_says_when_not_whether():
+    body = client(FakeRead(fail={"get_environment_health"})).get("/panels/run").text
+    assert "main was published" in body and "up to date" not in body
 
 
 def test_run_panel_says_which_service_failed():
@@ -486,4 +510,47 @@ def test_runs_from_before_environments_count_as_published():
 
 
 def test_the_run_summary_names_the_environment_branch():
-    assert home.summarize_run(run_status(), now=NOW, branch="dev").headline.startswith("dev is up to date")
+    assert home.summarize_run(run_status(), now=NOW, branch="dev").headline == "dev was published 5 minutes ago."
+
+
+def test_without_health_the_home_page_never_says_up_to_date():
+    # ADR-025: publishing in the last run says nothing about the age of the data now.
+    summary = home.summarize_run(run_status(), now=NOW)
+    assert summary.headline == "main was published 5 minutes ago." and summary.freshness_state == "idle"
+
+
+def test_old_data_is_called_out_of_date_whatever_the_last_run_did():
+    stale = env_health("stale", age_seconds=4 * 86400, problems=[{"kind": "stale", "severity": "fail", "message": "x"}])
+    summary = home.summarize_run(run_status(), now=NOW, health=stale)
+    assert summary.headline == "main is out of date: published 4 days ago, the limit is 50 hours."
+    assert summary.freshness_state == "failed" and summary.problems == []  # the headline already says it
+
+
+def test_data_past_the_warning_limit_is_due_for_a_refresh():
+    summary = home.summarize_run(run_status(), now=NOW, health=env_health("due", age_seconds=30 * 3600))
+    assert summary.headline == "main is due for a refresh: published 30 hours ago." and summary.freshness_state == "warning"
+
+
+def test_a_failed_run_over_a_fresh_publish_says_how_old_the_data_is():
+    failed = run_status(status="FAILURE", steps={"catalog__publish": "SKIPPED"})
+    summary = home.summarize_run(failed, now=NOW, health=env_health(age_seconds=20 * 3600))
+    assert summary.headline == "The last run did not publish. main holds data from 20 hours ago."
+    stale = home.summarize_run(failed, now=NOW, health=env_health("stale", age_seconds=60 * 3600))
+    assert stale.headline.startswith("main is out of date") and stale.detail.startswith("The last run did not publish either.")
+
+
+def test_environments_without_a_schedule_say_their_age_only():
+    summary = home.summarize_run(run_status(), now=NOW, branch="dev", health=env_health("unscheduled", 9 * 86400))
+    assert summary.headline == "dev was published 9 days ago." and "when someone runs its pipeline" in summary.detail
+
+
+def test_other_problems_are_listed_under_the_headline():
+    problems = [{"kind": "due", "severity": "warn", "message": "due"},
+                {"kind": "schedule_stopped", "severity": "warn", "message": "The scheduled refresh is stopped."}]
+    summary = home.summarize_run(run_status(), now=NOW, health=env_health(problems=problems))
+    assert [p["kind"] for p in summary.problems] == ["schedule_stopped"]
+
+
+def test_ages_read_in_hours_next_to_the_contract_limits():
+    assert home.age(30 * 3600) == "30 hours" and home.age(3600) == "1 hour"
+    assert home.age(80 * 3600) == "3 days" and home.age(300) == "5 minutes"

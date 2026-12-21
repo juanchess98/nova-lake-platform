@@ -1,8 +1,12 @@
 """The home page's facts, as plain data (Module 11, ADR-023): what the last pipeline run did to each layer,
 whether it published, which checks need attention, and how far the change feed is behind.
 
-Everything comes from the read tier (``list_runs``, ``get_run_status``, ``get_ingestion_status``). The functions
-here only shape it, so tests feed them canned tool answers.
+Whether the data is current comes from ``get_environment_health`` (Module 12, ADR-025): the age of the last
+publish against the contract's freshness, not whether the last run published. Without it the page says when the
+data was published, never that it is up to date.
+
+Everything comes from the read tier (``list_runs``, ``get_run_status``, ``get_ingestion_status``,
+``get_environment_health``). The functions here only shape it, so tests feed them canned tool answers.
 """
 
 import time
@@ -87,6 +91,9 @@ class RunSummary:
     warning_checks: List[Check]
     step_failures: List[Dict[str, str]]
     dagster_url: str
+    # The state of the headline (ok, warning, failed) and what else needs a person, from the environment's health.
+    freshness_state: str = "idle"
+    problems: List[Dict[str, str]] = field(default_factory=list)
 
     @property
     def running(self) -> bool:
@@ -118,8 +125,24 @@ def layer_of(asset_or_step: str) -> str:
     return asset_or_step.replace("/", "_").split("_", 1)[0]
 
 
-def summarize_run(status: Dict[str, Any], now: Optional[float] = None, branch: str = "main") -> RunSummary:
-    """Shape ``get_run_status`` into what the home page says about the run."""
+def age(seconds: float) -> str:
+    """Like ``ago``, but in hours up to three days, so an age reads next to the contract's limits (26, 50 hours)."""
+    if 3600 <= seconds < 72 * 3600:
+        hours = int(seconds // 3600)
+        return f"{hours} hour{'s' if hours != 1 else ''}"
+    return ago(seconds)
+
+
+# Problems the headline already says; the rest are listed under it.
+HEADLINE_PROBLEMS = ("stale", "due", "never_published", "run_failed")
+FRESHNESS_STATES = {"fresh": "ok", "unscheduled": "ok", "due": "warning", "stale": "failed", "never_published": "failed"}
+
+
+def summarize_run(
+    status: Dict[str, Any], now: Optional[float] = None, branch: str = "main", health: Optional[Dict[str, Any]] = None
+) -> RunSummary:
+    """Shape ``get_run_status`` into what the home page says about the run, and ``get_environment_health`` (when
+    given) into whether the data is current."""
     now = time.time() if now is None else now
     steps: Dict[str, str] = status.get("steps", {})
     failed = [_check(item) for item in status.get("failed_checks", [])]
@@ -144,7 +167,7 @@ def summarize_run(status: Dict[str, Any], now: Optional[float] = None, branch: s
         headline = "A pipeline run is in progress."
         detail = f"{branch} still shows the data of the last publish. This page shows the run as it goes."
     elif published:
-        headline = f"{branch} is up to date, published {ended_ago} ago."
+        headline = f"{branch} was published {ended_ago} ago."
         detail = "Every blocking check passed in the last run."
         if warnings:
             detail += f" {len(warnings)} {'check needs' if len(warnings) == 1 else 'checks need'} attention."
@@ -162,6 +185,28 @@ def summarize_run(status: Dict[str, Any], now: Optional[float] = None, branch: s
             f"{branch} still holds the data of the previous publish."
         )
 
+    freshness_state, problems = "idle", []
+    publish = (health or {}).get("last_publish")
+    freshness = (health or {}).get("freshness")
+    if run_status not in RUNNING_STATES and publish and freshness in FRESHNESS_STATES:
+        published_ago = age(now - publish["time"])
+        limit = health["freshness_hours"]["fail_after"]
+        freshness_state = FRESHNESS_STATES[freshness]
+        problems = [p for p in health.get("problems", []) if p["kind"] not in HEADLINE_PROBLEMS]
+        if freshness == "stale":
+            headline = f"{branch} is out of date: published {published_ago} ago, the limit is {limit:g} hours."
+        elif not published:
+            headline = f"The last run did not publish. {branch} holds data from {published_ago} ago."
+        elif freshness == "due":
+            headline = f"{branch} is due for a refresh: published {published_ago} ago."
+        elif freshness == "unscheduled":
+            headline = f"{branch} was published {published_ago} ago."
+            detail += " It refreshes when someone runs its pipeline."
+        else:
+            headline = f"{branch} is up to date, published {published_ago} ago."
+        if freshness == "stale" and not published:
+            detail = "The last run did not publish either. " + detail
+
     return RunSummary(
         run_id=status.get("run_id", ""),
         status=run_status,
@@ -175,6 +220,8 @@ def summarize_run(status: Dict[str, Any], now: Optional[float] = None, branch: s
         warning_checks=warnings,
         step_failures=status.get("step_failures", []),
         dagster_url=links.dagster_run(status["run_id"]) if status.get("run_id") else links.dagster_runs(),
+        freshness_state=freshness_state,
+        problems=problems,
     )
 
 

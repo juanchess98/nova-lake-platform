@@ -16,6 +16,7 @@ Environments are defined in `governance/environments.yaml`: each pairs a git bra
 ## Common tasks
 
 - Look at an environment: choose it in the top bar; every page then reads it and says so.
+- See whether the data is current: the home page's headline judges the last publish against the contract's freshness, and lists what else needs attention, such as a stopped schedule ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
 - Take a change to production: create a feature, change its code from an asset's **Change this table** link, run its pipeline, then open promotion pull requests into `dev`, `uat`, and `main`, running each environment after its merge ([Module 11 demo](../architecture/module_11_platform_console.md#from-a-feature-to-production)).
 - Query an environment: the **SQL** page. Ask a business question: the **Metrics** pages.
 - Read the documentation: the **Wiki**; **Edit** opens a page in your editor.

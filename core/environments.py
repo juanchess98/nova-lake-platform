@@ -32,6 +32,8 @@ ENVIRONMENT_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
 FEATURE_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 ENVIRONMENT = "environment"
 FEATURE = "feature"
+# The production schedule keeps the name it had before environments, so its state (started or stopped) carries over.
+PRODUCTION_SCHEDULE_NAME = "novalake_daily_refresh"
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,14 @@ class Environment:
     @property
     def is_feature(self) -> bool:
         return self.kind == FEATURE
+
+    @property
+    def schedule_name(self) -> Optional[str]:
+        """The Dagster schedule that refreshes this environment, or None when it has no schedule. Defined here so
+        the read tools name it without loading the Dagster definitions."""
+        if not self.schedule:
+            return None
+        return PRODUCTION_SCHEDULE_NAME if self.is_production else f"novalake_refresh_{self.name}"
 
     @property
     def directory(self) -> str:

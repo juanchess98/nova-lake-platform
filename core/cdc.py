@@ -266,6 +266,12 @@ def lag(next_offsets: Optional[Dict[int, int]], partitions: Dict[int, Dict[str, 
 # --- Postgres ---------------------------------------------------------------------------------
 
 
+# ADR-025: Postgres keeps at most this much WAL for the slot (max_slot_wal_keep_size); past it the slot is dropped
+# and the connector takes a new snapshot. Health warns at half of it.
+WAL_LIMIT_BYTES = 2 * 1024**3
+WAL_WARN_BYTES = WAL_LIMIT_BYTES // 2
+
+
 def replication_slot(dsn: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """The Debezium replication slot: active, and how much WAL Postgres retains for it (source-side lag)."""
     import psycopg2

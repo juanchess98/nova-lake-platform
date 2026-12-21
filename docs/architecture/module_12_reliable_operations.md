@@ -139,7 +139,7 @@ Two deliveries, each with its own pull request, so the fixes do not wait for the
 
 **Phase 12.0 - Spike and ADR-025.** Done: the tests (see Spike Results) and ADR-025.
 
-**Phase 12.1 - Health and an honest home page.** `get_environment_health`, its registration in the MCP server and the console's `ReadTier`, and the headlines above. Tests: each state, the exact limits, a failed run over a fresh and over a stale publish, an environment without a schedule, and a service that does not answer.
+**Phase 12.1 - Health and an honest home page.** Done (2026-12-21). `get_environment_health`, its registration in the MCP server and the console's `ReadTier`, and the headlines above. Tests: each state, the exact limits, a failed run over a fresh and over a stale publish, an environment without a schedule, and a service that does not answer.
 
 **Phase 12.2 - Refresh and start on their own.** The schedule, restart policies, and the `novalake_ops` server in `run_job up` and `down` (PowerShell and Bash). Tests: the schedule's default state follows `governance/environments.yaml`, and every long-running service in `infra/docker-compose.yml` has a restart policy.
 

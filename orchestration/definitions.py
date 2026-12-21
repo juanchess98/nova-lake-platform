@@ -20,7 +20,7 @@ from dagster import (
     schedule,
 )
 
-from core.environments import Environment, load_environments
+from core.environments import PRODUCTION_SCHEDULE_NAME, Environment, load_environments
 from orchestration.assets import (
     KIND_TAG,
     PIPELINE_KIND,
@@ -59,12 +59,11 @@ novalake_eval = define_asset_job(
     tags={KIND_TAG: PIPELINE_KIND},
 )
 
-# The production schedule keeps the name it had before environments, so its state (started or stopped) carries over.
-PRODUCTION_SCHEDULE_NAME = "novalake_daily_refresh"
+__all__ = ["PRODUCTION_SCHEDULE_NAME", "defs", "environment_schedule", "environment_schedules", "schedule_name"]
 
 
 def schedule_name(environment: Environment) -> str:
-    return PRODUCTION_SCHEDULE_NAME if environment.is_production else f"novalake_refresh_{environment.name}"
+    return environment.schedule_name or f"novalake_refresh_{environment.name}"
 
 
 def environment_schedule(environment: Environment) -> ScheduleDefinition:

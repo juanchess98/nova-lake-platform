@@ -154,6 +154,11 @@ mutation Reload($location: String!) {
 }
 """
 
+SCHEDULES_QUERY = """
+{ repositoriesOrError { __typename ... on RepositoryConnection { nodes { schedules {
+  name cronSchedule scheduleState { status } futureTicks(limit: 1) { results { timestamp } } } } } } }
+"""
+
 LOCATIONS_QUERY = """
 { workspaceOrError { __typename ... on Workspace { locationEntries { name loadStatus
   locationOrLoadError { __typename ... on PythonError { message } } } } } }
@@ -252,6 +257,24 @@ class DagsterClient:
         if result["__typename"] != "LaunchRunSuccess":
             raise ServiceError(f"Dagster did not launch {job}: {result.get('message') or result.get('errors')}")
         return result["run"]["runId"]
+
+    def schedule(self, name: str) -> Optional[Dict[str, Any]]:
+        """A schedule's state (``RUNNING`` or ``STOPPED``), cron, and next tick (epoch seconds), or None when no
+        code location defines it."""
+        repositories = self._query(SCHEDULES_QUERY, {})["repositoriesOrError"]
+        if repositories["__typename"] != "RepositoryConnection":
+            raise ServiceError("Dagster could not list its code locations")
+        for repository in repositories["nodes"]:
+            for schedule in repository.get("schedules", []):
+                if schedule["name"] == name:
+                    ticks = (schedule.get("futureTicks") or {}).get("results") or []
+                    return {
+                        "name": name,
+                        "cron": schedule["cronSchedule"],
+                        "status": schedule["scheduleState"]["status"],
+                        "next_tick": float(ticks[0]["timestamp"]) if ticks else None,
+                    }
+        return None
 
     def locations(self) -> Dict[str, Dict[str, Any]]:
         """Each code location: whether it loaded, and its error when it did not (a stopped gRPC server)."""

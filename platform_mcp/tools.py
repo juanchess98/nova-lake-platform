@@ -15,6 +15,7 @@ The platform's documentation (Module 11 phase 7) is read the same way: ``list_do
 
 import csv
 import itertools
+import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core import cdc, semantic
@@ -26,7 +27,7 @@ from core.environments import resolve as resolve_environment
 from core.governance import change_policy
 from core.pipeline import JOBS, tables
 from core.semantic import CubeClient
-from platform_mcp import docs, sources
+from platform_mcp import docs, health, sources
 from platform_mcp.clients import PARTITION_TAG, RAW_NAMESPACE, DagsterClient, MarquezClient
 from platform_mcp.readonly_sql import QueryResult, run_query
 
@@ -360,6 +361,67 @@ class PlatformTools:
             "environments": entries,
             "agent_workspaces": self._agent_workspaces(),
         }
+
+    def get_environment_health(self, env: str = DEFAULT_BRANCH) -> Dict[str, Any]:
+        """Whether an environment can be trusted now (ADR-025): the age of its last publish against the contract's
+        freshness (fresh, due, stale, never_published; unscheduled for environments that run on demand, which are
+        never stale), its last pipeline run, its schedule, and the change feed. ``problems`` lists what needs a
+        person, each with a severity (fail or warn); ``trusted`` is false when the data is past its limit or a
+        problem fails. Each part that cannot be read becomes a problem instead of failing the call."""
+        environment = resolve_environment(env)
+        datasets = [*self.contract.entities.values(), *self.contract.data_products.values(), *self.contract.model.values()]
+        errors: Dict[str, str] = {}
+        last_publish, last_run = None, None
+        try:
+            last_publish = self._last_publish(environment.name)
+            runs = self._runs(1, PIPELINE_JOB, environment.name)
+            if runs:
+                run = runs[0]
+                last_run = {"run_id": run["run_id"], "status": run["status"], "end_time": run.get("end_time"),
+                            "published": bool(last_publish and last_publish["run_id"] == run["run_id"])}
+        except Exception as error:  # noqa: BLE001 - reported as a problem
+            errors["dagster"] = str(error)[:300]
+        schedule: Optional[Dict[str, Any]] = None
+        if environment.schedule_name:
+            try:
+                schedule = self.dagster.schedule(environment.schedule_name)
+            except Exception as error:  # noqa: BLE001
+                schedule = {"error": str(error)[:300]}
+        try:
+            connector: Dict[str, Any] = self.cdc.connector().summary()
+        except cdc.CdcError as error:
+            connector = {"state": "UNREACHABLE", "error": str(error)}
+        try:
+            slot = self.cdc.slot() or {"slot": cdc.SLOT_NAME, "exists": False}
+        except Exception as error:  # noqa: BLE001
+            slot = {"error": f"{type(error).__name__}: {error}"}
+        return health.assess(health.Facts(
+            environment=environment.name,
+            production=environment.is_production,
+            scheduled=bool(environment.schedule),
+            now=time.time(),
+            warn_after_hours=min(d.freshness.warn_after_hours for d in datasets),
+            fail_after_hours=min(d.freshness.fail_after_hours for d in datasets),
+            last_publish=last_publish,
+            last_run=last_run,
+            schedule=schedule,
+            connector=connector,
+            slot=slot,
+            errors=errors,
+        ))
+
+    def _last_publish(self, environment: str) -> Optional[Dict[str, Any]]:
+        """The environment's newest publish: the publish asset's materialization in its partition. Before
+        environments, ``catalog/main`` had no partition and published into main."""
+        production = resolve_environment(environment).is_production
+        latest = None
+        for asset in PUBLISH_ASSETS:
+            for item in self.dagster.materializations(asset, HISTORY_SCAN):
+                if item.get("partition") == environment or (production and not item.get("partition")):
+                    if latest is None or item["timestamp"] > latest["time"]:
+                        latest = {"time": item["timestamp"], "run_id": item["run_id"]}
+                    break
+        return latest
 
     def _agent_workspaces(self) -> List[Dict[str, Any]]:
         """Agent workspaces (ADR-020) as features owned by an agent: each workspace that validated recently, its
