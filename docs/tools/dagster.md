@@ -13,7 +13,7 @@ Two code locations:
 
 - UI: http://dagster.novalake.localhost (or http://localhost:3000).
 - Containers: `novalake-dagster-webserver` and `novalake-dagster-daemon`; instance settings in `orchestration/dagster.yaml`.
-- The ops code location: `python -m platform_ops.server` on the host. It needs `dagster-postgres` from `requirements-dev.txt`, and `NOVALAKE_POSTGRES_HOST_PORT` in `.env` when another Postgres holds port 5432.
+- The ops code location: `run_job up` starts it on the host (`python -m platform_ops.server start`; `stop` and `status` too), and `run_job down` stops the one it started ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)). It needs `dagster-postgres` from `requirements-dev.txt`, and `NOVALAKE_POSTGRES_HOST_PORT` in `.env` when another Postgres holds port 5432.
 - From agents: the read tools `list_runs`, `get_run_status`, and `get_asset_checks` (see [MCP servers](mcp.md)).
 
 ## Common tasks
@@ -21,6 +21,7 @@ Two code locations:
 - Run the pipeline on an environment: the console's **Run the pipeline** action, or `.\scripts\run_job.ps1 pipeline -Environment dev` (default `main`).
 - Follow a run: the console's run page (`/runs/<id>`) summarizes it and links to the run in Dagster for logs and step details.
 - See why a check failed: the asset's checks in Dagster, or the asset page in the console, which links to both.
+- Start or stop the production refresh: **Automation → novalake_daily_refresh**. It runs by default (`schedule_starts` in `governance/environments.yaml`); a start or stop made in Dagster is kept and wins. After the machine was off at 06:00 UTC, Dagster launches one run for the missed refresh when it starts ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
 - Reload the platform code location after `main`'s worktree moved: **Deployment → Reload** in Dagster. The console's run action on `main` reloads it itself.
 - Run the full test suite with Spark and Dagster: `.\scripts\run_job.ps1 test`.
 
@@ -35,7 +36,7 @@ Two code locations:
 ## Known problems
 
 - **Dagster runs old code on `main`.** The worktree of `main` moved (`python -m platform_ops.environments sync main`) but the code location was not reloaded. Reload it in Dagster, or let the console's run action on `main` move the worktree and reload it.
-- **`novalake_ops` shows as unavailable.** The ops server is not running on the host. Start `python -m platform_ops.server`, then reload the `novalake_ops` location in Dagster (**Deployment → Reload**): Dagster does not retry a location it found down until its next check. The console's actions say the same.
+- **`novalake_ops` shows as unavailable.** The ops server is not running on the host: after a restart of the machine Docker brings the stack back, but not this host process. Run `python -m platform_ops.server start`: it starts the server and reloads the location in Dagster. Its output is in `.dagster_ops/server.log`.
 - **A pipeline run waits in the queue.** One pipeline run at a time (`novalake/kind=pipeline`, limit 1, in `orchestration/dagster.yaml`). It starts when the running one ends.
 - **The ops server cannot reach Postgres.** A native Postgres on the host holds port 5432. Publish NovaLake's on another port with `NOVALAKE_POSTGRES_HOST_PORT` in `.env`.
 

@@ -19,6 +19,20 @@ def test_the_platform_has_dev_uat_and_main():
     assert environments.features_created_from == "dev"
 
 
+def test_schedule_starts_is_validated():
+    # ADR-025: production's schedule runs by default; a schedule cannot start without a cron.
+    assert [e.name for e in envs.load_environments().environments if e.schedule_running] == ["main"]
+    document = yaml.safe_load(envs.ENVIRONMENTS_FILE.read_text(encoding="utf-8"))
+    for value in ("always", "yes"):
+        document["environments"][0]["schedule_starts"] = value
+        with pytest.raises(ValueError, match="schedule_starts"):
+            envs.parse_environments(document)
+    document["environments"][0]["schedule_starts"] = "running"
+    document["environments"][1]["schedule_starts"] = "running"  # uat has no cron
+    with pytest.raises(ValueError, match="no schedule"):
+        envs.parse_environments(document)
+
+
 def test_only_production_has_a_schedule_and_each_environment_its_own_namespace():
     environments = envs.load_environments().environments
     assert [e.name for e in environments if e.schedule] == ["main"]

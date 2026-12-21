@@ -10,7 +10,7 @@ Environments are defined in `governance/environments.yaml`: each pairs a git bra
 
 - http://novalake.localhost (container `novalake-console`, port 8090 on the loopback).
 - Ctrl+K opens the palette: pages, tables, measures, and wiki pages.
-- Actions need the `novalake_ops` code location on the host: `python -m platform_ops.server`.
+- Actions need the `novalake_ops` code location on the host. `run_job up` starts it (`python -m platform_ops.server start`).
 - Editor links need the host paths that `run_job up` passes (`NOVALAKE_HOST_PROJECT_DIR`, `NOVALAKE_HOST_ENVIRONMENTS_DIR`).
 
 ## Common tasks
@@ -30,7 +30,7 @@ Environments are defined in `governance/environments.yaml`: each pairs a git bra
 
 ## Known problems
 
-- **Actions say the ops location is unavailable.** Start `python -m platform_ops.server` on the host.
+- **Actions say the ops location is unavailable.** The host process did not come back after a restart of the machine: run `python -m platform_ops.server start`.
 - **No Edit links.** The console was not started with the host paths; restart the stack with `.\scripts\run_job.ps1 up`.
 - **A promotion does not open.** The source's latest pipeline run did not succeed at the commit being promoted; run the source environment first.
 - **The wiki on an environment shows old documentation.** It reads the environment's worktree, which moves with its pipeline runs; a page changes there after its promotion and the environment's next run.

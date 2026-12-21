@@ -8,6 +8,12 @@ unavailable and the console says how to start it::
 
     python -m platform_ops.server [--host 127.0.0.1] [--port 4266]
 
+``run_job up`` and ``down`` start and stop it in the background (ADR-025)::
+
+    python -m platform_ops.server start    # if nothing serves the port: start it, wait, reload it in Dagster
+    python -m platform_ops.server stop     # stop the process ``start`` started (its pid file), nothing else
+    python -m platform_ops.server status
+
 Runs launched here execute on the host and write to Dagster's storage, so this process gets the instance
 configuration of the stack (``orchestration/dagster.yaml``, copied into ``.dagster_ops``) with Postgres at the
 published port (``NOVALAKE_POSTGRES_HOST_PORT``), and the services at their published ``localhost`` ports. It
@@ -17,10 +23,12 @@ runs no Spark and no data job.
 import argparse
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from core.config import PROJECT_ROOT
 
@@ -30,6 +38,11 @@ DEFAULT_BIND = "127.0.0.1"
 HOME_DIR = PROJECT_ROOT / ".dagster_ops"
 INSTANCE_FILE = PROJECT_ROOT / "orchestration" / "dagster.yaml"
 ENV_FILE = PROJECT_ROOT / ".env"
+# ADR-025: the background server that `start` launched, and where it writes its output.
+PID_FILE = HOME_DIR / "server.pid"
+LOG_FILE = HOME_DIR / "server.log"
+START_TIMEOUT_SECONDS = 90
+DAGSTER_GRAPHQL = "http://localhost:3000/graphql"
 POSTGRES_HOST_PORT_ENV_VAR = "NOVALAKE_POSTGRES_HOST_PORT"
 # Read from .env: Dagster's storage credentials and the published Postgres port. Nothing else of .env applies on
 # the host (its service URLs name Docker services).
@@ -94,12 +107,117 @@ def command(bind: str, port: int) -> List[str]:
     ]
 
 
+def serving(port: int, host: str = DEFAULT_BIND) -> bool:
+    """Whether something accepts connections on the port."""
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        listed = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+        return str(pid) in listed.stdout
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def started_pid(pid_file: Path = PID_FILE) -> Optional[int]:
+    """The pid of the server ``start`` launched, while that process lives."""
+    try:
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return pid if _pid_alive(pid) else None
+
+
+def reload_in_dagster(url: str = DAGSTER_GRAPHQL) -> bool:
+    """Ask Dagster to load the location again, so it stops showing it as unavailable. False when Dagster does not
+    answer yet (its daemon also reloads locations on its own, later)."""
+    import json
+    import urllib.request
+
+    query = ('mutation { reloadRepositoryLocation(repositoryLocationName: "%s") { __typename } }' % OPS_LOCATION)
+    request = urllib.request.Request(url, data=json.dumps({"query": query}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return "WorkspaceLocationEntry" in response.read().decode("utf-8")
+    except OSError:
+        return False
+
+
+def start(port: int, bind: str, wait: Callable[[float], None] = time.sleep) -> int:
+    """Start the server in the background unless the port is already served; then reload it in Dagster."""
+    if serving(port):
+        print(f"novalake_ops: already serving on port {port}")
+        reload_in_dagster()
+        return 0
+    try:
+        env = server_environment(os.environ, read_env_file())
+    except ValueError as error:
+        print(f"novalake_ops: not started: {error}", file=sys.stderr)
+        return 1
+    prepare_home()
+    detach: Dict[str, Any] = (
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+        if os.name == "nt" else {"start_new_session": True}
+    )
+    with open(LOG_FILE, "ab") as log:
+        process = subprocess.Popen(command(bind, port), cwd=str(PROJECT_ROOT), env=env, stdout=log,
+                                   stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **detach)
+    PID_FILE.write_text(str(process.pid), encoding="utf-8")
+    deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    while not serving(port):
+        if process.poll() is not None or time.monotonic() > deadline:
+            print(f"novalake_ops: did not start; see {LOG_FILE}", file=sys.stderr)
+            return 1
+        wait(1)
+    reloaded = reload_in_dagster()
+    print(f"novalake_ops: serving on port {port} (pid {process.pid})" + ("" if reloaded else "; Dagster loads it when it starts"))
+    return 0
+
+
+def stop(pid_file: Path = PID_FILE) -> int:
+    """Stop the server ``start`` launched. A server started by hand is not this command's to stop."""
+    pid = started_pid(pid_file)
+    if pid is None:
+        print("novalake_ops: no server started by run_job up is running")
+        pid_file.unlink(missing_ok=True)
+        return 0
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+    else:
+        import signal
+
+        os.killpg(os.getpgid(pid), signal.SIGTERM)
+    pid_file.unlink(missing_ok=True)
+    print(f"novalake_ops: stopped (pid {pid})")
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    action = argv.pop(0) if argv and argv[0] in ("start", "stop", "status") else "serve"
     parser = argparse.ArgumentParser(description="Serve the novalake_ops code location from the host (ADR-024).")
     parser.add_argument("--host", default=os.getenv("NOVALAKE_OPS_BIND", DEFAULT_BIND),
                         help="Address to bind; Docker reaches it as host.docker.internal.")
     parser.add_argument("--port", type=int, default=int(os.getenv("NOVALAKE_OPS_PORT", DEFAULT_PORT)))
     args = parser.parse_args(argv)
+    if action == "start":
+        return start(args.port, args.host)
+    if action == "stop":
+        return stop()
+    if action == "status":
+        pid = started_pid()
+        print(f"novalake_ops: {'serving' if serving(args.port) else 'not serving'} on port {args.port}"
+              + (f" (started by run_job up, pid {pid})" if pid else ""))
+        return 0
     try:
         env = server_environment(os.environ, read_env_file())
     except ValueError as error:

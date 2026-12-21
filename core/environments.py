@@ -46,6 +46,8 @@ class Environment:
     schedule: Optional[str]
     lineage_namespace: str
     kind: str = ENVIRONMENT
+    # ADR-025: whether the schedule runs as soon as Dagster loads it; a person's start or stop in Dagster wins.
+    schedule_running: bool = False
 
     @property
     def is_production(self) -> bool:
@@ -137,6 +139,7 @@ def parse_environments(document: Dict[str, Any]) -> Environments:
             promoted_from=entry.get("promoted_from"),
             schedule=entry.get("schedule"),
             lineage_namespace=str(entry["lineage_namespace"]),
+            schedule_running=_schedule_starts(entry),
         )
         if not ENVIRONMENT_NAME_PATTERN.match(environment.name):
             raise ValueError(f"Invalid environment name {environment.name!r}: lowercase letters, digits, and dashes")
@@ -152,6 +155,15 @@ def parse_environments(document: Dict[str, Any]) -> Environments:
     )
     _validate(result)
     return result
+
+
+def _schedule_starts(entry: Dict[str, Any]) -> bool:
+    starts = entry.get("schedule_starts", "stopped")
+    if starts not in ("running", "stopped"):
+        raise ValueError(f"{entry.get('name')}: schedule_starts must be running or stopped (got {starts!r})")
+    if starts == "running" and not entry.get("schedule"):
+        raise ValueError(f"{entry.get('name')}: schedule_starts is running, but it has no schedule")
+    return starts == "running"
 
 
 def _validate(environments: Environments) -> None:

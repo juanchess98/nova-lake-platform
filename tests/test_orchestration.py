@@ -41,6 +41,7 @@ from orchestration.definitions import (  # noqa: E402
     PIPELINE_JOB_NAME,
     PRODUCTION_SCHEDULE_NAME,
     defs,
+    environment_schedule,
     environment_schedules,
 )
 
@@ -197,6 +198,19 @@ def test_schedules_come_from_the_environments():
     request = schedules[0](dagster.build_schedule_context())
     assert request.partition_key == "main"
     assert defs.resolve_schedule_def(PRODUCTION_SCHEDULE_NAME).job_name == PIPELINE_JOB_NAME
+
+
+def test_production_refreshes_without_a_person_and_other_schedules_wait():
+    # ADR-025: the production schedule runs as soon as Dagster loads it; schedule_starts declares it.
+    from core.environments import Environment
+
+    assert schedules_by_name()[PRODUCTION_SCHEDULE_NAME].default_status == dagster.DefaultScheduleStatus.RUNNING
+    stopped = Environment("qa", "", "qa", "qa", None, "0 7 * * *", "novalake-qa")
+    assert environment_schedule(stopped).default_status == dagster.DefaultScheduleStatus.STOPPED
+
+
+def schedules_by_name():
+    return {schedule.name: schedule for schedule in environment_schedules()}
 
 
 def test_environment_runs_fork_their_branch_and_report_in_their_namespace(tmp_path, monkeypatch):

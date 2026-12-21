@@ -350,3 +350,52 @@ def test_a_git_branch_that_is_not_a_platform_feature_is_never_deleted(worktrees,
     with pytest.raises(OperationError, match="not a platform feature"):
         make_operations(worktrees).execute("delete_feature", {"name": "my-work"})
     assert worktrees.local_branch_exists("feature/my-work")
+
+
+def test_start_leaves_a_server_that_already_serves_the_port_alone(monkeypatch, capsys):
+    # ADR-025: run_job up starts the server only when nothing serves its port (a person may run their own).
+    monkeypatch.setattr(server, "serving", lambda port, host=server.DEFAULT_BIND: True)
+    monkeypatch.setattr(server, "reload_in_dagster", lambda url=server.DAGSTER_GRAPHQL: True)
+    monkeypatch.setattr(server.subprocess, "Popen", lambda *a, **k: pytest.fail("must not start a second server"))
+    assert server.start(4266, "127.0.0.1") == 0
+    assert "already serving" in capsys.readouterr().out
+
+
+def test_stop_stops_only_the_server_start_launched(tmp_path, monkeypatch):
+    pid_file = tmp_path / "server.pid"
+    killed = []
+    monkeypatch.setattr(server.subprocess, "run", lambda args, **k: killed.append(args))
+    monkeypatch.setattr(server.os, "killpg", lambda *a: killed.append(a), raising=False)
+    monkeypatch.setattr(server.os, "getpgid", lambda pid: pid, raising=False)
+
+    assert server.stop(pid_file) == 0 and killed == []  # no pid file: a server started by hand stays
+
+    pid_file.write_text("424242", encoding="utf-8")
+    monkeypatch.setattr(server, "_pid_alive", lambda pid: False)
+    assert server.stop(pid_file) == 0 and killed == [] and not pid_file.exists()  # its process is gone
+
+    pid_file.write_text("424242", encoding="utf-8")
+    monkeypatch.setattr(server, "_pid_alive", lambda pid: True)
+    assert server.stop(pid_file) == 0 and len(killed) == 1 and not pid_file.exists()
+
+
+def test_start_reports_a_server_that_does_not_come_up(tmp_path, monkeypatch):
+    class Exited:
+        pid = 7
+
+        def poll(self):
+            return 1
+
+    monkeypatch.setattr(server, "serving", lambda port, host=server.DEFAULT_BIND: False)
+    monkeypatch.setattr(server, "server_environment", lambda base, env_file: {})
+    monkeypatch.setattr(server, "prepare_home", lambda: tmp_path)
+    monkeypatch.setattr(server, "LOG_FILE", tmp_path / "server.log")
+    monkeypatch.setattr(server, "PID_FILE", tmp_path / "server.pid")
+    monkeypatch.setattr(server.subprocess, "Popen", lambda *a, **k: Exited())
+    assert server.start(4266, "127.0.0.1", wait=lambda s: None) == 1
+
+
+def test_the_scripts_start_the_ops_server_with_the_stack():
+    for script in ("scripts/run_job.ps1", "scripts/run_job.sh"):
+        text = (server.PROJECT_ROOT / script).read_text(encoding="utf-8")
+        assert "platform_ops.server start" in text and "platform_ops.server stop" in text, script

@@ -67,14 +67,15 @@ def schedule_name(environment: Environment) -> str:
 
 
 def environment_schedule(environment: Environment) -> ScheduleDefinition:
-    """The refresh of one environment on its cron (``schedule`` in governance/environments.yaml). Stopped by
-    default: a person starts it in Dagster."""
+    """The refresh of one environment on its cron (``schedule`` in governance/environments.yaml). It starts
+    running or stopped as ``schedule_starts`` says (ADR-025: production runs by default); a person's start or stop
+    in Dagster is stored and wins. After the daemon was down, Dagster launches one run for the missed times."""
 
     @schedule(
         name=schedule_name(environment),
         job=novalake_pipeline,
         cron_schedule=environment.schedule,
-        default_status=DefaultScheduleStatus.STOPPED,
+        default_status=DefaultScheduleStatus.RUNNING if environment.schedule_running else DefaultScheduleStatus.STOPPED,
         description=f"Refresh of the environment {environment.name}.",
     )
     def _refresh(context: ScheduleEvaluationContext) -> RunRequest:

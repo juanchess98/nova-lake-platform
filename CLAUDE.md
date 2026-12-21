@@ -45,9 +45,9 @@ Windows hosts use the PowerShell wrappers; use the `.sh` equivalents elsewhere.
 - Lint: `ruff check .` (dev tools: `pip install -r requirements-dev.txt`)
 - Host tests: `python -m pytest`. Spark tests skip on Python 3.13+ because Spark 3.5 workers do not support it; contract, registry, and Dagster definition tests still run.
 - Full tests in the Dagster container (Spark + Dagster): `.\scripts\run_job.ps1 test`
-- Start the stack: `.\scripts\run_job.ps1 up`; stop: `down`. Dagster UI: http://localhost:3000
+- Start the stack: `.\scripts\run_job.ps1 up`; stop: `down`. Long-running services restart with Docker; the production refresh runs daily by default (ADR-025). Dagster UI: http://localhost:3000
 - Pipeline (orchestrated, recorded in Dagster): `.\scripts\run_job.ps1 pipeline [-Environment main|uat|dev|feature/<name>]` (default `main`). It runs the environment's code, writes to a `run-<run id>` Nessie branch forked from the environment's branch, and merges into it only if every blocking check passed.
-- Console actions (ADR-024): run `python -m platform_ops.server` on the host (needs `dagster-postgres` from `requirements-dev.txt`, and `NOVALAKE_POSTGRES_HOST_PORT` in `.env` when another Postgres holds 5432); without it, Dagster shows `novalake_ops` as unavailable and the console says so. Each action is a `novalake_ops` run.
+- Console actions (ADR-024): `run_job up` starts the `novalake_ops` server on the host and `down` stops it (`python -m platform_ops.server start|stop|status`, ADR-025; it needs `dagster-postgres` from `requirements-dev.txt`, and `NOVALAKE_POSTGRES_HOST_PORT` in `.env` when another Postgres holds 5432); without it, Dagster shows `novalake_ops` as unavailable and the console says so. Each action is a `novalake_ops` run.
 - Environment worktrees (host, after a merge into an environment's branch): `python -m platform_ops.environments sync <env>`; first time, `init` (creates local `dev` and `uat` from `main` if missing; never pushes). Bronze loads from the CDC feed (run tag `novalake/source=csv` loads the raw files instead).
 - Simulate operational changes in Postgres `ops` (captured by Debezium, loaded by the next pipeline run): `.\scripts\run_job.ps1 simulate`
 - CDC status: MCP tool `get_ingestion_status`, or `curl http://localhost:8083/connectors/novalake-ops/status`

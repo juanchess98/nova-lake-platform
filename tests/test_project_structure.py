@@ -103,3 +103,14 @@ def test_spark_sql_cli_config_keeps_local_hive_suppression() -> None:
 
     assert cli_config["spark.sql.catalogImplementation"] == "in-memory"
     assert cli_config["spark.sql.catalog.novalake.type"] == "rest"
+
+
+def test_long_running_services_restart_with_docker() -> None:
+    """ADR-025: after Docker restarts, the platform comes back without a command; setup services run once."""
+    import yaml
+
+    services = yaml.safe_load(Path("infra/docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    one_shot = {"minio-init", "marquez-db-init", "cdc-setup"}
+    for name, service in services.items():
+        expected = "no" if name in one_shot else "unless-stopped"
+        assert service.get("restart") == expected, f"{name}: restart should be {expected!r}"

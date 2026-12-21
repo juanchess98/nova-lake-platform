@@ -141,7 +141,7 @@ Two deliveries, each with its own pull request, so the fixes do not wait for the
 
 **Phase 12.1 - Health and an honest home page.** Done (2026-12-21). `get_environment_health`, its registration in the MCP server and the console's `ReadTier`, and the headlines above. Tests: each state, the exact limits, a failed run over a fresh and over a stale publish, an environment without a schedule, and a service that does not answer.
 
-**Phase 12.2 - Refresh and start on their own.** The schedule, restart policies, and the `novalake_ops` server in `run_job up` and `down` (PowerShell and Bash). Tests: the schedule's default state follows `governance/environments.yaml`, and every long-running service in `infra/docker-compose.yml` has a restart policy.
+**Phase 12.2 - Refresh and start on their own.** Done (2026-12-21). The schedule's start is `schedule_starts` in `governance/environments.yaml`; `python -m platform_ops.server start|stop|status` holds the logic both scripts call. A host process cannot restart with Docker: after a restart of the machine, `run_job up` (or `start`) brings the actions server back. The schedule, restart policies, and the `novalake_ops` server in `run_job up` and `down` (PowerShell and Bash). Tests: the schedule's default state follows `governance/environments.yaml`, and every long-running service in `infra/docker-compose.yml` has a restart policy.
 
 **Phase 12.3 - Change feed.** The heartbeat, the WAL limit and its check, the topic id in Bronze, and the Ingestion page's wording (it says retained WAL is for events not yet captured, which is wrong when the source is quiet). Tests: a new topic longer than the stored offset rebuilds Bronze. Tables without a stored id take the current one without rebuilding. The new check gets an evaluation scenario, which the baseline agent must pass.
 
@@ -180,7 +180,7 @@ No contract, schema, or measure changes.
 
 ## Definition of Done
 
-1. Restart Docker. Every service and the actions server come back without a command, and the missed refresh runs once.
+1. Restart Docker. Every service comes back without a command, and the missed refresh runs once. `run_job up` brings back the actions server, a host process.
 2. Stop the schedule and let the data pass a limit (a short one, on a test contract). The home page, the read tool, and the alert say the same.
 3. Break a check in a feature and run it: its incident names the cause and the recommended action, and nobody is alerted, since only production alerts. Pause the connector: one alert. Resume it: one recovery.
 4. Change a Gold builder in a feature: the comparison shows exactly the affected rows and totals, and the promotion page shows the summary.

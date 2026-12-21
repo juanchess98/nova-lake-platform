@@ -76,8 +76,13 @@ case "$1" in
     ;;
   up)
     run_compose up -d --build
+    # ADR-025: the console's actions need the novalake_ops code location on the host. Start it unless something
+    # already serves its port; a failure here leaves the stack running and says why.
+    "${PYTHON:-python3}" -m platform_ops.server start || echo "warning: console actions are unavailable until 'python -m platform_ops.server' runs." >&2
     ;;
   down)
+    # ADR-025: stops only the novalake_ops server that 'up' started.
+    "${PYTHON:-python3}" -m platform_ops.server stop || true
     run_compose --profile lab down --remove-orphans || true
     run_compose down --remove-orphans
     ;;
