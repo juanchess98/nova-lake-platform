@@ -34,6 +34,7 @@ from platform_console import (
     governance,
     health,
     home,
+    incidents,
     links,
     metrics,
     operate,
@@ -54,6 +55,7 @@ SECTIONS = (
     ("home", "Home", "/"),
     ("catalog", "Catalog", "/catalog"),
     ("runs", "Runs", "/runs"),
+    ("incidents", "Incidents", "/incidents"),
     ("features", "Features", "/features"),
     ("branches", "Branches", "/branches"),
     ("ingestion", "Ingestion", "/ingestion"),
@@ -266,6 +268,17 @@ def create_app(
             durations=charts.run_durations(timed, time.time()),
             running=any(row.state == "running" for row in rows),
         )
+
+    def incidents_page(request: Request) -> Response:
+        """The chosen environment's incidents (Module 12): ``list_incidents``, open ones first."""
+        env = current_environment(request)
+        crumbs = [("Incidents", None)]
+        try:
+            found = read.list_incidents(env=env.name)
+        except Exception as error:  # noqa: BLE001
+            return page(request, "incidents.html", "incidents", crumbs, error=_service_error(error), env=env)
+        return page(request, "incidents.html", "incidents", crumbs, env=env,
+                    rows=incidents.incident_rows(found, time.time()), runs_read=found.get("runs_read", 0))
 
     def run_page(request: Request) -> Response:
         run_id = request.path_params["run_id"]
@@ -725,6 +738,7 @@ def create_app(
             Route("/datasets/{table}", asset_page),
             Route("/runs", runs_page),
             Route("/runs/{run_id}", run_page),
+            Route("/incidents", incidents_page),
             Route("/features", features_page),
             Route("/actions/{action}", action_page, methods=["GET"]),
             Route("/actions/{action}", request_action, methods=["POST"]),

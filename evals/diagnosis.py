@@ -9,23 +9,13 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from evals.faults import Fault
+from platform_mcp.diagnosis import CAUSES
 
 SCENARIOS_PATH = Path(__file__).with_name("scenarios.yaml")
 
 RUN_OUTCOMES = ("failed", "succeeded_with_warnings", "succeeded")
-ROOT_CAUSES = (
-    "missing_source_file",
-    "empty_source_file",
-    "missing_columns",
-    "unexpected_columns",
-    "invalid_values",
-    "broken_references",
-    "cdc_connector_down",
-    "wal_retained",
-    "none",
-)
-# The dataset of a diagnosis whose cause affects every entity (the CDC feed as a whole).
-ALL_DATASETS = "all"
+# The causes and the rules live in the platform (platform_mcp/diagnosis.py, Module 12): one copy for both.
+ROOT_CAUSES = CAUSES
 
 # Score weights: the root cause and the broken dataset matter most; naming the evidence (checks) and the
 # run outcome complete the diagnosis.

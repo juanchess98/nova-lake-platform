@@ -251,7 +251,7 @@ def client(read=None):
 
 
 def test_the_sidebar_lists_the_new_sections():
-    assert [key for key, _name, _href in SECTIONS][:6] == ["home", "catalog", "runs", "features", "branches", "ingestion"]
+    assert [key for key, _name, _href in SECTIONS][:6] == ["home", "catalog", "runs", "incidents", "features", "branches"]
     body = client().get("/runs").text
     for _key, name, href in SECTIONS:
         assert f'href="{href}"' in body and name in body

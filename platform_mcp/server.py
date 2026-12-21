@@ -53,7 +53,7 @@ the evidence with describe_dataset, inspect_source_file (CSV runs), get_ingestio
 get_rejections, run_quality_check, get_lineage, and query (DuckDB, one SELECT, on main or the run's branch).
 get_table_history says when a table's row count changed and how long an environment went without a publish.
 Whether an environment's data can be trusted now (its age against the contract, its schedule, the feed):
-get_environment_health.
+get_environment_health. Why a run failed, and the incidents of an environment: diagnose_run, list_incidents.
 
 Business questions (revenue, orders, average order value, payment success, delivery rates): list_metrics,
 then query_metric. They answer with the governed measures of the semantic layer (Cube), defined once,
@@ -136,6 +136,19 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         the change feed (connector, retained WAL). problems lists what needs a person, each fail or warn. Ask it
         first when someone asks whether the data is current."""
         return platform.get_environment_health(env)
+
+    def diagnose_run(run_id: str) -> Dict[str, Any]:
+        """The cause of a pipeline run that failed or warned, from its evidence: one of the platform's known
+        causes (missing or empty source, missing or unexpected columns, invalid values, broken references, change
+        feed down, WAL retained) or unknown when the rules do not recognize it, the dataset where it started, the
+        checks, the evidence, the tables downstream, and the recommended action."""
+        return platform.diagnose_run(run_id)
+
+    def list_incidents(env: str = "main") -> Dict[str, Any]:
+        """An environment's incidents: open ones, then closed ones with how long they lasted. An incident spans
+        the pipeline runs that did not publish, from the first one to the next successful run; failures in a row
+        with the same cause are one incident."""
+        return platform.list_incidents(env)
 
     def get_asset_checks(table: str, run_id: str = "", env: str = "") -> Dict[str, Any]:
         """Check results for one table, such as "silver.orders" or "bronze.products", in a run
@@ -254,6 +267,8 @@ def build_server(tools: Optional[PlatformTools] = None) -> MCPServer:
         get_asset_checks,
         get_table_history,
         get_environment_health,
+        diagnose_run,
+        list_incidents,
         list_branches,
         get_lineage,
         query,

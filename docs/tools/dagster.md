@@ -19,6 +19,7 @@ Two code locations:
 ## Common tasks
 
 - Run the pipeline on an environment: the console's **Run the pipeline** action, or `.\scripts\run_job.ps1 pipeline -Environment dev` (default `main`).
+- Alerts on `main`: the sensor `novalake_alerts` reads `get_environment_health` every five minutes and logs one message when a problem starts (a run that did not publish, stale data, the feed stopped) and one when it ends. Set `NOVALAKE_ALERT_WEBHOOK_URL` in `.env` to also send them to Slack, Teams, Discord, or ntfy ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
 - Follow a run: the console's run page (`/runs/<id>`) summarizes it and links to the run in Dagster for logs and step details.
 - See why a check failed: the asset's checks in Dagster, or the asset page in the console, which links to both.
 - Start or stop the production refresh: **Automation → novalake_daily_refresh**. It runs by default (`schedule_starts` in `governance/environments.yaml`); a start or stop made in Dagster is kept and wins. After the machine was off at 06:00 UTC, Dagster launches one run for the missed refresh when it starts ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).

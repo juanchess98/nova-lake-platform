@@ -27,7 +27,7 @@ from core.environments import resolve as resolve_environment
 from core.governance import change_policy
 from core.pipeline import JOBS, tables
 from core.semantic import CubeClient
-from platform_mcp import docs, health, sources
+from platform_mcp import diagnosis, docs, health, sources
 from platform_mcp.clients import PARTITION_TAG, RAW_NAMESPACE, DagsterClient, MarquezClient
 from platform_mcp.readonly_sql import QueryResult, run_query
 
@@ -47,6 +47,8 @@ HISTORY_LIMIT = 60
 HISTORY_SCAN = 200
 # The assets a run materializes only when it merged into its environment (before environments: catalog/main).
 PUBLISH_ASSETS = ("catalog/publish", "catalog/main")
+# list_incidents (Module 12): how many of an environment's newest pipeline runs it groups into incidents.
+INCIDENT_RUN_SCAN = 30
 SOURCE_SAMPLE_ROWS = 3
 REJECTION_SAMPLES = 5
 # query_metric (Module 10): Cube's time granularities and filter operators, and the largest answer it returns.
@@ -97,6 +99,28 @@ def _number(value: Any) -> Any:
     except ValueError:
         return value
     return int(number) if number.is_integer() and "." not in value else number
+
+
+def downstream_tables(dataset: str) -> List[str]:
+    """The tables built from an entity's Bronze table, from the pipeline registry ("all": every table built from
+    a source)."""
+    if not dataset:
+        return []
+    reached = {f"bronze.{name}" for name in ([dataset] if dataset != diagnosis.ALL_DATASETS else _entity_names())}
+    changed = True
+    while changed:
+        changed = False
+        for job in JOBS:
+            if reached.intersection(job.reads):
+                for table in job.writes:
+                    if table.key not in reached:
+                        reached.add(table.key)
+                        changed = True
+    return sorted(key for key in reached if not key.startswith("bronze."))
+
+
+def _entity_names() -> List[str]:
+    return list(load_contract().entities)
 
 
 def _run_environment(run: Dict[str, Any]) -> str:
@@ -482,6 +506,43 @@ class PlatformTools:
                 for item in run["materializations"]
             ],
         }
+
+    def diagnose_run(self, run_id: str) -> Dict[str, Any]:
+        """The cause of a run, from its evidence (Module 12): the platform's rules (``platform_mcp/diagnosis.py``,
+        the evaluations' baseline) over ``get_run_status`` and, when quarantine is the only evidence,
+        ``get_rejections``. With the tables downstream of the dataset where it started. A cause the rules do not
+        recognize is ``unknown`` (``known`` false), with the evidence: never a guess."""
+        status = self.get_run_status(run_id)
+        environment = resolve_environment(status["environment"]) if status["environment"] in self._environment_names() else None
+        ref = status["nessie_branch"] if status["nessie_branch_exists"] else (environment.nessie_branch if environment else DEFAULT_BRANCH)
+        rejections: Dict[str, Dict[str, Any]] = {}
+        for entity in diagnosis.rejections_needed(status):
+            try:
+                rejections[entity] = self.get_rejections(entity, ref)
+            except Exception as error:  # noqa: BLE001 - the diagnosis says what it could not read
+                rejections[entity] = {"entity": entity, "error": str(error)[:200]}
+        found = diagnosis.diagnose(status, rejections)
+        found["downstream"] = downstream_tables(found["dataset"])
+        found["end_time"] = status.get("end_time")
+        return found
+
+    def _environment_names(self) -> List[str]:
+        return [environment.name for environment in load_environments().environments]
+
+    def list_incidents(self, env: str = DEFAULT_BRANCH) -> Dict[str, Any]:
+        """An environment's incidents, newest first (Module 12). An incident opens with the first pipeline run
+        that did not publish and closes with the next successful one; failed runs in a row with the same cause are
+        one incident. Each has its cause (``diagnose_run``), the runs it spans, when it started and ended, and
+        whether it is still open. Derived from the newest pipeline runs, not stored."""
+        environment = resolve_environment(env)
+        runs = list(reversed(self._runs(INCIDENT_RUN_SCAN, PIPELINE_JOB, environment.name)))
+        diagnoses = {run["run_id"]: self.diagnose_run(run["run_id"])
+                     for run in runs if run["status"] in ("FAILURE", "CANCELED")}
+        found = diagnosis.incidents(runs, diagnoses)
+        for incident in found:
+            incident["downstream"] = downstream_tables(incident["dataset"])
+        return {"environment": environment.name, "runs_read": len(runs),
+                "open": [i for i in found if i["open"]], "closed": [i for i in found if not i["open"]]}
 
     def get_table_history(self, table: str, env: str = DEFAULT_BRANCH, limit: int = 30) -> Dict[str, Any]:
         """A table's history in one environment, newest first: each pipeline run that wrote it, when, its row

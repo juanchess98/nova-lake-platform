@@ -20,6 +20,8 @@ READ_TOOLS = frozenset(
         "get_asset_checks",
         "get_table_history",
         "get_environment_health",
+        "diagnose_run",
+        "list_incidents",
         "list_branches",
         "get_lineage",
         "query",
