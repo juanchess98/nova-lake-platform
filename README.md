@@ -2,7 +2,29 @@
 
 NovaLake is a modular, local-first lakehouse platform that demonstrates how a modern data platform evolves module by module, toward an **agent-operable data platform** that AI agents can build and operate safely under human control (see ADR-010 and `docs/roadmap.md`).
 
-**Current baseline:** Module 11 - Platform Gateway and Console.
+**Current baseline:** Module 12 - Reliable Operations.
+
+## Module 12 Deliverables
+
+Module 12 makes the platform run without a person, and say when it cannot be trusted (ADR-025):
+
+- **Health by the contract:** the read tool `get_environment_health` judges an environment's last publish against the contract's freshness and adds its last run, its schedule, the change feed, and the last backup. The home page, the alerts, and agents read it, so they cannot disagree.
+- **A platform that starts on its own:** the production refresh runs by default (`schedule_starts` in `governance/environments.yaml`), long-running services restart with Docker, and `run_job up` starts the host's `novalake_ops` server.
+- **A change feed that keeps little WAL:** the Debezium connector sends a heartbeat the replication slot can confirm, Postgres keeps at most 2 GB of WAL for it, and Bronze rebuilds when its Kafka topic is a new one, so a restore cannot skip events.
+- **Incidents that explain themselves:** `diagnose_run` gives a failed run's cause, evidence, tables downstream, and what to do, with the rules the evaluations measure; the console's **Incidents** page groups failures until the next publish. The sensor `novalake_alerts` reports each problem of `main` once, to a webhook when `NOVALAKE_ALERT_WEBHOOK_URL` is set.
+- **Data comparison:** `compare_data` and the **Compare** page show what a change does to the data, table by table and row by row, and a promotion's confirmation shows the summary.
+- **Verified backups:** `run_job backup` dumps Postgres and copies the object store outside the project; `verify-backup` restores it into temporary containers and compares row counts; the daily job `novalake_backup` does both and keeps seven.
+
+Try it:
+
+```powershell
+.\scripts\run_job.ps1 backup
+.\scripts\run_job.ps1 verify-backup
+```
+
+Then open `http://novalake.localhost`: the home page says how old `main` is against its contract, **Incidents** lists what did not publish, and **Compare** shows `main` against `dev`.
+
+Upgrading from Module 11: `run_job up` recreates Postgres with the WAL limit, re-registers the connector with its heartbeat, and starts the `novalake_ops` server. No `reset` is needed. Bronze stores its topic ids on the next run without rebuilding.
 
 ## Module 11 Deliverables
 
@@ -225,7 +247,7 @@ The console shows this documentation as a wiki, on the environment you choose: h
 - Module 11 formal architecture: `docs/architecture/module_11_platform_console.md`
 - Module 11 phase 6 plan (environments, feature branches, and console actions, ADR-024 accepted): `docs/architecture/module_11_phase_6_environments.md`
 - Module 11 phase 7 plan (the platform wiki and the tool guides): `docs/architecture/module_11_phase_7_wiki.md`
-- Module 12 plan (reliable operations: freshness, schedule, change feed, alerts, backups): `docs/architecture/module_12_reliable_operations.md`
+- Module 12 formal architecture (reliable operations: health, schedule, change feed, incidents, alerts, comparison, backups, ADR-025): `docs/architecture/module_12_reliable_operations.md`
 - Data contract model and versioning rules: `core/contracts.py`
 - Pipeline registry (tables, dependencies, checks): `core/pipeline.py`
 - Agent and contributor guide: `CLAUDE.md`
@@ -581,8 +603,8 @@ If you want the shortest safe sequence:
 - Module 8: CDC Ingestion (Debezium, Kafka, incremental Bronze and Silver)
 - Module 9: Agent Builder and Operator (branch-write tools, code-fix and data product build evaluations)
 - Module 10: Semantic Layer and BI (dimensional model, Cube, Apache Superset, governed measures for agents)
-- Module 11: Platform Gateway and Console (one address for every tool, a read-only console over the MCP read tier) (current baseline)
-- Module 12: Reliable Operations (freshness, schedule, alerts, backups) (planned)
+- Module 11: Platform Gateway and Console (one address for every tool, a read-only console over the MCP read tier)
+- Module 12: Reliable Operations (health by the contract, a self-starting refresh, incidents, alerts, data comparison, verified backups) (current baseline)
 - Module 13: Streaming Analytics (optional)
 
 Details and rationale: `docs/roadmap.md` and ADR-010 in `docs/decisions.md`.

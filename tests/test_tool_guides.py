@@ -22,6 +22,7 @@ COMPONENT_GUIDES = {
     "Environments (`governance/environments.yaml`)": "console.md",
     "Dagster": "dagster.md",
     "`novalake_ops` code location (host)": "dagster.md",
+    "Health, incidents, and alerts": "mcp.md",
     "Spark 3.5": "spark.md",
     "DuckDB": "duckdb.md",
     "Apache Iceberg": "iceberg.md",

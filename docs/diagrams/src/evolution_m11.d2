@@ -1,7 +1,13 @@
 # NovaLake after Module 11. Starts from the current platform (platform.d2) and highlights in green what this
-# module added, phase 6 included (nothing is faded: Module 11 is the current baseline).
+# module added, phase 6 included, with the labels it had before Module 12.
 # Rendered to docs/diagrams/evolution/m11.svg by scripts/render_diagrams.
 ...@platform
+
+# Module 12 (not built yet): the labels of Module 11
+control.orchestration.dagster.label: "Asset graph\npartitioned by environment\nchecks · freshness · schedules"
+control.orchestration.ops.label: "novalake_ops (host) :4266\nfeatures · worktrees · runs\npromotion pull requests"
+services.console.label: "NovaLake Console\nany environment · catalog · runs\nfeatures · SQL · metrics · governance\nwiki · confirmed actions"
+services.mcp.label: "NovaLake MCP server :8765\n21 read-only tools\nDagster · Marquez · Nessie\nDuckDB · Kafka · Debezium · Cube"
 
 title: |md
   # Module 11 · Platform gateway, console, and environments

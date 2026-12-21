@@ -243,7 +243,7 @@ Status: completed. Phase 7.1 added the read tools, 7.2 the wiki pages, 7.3 the t
 
 The platform stays trustworthy between runs: it refreshes on its own, says when its data is old, asks for help once, and can be recovered.
 
-Status: planned. See `docs/architecture/module_12_reliable_operations.md`.
+Status: completed in two deliveries. Delivery 1 (phases 12.0 to 12.3): ADR-025, environment health, the schedule and restarts, and the change feed. Delivery 2 (12.4 to 12.7): incidents and alerts, data comparison, backups, and documentation. See `docs/architecture/module_12_reliable_operations.md`.
 
 ### Candidate After Module 12 - Customer and Product History
 

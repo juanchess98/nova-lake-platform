@@ -1,0 +1,16 @@
+# NovaLake after Module 12. Starts from the current platform (platform.d2) and highlights in green the components this
+# module extended (alerts on the asset graph, backups in novalake_ops, health, diagnosis, and comparison) (nothing is faded: Module 12 is the current baseline).
+# Rendered to docs/diagrams/evolution/m12.svg by scripts/render_diagrams.
+...@platform
+
+title: |md
+  # Module 12 · Reliable operations
+  Added: health judged by the contract, a refresh and services that start on their own, a change feed that keeps little WAL and survives new topics, incidents that explain themselves, alerts, data comparison, and verified daily backups · Value: the platform runs without a person and says when it cannot be trusted
+|
+control.orchestration.dagster: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+control.orchestration.ops: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+services.mcp: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+services.console: {style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4}
+
+legend.grid-columns: 6
+legend.l_new: "added in this module" {class: svc; width: 200; height: 44; style.fill: "#DCFCE7"; style.stroke: "#15803D"; style.stroke-width: 4; style.shadow: false}
