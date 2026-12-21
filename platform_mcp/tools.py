@@ -33,6 +33,7 @@ from platform_mcp.readonly_sql import QueryResult, run_query
 
 RAW_DIR_TAG = "novalake/raw_dir"
 PIPELINE_JOB = "novalake_pipeline"
+BACKUP_JOB = "novalake_backup"  # platform_ops.backup.BACKUP_JOB, in the host's novalake_ops location
 EVAL_JOB_NAME = "novalake_eval"
 WORKSPACE_TAG = "novalake/workspace"
 AGENT_BRANCH_PREFIX = "agent/"
@@ -421,6 +422,14 @@ class PlatformTools:
             slot = self.cdc.slot() or {"slot": cdc.SLOT_NAME, "exists": False}
         except Exception as error:  # noqa: BLE001
             slot = {"error": f"{type(error).__name__}: {error}"}
+        backup: Optional[Dict[str, Any]] = None
+        if environment.is_production:
+            try:
+                done = [run for run in self.dagster.runs(limit=10, job=BACKUP_JOB) if run["status"] == "SUCCESS"]
+                backup = {"time": done[0]["end_time"], "run_id": done[0]["run_id"],
+                          "verified": done[0].get("tags", {}).get("novalake/backup_verified") == "true"} if done else {}
+            except Exception as error:  # noqa: BLE001
+                backup = {"error": str(error)[:200]}
         return health.assess(health.Facts(
             environment=environment.name,
             production=environment.is_production,
@@ -434,6 +443,7 @@ class PlatformTools:
             connector=connector,
             slot=slot,
             errors=errors,
+            backup=backup,
         ))
 
     def _last_publish(self, environment: str) -> Optional[Dict[str, Any]]:

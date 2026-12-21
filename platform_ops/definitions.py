@@ -8,10 +8,20 @@ what the confirmation page promised, does it (``platform_ops.operations``), and 
 
 from typing import Dict
 
-from dagster import Config, Definitions, Failure, OpExecutionContext, job, op
+from dagster import (
+    Config,
+    DefaultScheduleStatus,
+    Definitions,
+    Failure,
+    OpExecutionContext,
+    ScheduleDefinition,
+    job,
+    op,
+)
 
 from core import actions
 from core.catalog import NessieError
+from platform_ops import backup
 from platform_ops.environments import OperationError
 from platform_ops.operations import Operations
 
@@ -45,4 +55,44 @@ def novalake_ops() -> None:
     operate()
 
 
-defs = Definitions(jobs=[novalake_ops])
+BACKUP_KIND = "backup"
+# After the production refresh (06:00 UTC); a run still going makes the backup refuse, and the alert says so.
+BACKUP_CRON = "0 8 * * *"
+
+
+@op(tags={actions.KIND_TAG: BACKUP_KIND})
+def back_up(context: OpExecutionContext) -> None:
+    """Create a backup, verify it in temporary containers, and keep the last seven (Module 12, ADR-025)."""
+    try:
+        folder = backup.create()
+        context.log.info(f"Backup {folder.name} written to {folder.parent}")
+        result = backup.verify(folder)
+    except backup.BackupError as error:
+        raise Failure(description=f"Backup refused or failed: {error}") from None
+    removed = backup.prune()
+    context.instance.add_run_tags(context.run_id, {"novalake/backup": folder.name,
+                                                   "novalake/backup_verified": str(result["passed"]).lower()})
+    if not result["passed"]:
+        raise Failure(description=f"Backup {folder.name} failed verification: {'; '.join(result['problems'])}")
+    context.log.info(f"Verified in {result['seconds']} s ({result['tables']} tables); removed {', '.join(removed) or 'nothing'}")
+
+
+@job(
+    name=backup.BACKUP_JOB,
+    description="Back up Postgres and the object store to NOVALAKE_BACKUP_DIR, verify the copy in temporary "
+    "containers, and keep the last seven (ADR-025).",
+    tags={actions.KIND_TAG: BACKUP_KIND},
+)
+def novalake_backup() -> None:
+    back_up()
+
+
+backup_schedule = ScheduleDefinition(
+    name="novalake_daily_backup",
+    job=novalake_backup,
+    cron_schedule=BACKUP_CRON,
+    default_status=DefaultScheduleStatus.RUNNING,
+    description="Daily backup, two hours after the production refresh.",
+)
+
+defs = Definitions(jobs=[novalake_ops, novalake_backup], schedules=[backup_schedule])

@@ -1,9 +1,13 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("build", "up", "down", "reset", "test", "pipeline", "simulate", "branches", "bronze", "silver", "gold", "all")]
+    [ValidateSet("build", "up", "down", "reset", "test", "pipeline", "simulate", "branches", "bronze", "silver", "gold", "all",
+        "backup", "verify-backup", "restore-backup", "list-backups")]
     [string]$Step,
     # Module 11 (ADR-024): the environment a pipeline run refreshes (main, uat, dev, or feature/<name>).
-    [string]$Environment = "main"
+    [string]$Environment = "main",
+    # Module 12 (ADR-025): the backup folder to verify or restore (default: the latest), and the restore's confirmation.
+    [string]$Backup = "",
+    [switch]$Yes
 )
 
 $envFile = ".env"
@@ -104,6 +108,27 @@ switch ($Step) {
         if ($Environment -notmatch '^[a-z0-9/-]+$') { Write-Error "Invalid environment: $Environment"; exit 1 }
         $tags = '{"dagster/partition":"' + $Environment + '"}'
         Invoke-Compose -ComposeArgs @("exec", "dagster-webserver", "dagster", "job", "execute", "-m", "orchestration.definitions", "-j", "novalake_pipeline", "--tags", $tags)
+    }
+    "backup" {
+        # Module 12 (ADR-025): dump Postgres, then copy the object store, to NOVALAKE_BACKUP_DIR (~/novalake-backups).
+        python -m platform_ops.backup create
+        exit $LASTEXITCODE
+    }
+    "verify-backup" {
+        # Restores into temporary containers and compares row counts with the manifest; the platform is untouched.
+        python -m platform_ops.backup verify $Backup
+        exit $LASTEXITCODE
+    }
+    "restore-backup" {
+        # Destructive: replaces the Postgres, MinIO, and Kafka volumes. Needs -Yes.
+        $restoreArgs = @("-m", "platform_ops.backup", "restore", $Backup)
+        if ($Yes) { $restoreArgs += "--yes" }
+        python @restoreArgs
+        exit $LASTEXITCODE
+    }
+    "list-backups" {
+        python -m platform_ops.backup list
+        exit $LASTEXITCODE
     }
     "simulate" {
         # Module 8: apply simulated activity to the operational Postgres (new, completed, delivered, and

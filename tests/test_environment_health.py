@@ -14,13 +14,13 @@ SCHEDULE_ON = {"name": PRODUCTION_SCHEDULE_NAME, "cron": "0 6 * * *", "status": 
 
 
 def facts(age_hours=3.0, scheduled=True, run=None, schedule=SCHEDULE_ON, connector=RUNNING_CONNECTOR,
-          slot=None, errors=None, environment="main"):
+          slot=None, errors=None, environment="main", backup=None):
     return health.Facts(
         environment=environment, production=environment == "main", scheduled=scheduled, now=NOW,
         warn_after_hours=26.0, fail_after_hours=50.0,
         last_publish=None if age_hours is None else {"time": NOW - age_hours * HOUR, "run_id": RUN_ID},
         last_run=run, schedule=schedule, connector=connector,
-        slot=slot or {"slot": cdc.SLOT_NAME, "active": True, "retained_wal_bytes": 4096}, errors=errors or {},
+        slot=slot or {"slot": cdc.SLOT_NAME, "active": True, "retained_wal_bytes": 4096}, errors=errors or {}, backup=backup,
     )
 
 
@@ -103,6 +103,13 @@ def runs(status="SUCCESS"):
                                                               "status": status, "tags": []}]}}
 
 
+def backup_runs(*ends):
+    """Runs of the job novalake_backup (Module 12), newest first; each ends at the given time."""
+    return {"runsOrError": {"__typename": "Runs", "results": [
+        {**RUN_DATA["runOrError"], "runId": f"b{i}" * 9, "jobName": "novalake_backup", "status": "SUCCESS",
+         "endTime": end, "tags": [{"key": "novalake/backup_verified", "value": "true"}]} for i, end in enumerate(ends)]}}
+
+
 def schedules(status="STOPPED"):
     return {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [{"schedules": [
         {"name": PRODUCTION_SCHEDULE_NAME, "cronSchedule": "0 6 * * *", "scheduleState": {"status": status},
@@ -125,6 +132,7 @@ def test_the_tool_reads_the_environment_publish_and_the_production_schedule(monk
         publishes(),  # catalog/main (before environments)
         runs("SUCCESS"),  # production's latest pipeline run
         schedules("STOPPED"),
+        backup_runs(NOW - 3 * HOUR),
     ], cdc_probe=QuietFeed())
     result = tools.get_environment_health("main")
 
@@ -133,14 +141,24 @@ def test_the_tool_reads_the_environment_publish_and_the_production_schedule(monk
     assert result["schedule"]["status"] == "STOPPED"
     assert kinds(result) == ["due", "schedule_stopped"]
     assert result["freshness_hours"] == {"warn_after": 26.0, "fail_after": 50.0}
+    assert result["backup"]["age_hours"] == 3.0 and result["backup"]["verified"]
 
 
 def test_production_counts_publishes_from_before_environments(monkeypatch):
     monkeypatch.setattr("platform_mcp.tools.time.time", lambda: NOW)
-    tools = make_tools([publishes(), publishes((NOW - 2 * HOUR, RUN_ID, None)), runs(), schedules("RUNNING")],
-                       cdc_probe=QuietFeed())
+    tools = make_tools([publishes(), publishes((NOW - 2 * HOUR, RUN_ID, None)), runs(), schedules("RUNNING"),
+                        backup_runs(NOW - 20 * HOUR)], cdc_probe=QuietFeed())
     result = tools.get_environment_health("main")
     assert result["freshness"] == health.FRESH and result["trusted"] and result["problems"] == []
+
+
+def test_production_warns_without_a_recent_backup():
+    never = health.assess(facts(backup={}))
+    assert kinds(never) == ["backup_stale"] and never["trusted"]  # a missing backup does not make data untrusted
+    old = health.assess(facts(backup={"time": NOW - 60 * HOUR, "run_id": "b", "verified": True}))
+    assert kinds(old) == ["backup_stale"] and "60 hours old" in old["problems"][0]["message"]
+    assert kinds(health.assess(facts(backup={"time": NOW - 5 * HOUR, "run_id": "b", "verified": True}))) == []
+    assert kinds(health.assess(facts(backup={"error": "dagster down"}))) == ["unknown"]
 
 
 def test_only_scheduled_environments_name_a_schedule():

@@ -23,6 +23,9 @@ WARN = "warn"
 FINISHED_UNPUBLISHED = ("FAILURE", "CANCELED")
 
 
+# A daily backup that has not succeeded for two days (ADR-025).
+BACKUP_MAX_AGE_HOURS = 48
+
 @dataclass(frozen=True)
 class Facts:
     environment: str
@@ -37,6 +40,9 @@ class Facts:
     connector: Optional[Dict[str, Any]]  # ConnectorStatus.summary, or {"state": "UNREACHABLE", "error"}
     slot: Optional[Dict[str, Any]]  # cdc.replication_slot, or {"error"}
     errors: Dict[str, str]  # a part that could not be read: dagster, ...
+    # Production only (Module 12): the newest successful run of the backup job {"time", "run_id", "verified"},
+    # {} when there is none, {"error"} when Dagster did not answer, None when not checked.
+    backup: Optional[Dict[str, Any]] = None
 
 
 def _hours(seconds: float) -> float:
@@ -102,6 +108,18 @@ def assess(facts: Facts) -> Dict[str, Any]:
         problem("wal_retained", WARN, f"Postgres retains {slot['retained_wal_bytes'] // 1024**2} MB of WAL for the "
                                       f"change feed, past half of its {cdc.WAL_LIMIT_BYTES // 1024**3} GB limit.")
 
+    backup = facts.backup
+    if backup is not None:
+        if backup.get("error"):
+            problem("unknown", WARN, f"The age of the last backup is unknown: {backup['error']}")
+        elif not backup:
+            problem("backup_stale", WARN, "No backup has been made: the daily job novalake_backup has not succeeded yet.")
+        else:
+            backup = {**backup, "age_hours": _hours(facts.now - backup["time"])}
+            if backup["age_hours"] > BACKUP_MAX_AGE_HOURS:
+                problem("backup_stale", WARN, f"The last backup is {backup['age_hours']:g} hours old (the limit is "
+                                              f"{BACKUP_MAX_AGE_HOURS}): the daily job novalake_backup has not succeeded since.")
+
     return {
         "environment": facts.environment,
         "production": facts.production,
@@ -113,5 +131,6 @@ def assess(facts: Facts) -> Dict[str, Any]:
         "last_run": run,
         "schedule": facts.schedule if facts.scheduled else None,
         "feed": {"connector": connector or None, "replication_slot": slot or None},
+        "backup": backup,
         "problems": problems,
     }
