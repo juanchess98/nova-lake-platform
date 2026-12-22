@@ -49,7 +49,7 @@ Direct ports stay for scripts, CLIs, Cube's SQL API, the MCP server, and evaluat
 | Area | Module 10 | Module 11 |
 | --- | --- | --- |
 | Reaching a tool | remember its port (nine web interfaces) | a name under `novalake.localhost`, linked from every console page |
-| "Is the platform healthy, and did the last run publish?" | Dagster, then each service on its own | the home page: the last run as layers from the sources to the environment's branch, the checks that need attention, the CDC feed, and the health of every service |
+| "Is the platform healthy, and did the last run publish?" | Dagster, then each service on its own | the home page: the last run as a flow from the sources through Bronze, Silver, and Gold and the model to the environment's branch, the checks that need attention, how long the recent pipeline runs took, and the health of every service |
 | "Which tables exist, and are they healthy?" | the contract file, Dagster, and DuckDB, side by side | the catalog, and one page per data asset, with its row counts and freshness over time and its lineage one step up and down |
 | From a failed check to its cause | Dagster, then Marquez, then DuckDB, copying names | the run page: the job's error, the failed check, a timeline of the steps, and links to Dagster, the lineage, and the rejected rows on the run's branch |
 | Measures and dashboards | Cube's REST API, Superset | the metrics pages: owner, version, a `query_metric` form with a chart, the dashboard tiles that use each measure, and the Gold columns it reconciles with |
@@ -84,7 +84,7 @@ Direct ports stay for scripts, CLIs, Cube's SQL API, the MCP server, and evaluat
 
 - **Reads only through the read tier.** Every page gets platform data from `ReadTier`, which exposes only the MCP read tools. Queries over the data are fixed text over contract names, plus the SQL page's one `SELECT`, guarded by the `query` tool like an agent's. A table outside the contract, a run id that is not one, a measure outside the semantic model, an environment that does not exist, or a branch that does not exist gets a 404 before any tool is asked. `tests/test_platform_console.py` fails if the console imports a writer.
 - **Changes only through confirmed actions.** An action is one of the closed list of `core/actions.py`. Each has a confirmation page that says exactly what will change. A confirmed action becomes a `novalake_ops` run, which the host carries out and Dagster records. The console process changes nothing itself.
-- **Every page names its environment.** The top bar's selector chooses it, and a band under it names it. Outside production the band says the numbers are previews.
+- **Every page names its environment.** The top bar's selector chooses it and names it; in production a state beside it says so. Outside production a band under the top bar also names it and says the numbers are previews.
 - **Data never moves between environments.** No action merges a git branch, or a Nessie branch, into an environment. Promotion opens a pull request, and merging it stays a person's act. A promotion opens only when the source's latest pipeline run passed at the promoted commit.
 - **Summaries and links, never a copy of a tool.** The console shows what spans services, and the tool that owns the detail shows the rest. Deep link formats live only in `links.py`.
 - **Definitions as files, data through the read tier.** The console reads four repository files that no service owns:
@@ -131,14 +131,15 @@ The host validates each request again before it acts. Merging a pull request, pu
 
 ### Design System
 
-The concept is the lake as depth: sources at the surface, layers going down, and the environment's branch as the lakebed every reader stands on. The home page draws the last run as those strata, and the governance page draws the decision levels the same way, from observing at the surface to architecture at the bed.
+The concept is the lake as depth: sources at the surface, layers going down, and the environment's branch as the lakebed every reader stands on. The home page draws the last run as a flow through those layers: the pipe breaks after the layer that failed, and the environment's branch lights up when the run published. Under it, a panel charts how long the environment's recent pipeline runs took (`/panels/recent-runs`), beside the services and their icons, and the governance page draws the decision levels the same way, from observing at the surface to architecture at the bed.
 
 - **Color** carries layer (sources, Bronze, Silver, quarantine, Gold, model) and state; type carries everything else.
 - **States always pair a shape with a word** (a dot for passed, a triangle for a warning, a diamond for failed, a ring for idle), so no state depends on color alone.
 - **Type:** Atkinson Hyperlegible Next for text and Atkinson Hyperlegible Mono for identifiers (tables, checks, runs, measures).
 - **Charts:** drawn on the server from data, with positions in percent of the plot. One series uses the accent. Groups use the eight `--series-*` slots in a fixed order, validated for color vision deficiencies on both themes. Every chart has a table view, and hover or keyboard focus shows each value.
 - **Themes:** light and dark, following the system or the person's choice; every color token has a dark step.
-- **Components:** sidebar, top bar with the environment selector, breadcrumb, search and palette, panels, data tables, chips, check lists, run headers and timelines, branch and feature cards, level badges, confirmation pages, charts, and form fields. Pages use only these.
+- **Icons:** one line icon per section, layer, and service, drawn in `platform_console/static/css/icons.css` as SVG masks in the text's color, so they follow the theme. An icon always sits beside its word, never alone.
+- **Components:** sidebar (the "Run the pipeline" action, which opens its confirmation page, then the sections grouped by what a person comes to do: Data, Operations, Changes, Reference; then the tools), top bar with the search in the middle and the environment selector, breadcrumb, search and palette, panels, data tables, chips, check lists, run headers and timelines, branch and feature cards, level badges, confirmation pages, charts, and form fields. Pages use only these.
 - **Responsive and accessible:** the layout works from a phone (375 px; wide tables scroll inside their own frame) to a desktop, with visible focus, reduced motion respected, and forced colors supported.
 
 ## Governance (ADR-021)
@@ -161,7 +162,7 @@ A new console page reads platform data through the read tier, links to the tool 
 
 With the stack up (`.\scripts\run_job.ps1 up`), every step opens by name, without a port:
 
-1. Open http://novalake.localhost: the home page shows the last pipeline run, the checks that need attention, the CDC feed, and every service.
+1. Open http://novalake.localhost: the home page shows the last pipeline run layer by layer, the checks that need attention, how long the recent runs took, and every service.
 2. Inject a fault: `.\scripts\run_evals.ps1 -Agent baseline -Scenarios invalid_values_payments -Keep`. About 20% of payments arrive with a `payment_status` the contract does not allow. The evaluation run never publishes, and `-Keep` keeps its branch.
 3. Open **Runs**, then the evaluation run. The page says it never publishes, lists the `no_rejected_rows` warning on `quarantine.payments`, shows the steps on a timeline, and links to the check in Dagster, the lineage in Marquez, and the rejected rows on the run's branch: counts by the rule they failed, with the raw records.
 4. Open **Metrics**, then `orders.revenue`: its value on `main` equals the Revenue tile of the Sales dashboard, which the page links to.

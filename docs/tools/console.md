@@ -9,16 +9,17 @@ Environments are defined in `governance/environments.yaml`: each pairs a git bra
 ## How to reach it
 
 - http://novalake.localhost (container `novalake-console`, port 8090 on the loopback).
+- The sidebar groups the pages by what you come to do: **Data** (catalog, metrics, SQL), **Operations** (runs, incidents, ingestion), **Changes** (features, branches, compare), and **Reference** (governance, wiki). Its **Run the pipeline** button opens the confirmation page of the environment's pipeline run; on a phone the sidebar becomes a row of pages, without the button (it is also on **Runs**).
 - Ctrl+K opens the palette: pages, tables, measures, and wiki pages.
 - Actions need the `novalake_ops` code location on the host. `run_job up` starts it (`python -m platform_ops.server start`).
 - Editor links need the host paths that `run_job up` passes (`NOVALAKE_HOST_PROJECT_DIR`, `NOVALAKE_HOST_ENVIRONMENTS_DIR`).
 
 ## Common tasks
 
-- Look at an environment: choose it in the top bar; every page then reads it and says so.
+- Look at an environment: choose it in the top bar; every page then reads it and says so. Outside production a band under the top bar names it and says its numbers are previews.
 - See what a change does to the data: **Compare** (`/compare`) shows every Gold and model table on two sides, then one table row by row. It opens from a feature ("What changes in the data") and from a table's history, and a promotion's confirmation shows its summary.
 - Find out why runs did not publish: **Incidents** (`/incidents`). Each incident gives its cause in one sentence, what to do, the evidence, the tables it blocks, and links to where the failing check is defined and to the tool's guide. A cause the rules do not recognize says so.
-- See whether the data is current: the home page's headline judges the last publish against the contract's freshness, and lists what else needs attention, such as a stopped schedule ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
+- See whether the data is current: the home page's headline judges the last publish against the contract's freshness, and lists what else needs attention, such as a stopped schedule. Under it, the last run flows from the sources to the environment's branch: the pipe breaks after the layer that failed, and the branch lights up when the run published ([ADR-025](../decisions.md#adr-025-reliable-operations-health-by-the-contract-a-self-starting-platform-and-a-feed-that-survives-restores)).
 - Take a change to production: create a feature, change its code from an asset's **Change this table** link, run its pipeline, then open promotion pull requests into `dev`, `uat`, and `main`, running each environment after its merge ([Module 11 demo](../architecture/module_11_platform_console.md#from-a-feature-to-production)).
 - Query an environment: the **SQL** page. Ask a business question: the **Metrics** pages.
 - Read the documentation: the **Wiki**; **Edit** opens a page in your editor.

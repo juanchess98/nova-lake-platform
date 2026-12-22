@@ -1,30 +1,21 @@
 {%- from "_macros.html" import state, external -%}
-<table class="services">
-  <caption class="visually-hidden">Health of each platform service</caption>
-  <thead class="visually-hidden">
-    <tr><th scope="col">Service</th><th scope="col">State</th><th scope="col">Response time</th></tr>
-  </thead>
-  <tbody>
-    {%- for s in statuses %}
-    <tr class="service service-{{ s.state }}">
-      <th scope="row">
-        {%- if s.route %}
-        <a href="{{ links.tool(s.route) }}">{{ s.name }}{{ external() }}</a>
-        {%- else %}
-        {{ s.name }}
-        {%- endif %}
-        <span class="service-role">{{ s.role }}</span>
-      </th>
-      <td>
-        {%- if s.state == "up" %}{{ state("ok", "Up") }}
-        {%- elif s.state == "off" %}{{ state("idle", "Not started") }}
-        {%- else %}<span title="{{ s.detail }}">{{ state("failed", "Down") }}</span>{% endif %}
-      </td>
-      <td class="num">{% if s.state == "up" %}{{ s.latency_ms }} ms{% endif %}</td>
-    </tr>
-    {%- endfor %}
-  </tbody>
-</table>
+{%- set icons = {"dagster": "dagster", "marquez": "lineage", "nessie": "branches", "minio": "storage", "spark": "spark", "kafka-connect": "kafka", "cube": "metrics", "superset": "bi", "lab": "lab"} %}
+{%- set up = statuses | selectattr("state", "equalto", "up") | list | length %}
+<p class="services-summary">{{ up }} of {{ statuses | length }} up</p>
+<ul class="service-tiles">
+  {%- for s in statuses %}
+  <li class="service service-{{ s.state }}">
+    <span class="tile icon-{{ icons.get(s.key, 'table') }}" aria-hidden="true"></span>
+    <span class="service-name">
+      {%- if s.route %}<a href="{{ links.tool(s.route) }}">{{ s.name }}{{ external() }}</a>{% else %}{{ s.name }}{% endif %}
+      <span class="service-role">{{ s.role }}</span></span>
+    <span class="service-state">
+      {%- if s.state == "up" %}{{ state("ok", "Up") }}<span class="service-ms">{{ s.latency_ms }} ms</span>
+      {%- elif s.state == "off" %}{{ state("idle", "Not started") }}
+      {%- else %}<span title="{{ s.detail }}">{{ state("failed", "Down") }}</span>{% endif %}</span>
+  </li>
+  {%- endfor %}
+</ul>
 {%- set down = statuses | selectattr("state", "equalto", "down") | list %}
 {%- if down %}
 <p class="note note-failed">

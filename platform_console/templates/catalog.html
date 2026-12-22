@@ -30,9 +30,9 @@
     <input id="catalog-q" name="q" type="search" value="{{ query }}" placeholder="Name, description, or owner" autocomplete="off">
     <fieldset class="layer-picker">
       <legend class="visually-hidden">Layer</legend>
-      <label class="chip"><input type="radio" name="layer" value="" {% if not layer %}checked{% endif %}><span>All layers</span></label>
+      <label class="chip"><input type="radio" name="layer" value="" {% if not layer %}checked{% endif %}><span>All layers <span class="chip-count">{{ total }}</span></span></label>
       {%- for key, name, _role in layers %}
-      <label class="chip chip-{{ key }}"><input type="radio" name="layer" value="{{ key }}" {% if layer == key %}checked{% endif %}><span>{{ name }}</span></label>
+      <label class="chip chip-{{ key }}"><input type="radio" name="layer" value="{{ key }}" {% if layer == key %}checked{% endif %}><span>{{ name }} <span class="chip-count">{{ counts[key] }}</span></span></label>
       {%- endfor %}
     </fieldset>
     <noscript><button type="submit">Filter</button></noscript>
@@ -49,7 +49,7 @@
 
     {%- for key, name, role, items in groups %}
     <section class="layer-group layer-group-{{ key }}" aria-labelledby="layer-{{ key }}">
-      <h2 id="layer-{{ key }}">{{ name }} <span class="layer-role">{{ role }}</span></h2>
+      <h2 id="layer-{{ key }}"><span class="tile icon-{{ key }}" aria-hidden="true"></span>{{ name }} <span class="layer-role">{{ role }}</span></h2>
       <table class="catalog-table">
         <thead>
           <tr>

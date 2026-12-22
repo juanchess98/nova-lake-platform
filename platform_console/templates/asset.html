@@ -16,7 +16,8 @@
 {%- set base = "/panels/datasets/" ~ asset.table %}
 <article class="asset asset-{{ asset.layer }}">
   <header class="asset-head">
-    <p class="asset-layer"><span class="layer-swatch" aria-hidden="true"></span>{{ layer_name }} table of
+    <span class="tile tile-large icon-{{ asset.layer }}" aria-hidden="true"></span>
+    <p class="asset-layer">{{ layer_name }} table of
       {% if asset.is_entity %}the entity{% elif d.kind == "data_product" %}the data product{% else %}the model table{% endif %}
       <span class="id">{{ d.name }}</span></p>
     <h1 class="asset-title id">{{ asset.table }}</h1>
@@ -30,12 +31,23 @@
       {%- endif %}
     </dl>
     <ul class="tool-links" aria-label="Open this table in a tool">
-      <li><a href="{{ links.dagster_asset(asset.table) }}">Asset in Dagster{{ external() }}</a></li>
-      <li><a href="{{ links.marquez_dataset(asset.table) }}">Lineage in Marquez{{ external() }}</a></li>
-      <li><a href="{{ links.nessie_table(asset.table) }}">Catalog entry in Nessie{{ external() }}</a></li>
-      <li><a href="/sql?q={{ ('SELECT * FROM novalake.' ~ asset.table) | urlencode }}">Query it in SQL</a></li>
+      <li><a class="button" href="/sql?q={{ ('SELECT * FROM novalake.' ~ asset.table) | urlencode }}">Query it in SQL</a></li>
+      <li><a class="button button-quiet" href="{{ links.dagster_asset(asset.table) }}">Asset in Dagster{{ external() }}</a></li>
+      <li><a class="button button-quiet" href="{{ links.marquez_dataset(asset.table) }}">Lineage in Marquez{{ external() }}</a></li>
+      <li><a class="button button-quiet" href="{{ links.nessie_table(asset.table) }}">Catalog entry in Nessie{{ external() }}</a></li>
     </ul>
   </header>
+
+  <nav class="section-tabs" aria-label="On this page">
+    <a href="#checks-heading">Checks</a>
+    <a href="#history-heading">History</a>
+    <a href="#lineage-heading">Lineage</a>
+    <a href="#main-heading">Data</a>
+    {%- if asset.quarantine_table %}
+    <a href="#rejections">Rejected rows</a>
+    {%- endif %}
+    <a href="#schema-heading">Columns</a>
+  </nav>
 
   <div class="asset-grid">
     <div class="asset-main">
